@@ -6,10 +6,14 @@ import {
   allowDelivery,
   createTopic,
   deleteTopic,
+  describeDeliveryStream,
   getSubscriptionSettings,
   getTopic,
   GONE_REASON,
   isQueueHeld,
+  listDeliveryStreams,
+  listPlatformApplications,
+  listPlatformEndpoints,
   listSubscriptions,
   listTopicTags,
   listTopics,
@@ -28,7 +32,7 @@ import { DENY_REASON } from './policy';
 
 // The test plays the engine behind the page's `fetch`: its session route, and each request as it leaves the browser,
 // answered in the protocol of its service as the emulator answers: SNS's Query protocol (form in, XML out), SQS's
-// JSON 1.0 and Lambda's REST JSON.
+// JSON 1.0, Firehose's JSON 1.1 and Lambda's REST JSON.
 
 const TOPIC = 'arn:aws:sns:us-east-1:000000000000:orders';
 const QUEUE = 'arn:aws:sqs:us-east-1:000000000000:jobs';
@@ -44,7 +48,7 @@ interface Answer {
 }
 
 interface Sent {
-  service: 'sns' | 'sqs' | 'lambda';
+  service: 'sns' | 'sqs' | 'lambda' | 'firehose';
   /** The SNS action, the SQS operation, or the Lambda method and path. */
   operation: string;
   /** SNS: the form; SQS and Lambda: the JSON body; Lambda's query too. */
@@ -70,8 +74,8 @@ class FakeEngine {
     let sent: Sent;
     if (target !== null) {
       sent = {
-        service: 'sqs',
-        operation: target.replace(/^AmazonSQS\./, ''),
+        service: target.startsWith('Firehose') ? 'firehose' : 'sqs',
+        operation: target.replace(/^[^.]*\./, ''),
         params: new URLSearchParams(),
         json: JSON.parse(text || '{}') as Record<string, unknown>,
         path: url.pathname,
@@ -113,7 +117,7 @@ function defaultAnswer(sent: Sent): Answer {
   if (sent.service === 'sns') {
     return snsOk(sent.operation, '');
   }
-  return sent.service === 'sqs' ? sqsOk({}) : lambdaOk({});
+  return sent.service === 'lambda' ? lambdaOk({}) : sqsOk({});
 }
 
 function snsOk(action: string, result: string): Answer {
@@ -475,6 +479,103 @@ describe('subscribe', () => {
     const params = engine.of('Subscribe')[0]?.params;
     expect(params?.get('Attributes.entry.1.key')).toBe('RedrivePolicy');
     expect(JSON.parse(params?.get('Attributes.entry.1.value') ?? '{}')).toEqual({ deadLetterTargetArn: QUEUE_DLQ });
+  });
+
+  it('for firehose sends the role, alone or beside the dead-letter queue', async () => {
+    const stream = 'arn:aws:firehose:us-east-1:000000000000:deliverystream/held';
+    const role = 'arn:aws:iam::000000000000:role/deliver';
+    const request = {
+      topicArn: TOPIC,
+      protocol: 'firehose',
+      endpoint: stream,
+      subscriptionRoleArn: role,
+    } as const;
+    await subscribe(endpoint, request, signal());
+    await subscribe(endpoint, { ...request, deadLetterTargetArn: QUEUE_DLQ }, signal());
+    const attributes = engine.of('Subscribe').map(({ params }) => {
+      const sent: Record<string, string | null> = {};
+      for (let n = 1; params.has(`Attributes.entry.${String(n)}.key`); n += 1) {
+        sent[params.get(`Attributes.entry.${String(n)}.key`) ?? ''] = params.get(`Attributes.entry.${String(n)}.value`);
+      }
+      return sent;
+    });
+    expect(attributes).toEqual([
+      { SubscriptionRoleArn: role },
+      { SubscriptionRoleArn: role, RedrivePolicy: JSON.stringify({ deadLetterTargetArn: QUEUE_DLQ }) },
+    ]);
+    expect(engine.of('Subscribe')[0]?.params.get('Protocol')).toBe('firehose');
+    expect(engine.of('Subscribe')[0]?.params.get('Endpoint')).toBe(stream);
+  });
+});
+
+describe('what a subscription can name', () => {
+  const APPLICATION = 'arn:aws:sns:us-east-1:000000000000:app/GCM/mobile';
+  const PLATFORM_ENDPOINT = 'arn:aws:sns:us-east-1:000000000000:endpoint/GCM/mobile/1';
+  const enabled = '<Attributes><entry><key>Enabled</key><value>true</value></entry></Attributes>';
+
+  it('platform applications: ARN and Enabled where returned, by the token given', async () => {
+    engine.on('ListPlatformApplications', () =>
+      snsOk(
+        'ListPlatformApplications',
+        `<PlatformApplications><member><PlatformApplicationArn>${APPLICATION}</PlatformApplicationArn>${enabled}</member><member><PlatformApplicationArn>${APPLICATION}-2</PlatformApplicationArn></member></PlatformApplications><NextToken>100</NextToken>`,
+      ),
+    );
+    expect(await listPlatformApplications(endpoint, undefined, signal())).toEqual({
+      items: [{ arn: APPLICATION, enabled: 'true' }, { arn: `${APPLICATION}-2` }],
+      nextToken: '100',
+    });
+    await listPlatformApplications(endpoint, '100', signal());
+    expect(engine.of('ListPlatformApplications').map(({ params }) => params.get('NextToken'))).toEqual([null, '100']);
+  });
+
+  it('platform endpoints: those of the application given, by the token given', async () => {
+    engine.on('ListEndpointsByPlatformApplication', () =>
+      snsOk(
+        'ListEndpointsByPlatformApplication',
+        `<Endpoints><member><EndpointArn>${PLATFORM_ENDPOINT}</EndpointArn>${enabled}</member></Endpoints>`,
+      ),
+    );
+    expect(await listPlatformEndpoints(endpoint, APPLICATION, '100', signal())).toEqual({
+      items: [{ arn: PLATFORM_ENDPOINT, enabled: 'true' }],
+    });
+    const params = engine.of('ListEndpointsByPlatformApplication')[0]?.params;
+    expect(params?.get('PlatformApplicationArn')).toBe(APPLICATION);
+    expect(params?.get('NextToken')).toBe('100');
+  });
+
+  it('delivery streams: the names, and the last one as the next start only while more follow', async () => {
+    engine.on('ListDeliveryStreams', ({ json }) =>
+      json['ExclusiveStartDeliveryStreamName'] === undefined
+        ? sqsOk({ DeliveryStreamNames: ['a', 'b'], HasMoreDeliveryStreams: true })
+        : sqsOk({ DeliveryStreamNames: ['c'], HasMoreDeliveryStreams: false }),
+    );
+    expect(await listDeliveryStreams(endpoint, undefined, signal())).toEqual({ names: ['a', 'b'], nextStart: 'b' });
+    expect(await listDeliveryStreams(endpoint, 'b', signal())).toEqual({ names: ['c'] });
+    expect(engine.of('ListDeliveryStreams').map(({ json }) => json)).toEqual([
+      {},
+      { ExclusiveStartDeliveryStreamName: 'b' },
+    ]);
+  });
+
+  it('a delivery stream described: its ARN, type and status', async () => {
+    const arn = 'arn:aws:firehose:us-east-1:000000000000:deliverystream/held';
+    engine.on('DescribeDeliveryStream', () =>
+      sqsOk({
+        DeliveryStreamDescription: {
+          DeliveryStreamName: 'held',
+          DeliveryStreamARN: arn,
+          DeliveryStreamType: 'DirectPut',
+          DeliveryStreamStatus: 'ACTIVE',
+        },
+      }),
+    );
+    expect(await describeDeliveryStream(endpoint, 'held', signal())).toEqual({
+      name: 'held',
+      arn,
+      type: 'DirectPut',
+      status: 'ACTIVE',
+    });
+    expect(engine.of('DescribeDeliveryStream')[0]?.json).toEqual({ DeliveryStreamName: 'held' });
   });
 });
 
@@ -839,6 +940,10 @@ describe('every call', () => {
     ['DeleteTopic', () => deleteTopic(endpoint, TOPIC, signal())],
     ['Subscribe', () => subscribe(endpoint, { topicArn: TOPIC, protocol: 'sqs', endpoint: QUEUE }, signal())],
     ['Unsubscribe', () => unsubscribe(endpoint, `${TOPIC}:1`, signal())],
+    ['ListPlatformApplications', () => listPlatformApplications(endpoint, undefined, signal())],
+    ['ListEndpointsByPlatformApplication', () => listPlatformEndpoints(endpoint, 'app', undefined, signal())],
+    ['ListDeliveryStreams', () => listDeliveryStreams(endpoint, undefined, signal())],
+    ['DescribeDeliveryStream', () => describeDeliveryStream(endpoint, 'held', signal())],
     ['Publish', () => publish(endpoint, { topicArn: TOPIC, message: 'x' }, signal())],
     ['GetQueueUrl', () => readDelivery(endpoint, { topicArn: TOPIC, protocol: 'sqs', endpoint: QUEUE }, signal())],
     ['GetPolicy', () => readDelivery(endpoint, { topicArn: TOPIC, protocol: 'lambda', endpoint: FUNCTION }, signal())],

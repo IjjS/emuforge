@@ -98,6 +98,9 @@ export function queueFieldDescription(fifo: boolean): string | undefined {
 /** Why the Lambda protocol cannot be chosen on a FIFO topic. */
 export const LAMBDA_ON_FIFO_REASON = 'A FIFO topic does not deliver to a Lambda function.';
 
+/** What "Protocol" says on a FIFO topic, whose other protocols cannot be chosen. */
+export const SQS_ONLY_ON_FIFO = 'FIFO topics support Amazon SQS subscriptions only.';
+
 /** The sentences of the options of a subscription's settings. */
 export const SCOPE_SENTENCES = {
   MessageAttributes: "The filter policy is matched against the message's attributes.",

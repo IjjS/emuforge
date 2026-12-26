@@ -6,11 +6,13 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AreaConnection } from '../../../components/emulator-line';
-import type { DeliveryProtocol } from '../api';
-import { EndpointSelect, type EndpointChoice } from './endpoint-select';
+import type { SubscriptionProtocol } from '../api';
+import type { EndpointChoice } from '../endpoint-choices';
+import { EndpointSelect } from './endpoint-select';
 
 // S4's endpoint field (issue 681, T3) over the area's own queue and function sources. The test plays the engine behind
-// the page's `fetch`: SQS in its JSON protocol and Lambda's `ListFunctions`, as the emulator answers them.
+// the page's `fetch`: SQS in its JSON protocol and Lambda's `ListFunctions`, as the emulator answers them, and for the
+// other protocols (issue 546, R2) SNS's and IAM's Query protocol and Firehose's JSON.
 
 const ENGINE = 'http://127.0.0.1:8314';
 const CONNECTION: AreaConnection = {
@@ -32,6 +34,17 @@ let queues: string[];
 let functions: { name: string; runtime?: string; description?: string }[];
 let refuseQueues: boolean;
 
+type Reply = Response | Promise<Response>;
+/** The answers of the operations of issue 546's lists, by operation: SNS and IAM get their form, Firehose its JSON. */
+let answers: Map<string, (request: Record<string, unknown>) => Reply>;
+
+function xml(action: string, result: string, status = 200): Response {
+  return new Response(
+    status === 200 ? `<${action}Response><${action}Result>${result}</${action}Result></${action}Response>` : result,
+    { status, headers: { 'content-type': 'text/xml' } },
+  );
+}
+
 async function engine(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const request = input instanceof Request ? input : new Request(String(input), init);
   const url = new URL(request.url);
@@ -49,9 +62,18 @@ async function engine(input: RequestInfo | URL, init?: RequestInit): Promise<Res
       })),
     });
   }
-  const operation = request.headers.get('x-amz-target')?.split('.').at(-1) ?? '';
-  const body = JSON.parse((await request.text()) || '{}') as Record<string, unknown>;
+  const target = request.headers.get('x-amz-target');
+  const payload = await request.text();
+  const body: Record<string, unknown> =
+    target === null
+      ? Object.fromEntries(new URLSearchParams(payload))
+      : (JSON.parse(payload || '{}') as Record<string, unknown>);
+  const operation = target?.split('.').at(-1) ?? String(body['Action']);
   sent.push({ operation, body });
+  const answer = answers.get(operation);
+  if (answer !== undefined) {
+    return answer(body);
+  }
   if (operation === 'ListQueues') {
     if (refuseQueues) {
       return Response.json({ __type: 'InternalError', message: 'went wrong' }, { status: 500 });
@@ -68,7 +90,7 @@ async function engine(input: RequestInfo | URL, init?: RequestInit): Promise<Res
 
 let chosen: EndpointChoice | undefined;
 
-function Field({ protocol, fifo }: { protocol: DeliveryProtocol; fifo: boolean | undefined }) {
+function Field({ protocol, fifo }: { protocol: SubscriptionProtocol; fifo: boolean | undefined }) {
   const [value, setValue] = useState<EndpointChoice>();
   return (
     <EndpointSelect
@@ -89,7 +111,7 @@ let client: QueryClient;
 
 let router: ReturnType<typeof createMemoryRouter>;
 
-function tree(protocol: DeliveryProtocol, fifo: boolean | undefined) {
+function tree(protocol: SubscriptionProtocol, fifo: boolean | undefined) {
   router = createMemoryRouter([{ path: '*', element: <Field protocol={protocol} fifo={fifo} /> }]);
   return (
     <QueryClientProvider client={client}>
@@ -132,6 +154,7 @@ beforeEach(() => {
   queues = [];
   functions = [];
   refuseQueues = false;
+  answers = new Map();
   chosen = undefined;
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.stubGlobal('fetch', engine);
@@ -287,5 +310,471 @@ describe('the functions', () => {
       expect(shown()).toContain('late');
     });
     expect(operations().filter((operation) => operation === 'ListFunctions')).toHaveLength(2);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Issue 546, R2: the endpoints of the other protocols
+// ---------------------------------------------------------------------------------------------------------------
+
+const applicationArn = (name: string) => `arn:aws:sns:us-east-1:000000000000:app/GCM/${name}`;
+const platformEndpointArn = (application: string, id: string) =>
+  `arn:aws:sns:us-east-1:000000000000:endpoint/GCM/${application}/${id}`;
+const streamArn = (name: string) => `arn:aws:firehose:us-east-1:000000000000:deliverystream/${name}`;
+const roleArn = (name: string) => `arn:aws:iam::000000000000:role/${name}`;
+
+const token = (next: string | undefined) => (next === undefined ? '' : `<NextToken>${next}</NextToken>`);
+const enabledOf = (enabled: string | undefined) =>
+  enabled === undefined ? '' : `<Attributes><entry><key>Enabled</key><value>${enabled}</value></entry></Attributes>`;
+
+function applicationsPage(items: { name: string; enabled?: string }[], next?: string): Response {
+  const members = items.map(
+    ({ name, enabled }) =>
+      `<member><PlatformApplicationArn>${applicationArn(name)}</PlatformApplicationArn>${enabledOf(enabled)}</member>`,
+  );
+  return xml(
+    'ListPlatformApplications',
+    `<PlatformApplications>${members.join('')}</PlatformApplications>${token(next)}`,
+  );
+}
+
+function endpointsPage(items: { arn: string; enabled?: string }[], next?: string): Response {
+  const members = items.map(
+    ({ arn, enabled }) => `<member><EndpointArn>${arn}</EndpointArn>${enabledOf(enabled)}</member>`,
+  );
+  return xml('ListEndpointsByPlatformApplication', `<Endpoints>${members.join('')}</Endpoints>${token(next)}`);
+}
+
+function rolesPage(roles: { name: string; description?: string; trusts: string }[], marker?: string): Response {
+  const members = roles.map(({ name, description, trusts }) => {
+    const policy = encodeURIComponent(
+      JSON.stringify({
+        Statement: [{ Effect: 'Allow', Principal: { Service: trusts }, Action: 'sts:AssumeRole' }],
+      }),
+    );
+    return `<member><RoleName>${name}</RoleName><Arn>${roleArn(name)}</Arn><Path>/</Path>${
+      description === undefined ? '' : `<Description>${description}</Description>`
+    }<AssumeRolePolicyDocument>${policy}</AssumeRolePolicyDocument></member>`;
+  });
+  return xml(
+    'ListRoles',
+    `<Roles>${members.join('')}</Roles><IsTruncated>${String(marker !== undefined)}</IsTruncated>${
+      marker === undefined ? '' : `<Marker>${marker}</Marker>`
+    }`,
+  );
+}
+
+function streamDescribed(name: string, type = 'DirectPut', status = 'ACTIVE'): Response {
+  return Response.json({
+    DeliveryStreamDescription: {
+      DeliveryStreamName: name,
+      DeliveryStreamARN: streamArn(name),
+      DeliveryStreamType: type,
+      DeliveryStreamStatus: status,
+    },
+  });
+}
+
+const streamsPage = (names: string[], more = false) =>
+  Response.json({ DeliveryStreamNames: names, HasMoreDeliveryStreams: more });
+
+const requestsOf = (operation: string) => sent.filter((each) => each.operation === operation).map(({ body }) => body);
+
+/** The select of the field `label`. */
+function fieldSelect(label: string) {
+  const field = PAGE.findAllFormFields().find((each) => text(each.findLabel()?.getElement()) === label);
+  const found = field?.findControl()?.findSelect();
+  if (found === undefined || found === null) {
+    throw new Error(`no select "${label}"`);
+  }
+  return found;
+}
+
+const dropdownText = (label: string) => text(fieldSelect(label).findDropdown().getElement());
+const valuesOf = (label: string) =>
+  (fieldSelect(label).findDropdown().findOptions() ?? []).map((option) => option.getElement().dataset['value']);
+const descriptionOf = (label: string, value: string) =>
+  text(fieldSelect(label).findDropdown().findOptionByValue(value)?.findDescription()?.getElement());
+const triggerText = (label: string) => text(fieldSelect(label).findTrigger().getElement());
+
+async function openField(label: string, values: string[]) {
+  fieldSelect(label).openDropdown();
+  await waitFor(() => {
+    expect(valuesOf(label)).toEqual(values);
+  });
+}
+
+async function pick(label: string, value: string) {
+  fieldSelect(label).openDropdown();
+  await waitFor(() => {
+    expect(valuesOf(label)).toContain(value);
+  });
+  fieldSelect(label).selectOptionByValue(value);
+}
+
+const APPLICATION = 'Platform application';
+const PLATFORM_ENDPOINT = 'Platform endpoint';
+const STREAM = 'Delivery stream';
+const ROLE = 'Subscription role';
+
+describe('the typed endpoints', () => {
+  const cases: [SubscriptionProtocol, string, string][] = [
+    ['email', 'An email address, such as orders@example.com.', 'dev@example.invalid'],
+    ['email-json', 'An email address, such as orders@example.com.', 'dev@example.invalid'],
+    ['http', 'A URL that starts with http://. Studio does not open it.', 'http://127.0.0.1:1/hook'],
+    ['https', 'A URL that starts with https://. Studio does not open it.', 'https://127.0.0.1:1/hook'],
+    ['sms', 'A phone number with its country code, such as +15555550100.', '+15555550100'],
+  ];
+
+  it.each(cases)(
+    '%s → "Endpoint" is typed under its guidance, nothing is listed or requested',
+    (protocol, rule, address) => {
+      render(tree(protocol, false));
+      expect(PAGE.findSelect()).toBeNull();
+      expect(screen.getByText(rule)).toBeVisible();
+      const input = screen.getByRole('textbox', { name: 'Endpoint' });
+      fireEvent.change(input, { target: { value: address } });
+      expect(chosen).toEqual({ protocol, address });
+      expect(input).toHaveValue(address);
+      expect(screen.queryByRole('link')).toBeNull();
+      expect(sent).toEqual([]);
+    },
+  );
+});
+
+describe('a platform endpoint', () => {
+  it("the endpoint waits for its application, then lists that application's, each page by its token, fresh on reopening", async () => {
+    answers.set('ListPlatformApplications', () =>
+      applicationsPage([{ name: 'mobile', enabled: 'true' }, { name: 'plain' }]),
+    );
+    const first = platformEndpointArn('mobile', '1');
+    const second = platformEndpointArn('mobile', '2');
+    answers.set('ListEndpointsByPlatformApplication', ({ NextToken }) =>
+      NextToken === undefined
+        ? endpointsPage([{ arn: first, enabled: 'false' }], '100')
+        : endpointsPage([{ arn: second }]),
+    );
+    render(tree('application', false));
+    expect(triggerText(PLATFORM_ENDPOINT)).toContain('Choose a platform application first');
+    expect(fieldSelect(PLATFORM_ENDPOINT).findTrigger().getElement()).toBeDisabled();
+    expect(sent).toEqual([]);
+
+    await openField(APPLICATION, [applicationArn('mobile'), applicationArn('plain')]);
+    expect(descriptionOf(APPLICATION, applicationArn('mobile'))).toBe(`Enabled: true · ${applicationArn('mobile')}`);
+    expect(descriptionOf(APPLICATION, applicationArn('plain'))).toBe(applicationArn('plain'));
+    fieldSelect(APPLICATION).selectOptionByValue(applicationArn('mobile'));
+
+    await openField(PLATFORM_ENDPOINT, [first]);
+    expect(descriptionOf(PLATFORM_ENDPOINT, first)).toBe(`Enabled: false · ${first}`);
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => {
+      expect(valuesOf(PLATFORM_ENDPOINT)).toEqual([first, second]);
+    });
+    fieldSelect(PLATFORM_ENDPOINT).selectOptionByValue(second);
+    expect(chosen).toMatchObject({
+      protocol: 'application',
+      application: { arn: applicationArn('mobile') },
+      endpoint: { arn: second },
+    });
+    const reads = requestsOf('ListEndpointsByPlatformApplication');
+    expect(reads.map((body) => [body['PlatformApplicationArn'], body['NextToken']])).toEqual([
+      [applicationArn('mobile'), undefined],
+      [applicationArn('mobile'), '100'],
+    ]);
+
+    const late = platformEndpointArn('mobile', 'late');
+    answers.set('ListEndpointsByPlatformApplication', () => endpointsPage([{ arn: late }]));
+    await openField(PLATFORM_ENDPOINT, [late]);
+    fieldSelect(PLATFORM_ENDPOINT).closeDropdown();
+    answers.set('ListPlatformApplications', () => applicationsPage([{ name: 'new' }]));
+    await openField(APPLICATION, [applicationArn('new')]);
+  });
+
+  it('another application → the endpoint is cleared, and a late page of the first one is not shown; the same one → kept', async () => {
+    answers.set('ListPlatformApplications', () => applicationsPage([{ name: 'one' }, { name: 'two' }]));
+    const ofOne = platformEndpointArn('one', '1');
+    const ofTwo = platformEndpointArn('two', '1');
+    answers.set('ListEndpointsByPlatformApplication', () => endpointsPage([{ arn: ofOne }]));
+    render(tree('application', false));
+    await pick(APPLICATION, applicationArn('one'));
+    await pick(PLATFORM_ENDPOINT, ofOne);
+    await pick(APPLICATION, applicationArn('one'));
+    expect(triggerText(PLATFORM_ENDPOINT)).toContain(ofOne);
+
+    let answerLate: (response: Response) => void = () => undefined;
+    answers.set('ListEndpointsByPlatformApplication', ({ PlatformApplicationArn }) =>
+      PlatformApplicationArn === applicationArn('one')
+        ? new Promise((resolve) => {
+            answerLate = resolve;
+          })
+        : endpointsPage([{ arn: ofTwo }]),
+    );
+    fieldSelect(PLATFORM_ENDPOINT).openDropdown();
+    await waitFor(() => {
+      expect(requestsOf('ListEndpointsByPlatformApplication')).toHaveLength(2);
+    });
+    fieldSelect(PLATFORM_ENDPOINT).closeDropdown();
+    await pick(APPLICATION, applicationArn('two'));
+    expect(chosen).toMatchObject({ application: { arn: applicationArn('two') }, endpoint: undefined });
+    expect(triggerText(PLATFORM_ENDPOINT)).toContain('Choose a platform endpoint');
+    await openField(PLATFORM_ENDPOINT, [ofTwo]);
+    answerLate(endpointsPage([{ arn: ofOne }]));
+    await Promise.resolve();
+    await waitFor(() => {
+      expect(valuesOf(PLATFORM_ENDPOINT)).toEqual([ofTwo]);
+    });
+  });
+
+  it("an application of the second page, by the list's own token → its endpoints are read from their first page", async () => {
+    answers.set('ListPlatformApplications', ({ NextToken }) =>
+      NextToken === undefined
+        ? applicationsPage([{ name: 'first', enabled: 'true' }], 'apps-2')
+        : applicationsPage([{ name: 'second', enabled: 'false' }]),
+    );
+    const held = platformEndpointArn('second', '1');
+    answers.set('ListEndpointsByPlatformApplication', () => endpointsPage([{ arn: held }]));
+    render(tree('application', false));
+    await openField(APPLICATION, [applicationArn('first')]);
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => {
+      expect(valuesOf(APPLICATION)).toEqual([applicationArn('first'), applicationArn('second')]);
+    });
+    expect(requestsOf('ListPlatformApplications').map((body) => body['NextToken'])).toEqual([undefined, 'apps-2']);
+    expect(descriptionOf(APPLICATION, applicationArn('second'))).toBe(`Enabled: false · ${applicationArn('second')}`);
+    fieldSelect(APPLICATION).selectOptionByValue(applicationArn('second'));
+    expect(chosen).toMatchObject({ application: { arn: applicationArn('second'), enabled: 'false' } });
+    await openField(PLATFORM_ENDPOINT, [held]);
+    const [first] = requestsOf('ListEndpointsByPlatformApplication');
+    expect(first?.['PlatformApplicationArn']).toBe(applicationArn('second'));
+    expect(first).not.toHaveProperty('NextToken');
+  });
+});
+
+describe('a delivery stream and its role', () => {
+  it('the streams by name with their type and status, continued from the last name, fresh on reopening', async () => {
+    answers.set('ListDeliveryStreams', ({ ExclusiveStartDeliveryStreamName }) =>
+      ExclusiveStartDeliveryStreamName === undefined ? streamsPage(['alpha', 'beta'], true) : streamsPage(['gamma']),
+    );
+    answers.set('DescribeDeliveryStream', ({ DeliveryStreamName }) =>
+      DeliveryStreamName === 'beta'
+        ? streamDescribed('beta', 'KinesisStreamAsSource', 'CREATING')
+        : streamDescribed(String(DeliveryStreamName)),
+    );
+    render(tree('firehose', false));
+    await openField(STREAM, [streamArn('alpha'), streamArn('beta')]);
+    expect(descriptionOf(STREAM, streamArn('alpha'))).toBe('DirectPut · ACTIVE');
+    expect(descriptionOf(STREAM, streamArn('beta'))).toBe('KinesisStreamAsSource · CREATING');
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => {
+      expect(valuesOf(STREAM)).toEqual([streamArn('alpha'), streamArn('beta'), streamArn('gamma')]);
+    });
+    expect(requestsOf('ListDeliveryStreams')).toEqual([{}, { ExclusiveStartDeliveryStreamName: 'beta' }]);
+    fieldSelect(STREAM).selectOptionByValue(streamArn('gamma'));
+    expect(chosen).toMatchObject({ protocol: 'firehose', stream: { arn: streamArn('gamma'), name: 'gamma' } });
+
+    answers.set('ListDeliveryStreams', () => streamsPage(['late']));
+    await openField(STREAM, [streamArn('late')]);
+  });
+
+  it('every role by name with its ARN and description, whatever it trusts, continued by the marker', async () => {
+    answers.set('ListRoles', ({ Marker }) =>
+      Marker === undefined
+        ? rolesPage([{ name: 'deliver', description: 'For streams', trusts: 'sns.amazonaws.com' }], 'm-2')
+        : rolesPage([{ name: 'other', trusts: 'firehose.amazonaws.com' }]),
+    );
+    render(tree('firehose', false));
+    await openField(ROLE, [roleArn('deliver')]);
+    expect(descriptionOf(ROLE, roleArn('deliver'))).toBe(`${roleArn('deliver')} · For streams`);
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => {
+      expect(valuesOf(ROLE)).toEqual([roleArn('deliver'), roleArn('other')]);
+    });
+    expect(descriptionOf(ROLE, roleArn('other'))).toBe(roleArn('other'));
+    expect(requestsOf('ListRoles').map((body) => body['Marker'])).toEqual([undefined, 'm-2']);
+    fieldSelect(ROLE).selectOptionByValue(roleArn('other'));
+    expect(chosen).toMatchObject({ protocol: 'firehose', stream: undefined, role: { arn: roleArn('other') } });
+
+    answers.set('ListRoles', () => rolesPage([{ name: 'late', trusts: 'sns.amazonaws.com' }]));
+    await openField(ROLE, [roleArn('late')]);
+  });
+
+  it('a listed stream gone before its description → the refusal, nothing to choose; "Retry" reads the list again', async () => {
+    answers.set('ListDeliveryStreams', () => streamsPage(['gone', 'held']));
+    answers.set('DescribeDeliveryStream', ({ DeliveryStreamName }) =>
+      DeliveryStreamName === 'gone'
+        ? Response.json(
+            { __type: 'ResourceNotFoundException', message: 'Firehose gone under account 000000000000 not found.' },
+            { status: 400 },
+          )
+        : streamDescribed('held'),
+    );
+    render(tree('firehose', false));
+    fieldSelect(STREAM).openDropdown();
+    await waitFor(() => {
+      expect(dropdownText(STREAM)).toContain(
+        'ResourceNotFoundException: Firehose gone under account 000000000000 not found.',
+      );
+    });
+    expect(valuesOf(STREAM)).toEqual([]);
+    expect(chosen).toBeUndefined();
+
+    answers.set('ListDeliveryStreams', () => streamsPage(['held']));
+    fireEvent.click(screen.getByText('Retry'));
+    await waitFor(() => {
+      expect(valuesOf(STREAM)).toEqual([streamArn('held')]);
+    });
+    expect(requestsOf('ListDeliveryStreams')).toHaveLength(2);
+    fieldSelect(STREAM).selectOptionByValue(streamArn('held'));
+    expect(chosen).toMatchObject({ stream: { arn: streamArn('held') } });
+  });
+});
+
+interface HeldSource {
+  label: string;
+  protocol: SubscriptionProtocol;
+  things: string;
+  operation: string;
+  /** The page that holds nothing, and the page that holds `value`. */
+  empty: () => Response;
+  held: () => Response;
+  value: string;
+}
+
+const SOURCES: HeldSource[] = [
+  {
+    label: APPLICATION,
+    protocol: 'application',
+    things: 'platform applications',
+    operation: 'ListPlatformApplications',
+    empty: () => applicationsPage([]),
+    held: () => applicationsPage([{ name: 'mobile' }]),
+    value: applicationArn('mobile'),
+  },
+  {
+    label: PLATFORM_ENDPOINT,
+    protocol: 'application',
+    things: 'platform endpoints',
+    operation: 'ListEndpointsByPlatformApplication',
+    empty: () => endpointsPage([]),
+    held: () => endpointsPage([{ arn: platformEndpointArn('mobile', '1') }]),
+    value: platformEndpointArn('mobile', '1'),
+  },
+  {
+    label: STREAM,
+    protocol: 'firehose',
+    things: 'delivery streams',
+    operation: 'ListDeliveryStreams',
+    empty: () => streamsPage([]),
+    held: () => streamsPage(['held']),
+    value: streamArn('held'),
+  },
+  {
+    label: ROLE,
+    protocol: 'firehose',
+    things: 'roles',
+    operation: 'ListRoles',
+    empty: () => rolesPage([]),
+    held: () => rolesPage([{ name: 'deliver', trusts: 'sns.amazonaws.com' }]),
+    value: roleArn('deliver'),
+  },
+];
+
+/** A refusal in the protocol of `operation`. */
+function refusal(operation: string, status: number, code: string, message: string): Response {
+  return operation === 'ListDeliveryStreams' || operation === 'DescribeDeliveryStream'
+    ? Response.json({ __type: code, message }, { status })
+    : xml(
+        operation,
+        `<ErrorResponse><Error><Type>Sender</Type><Code>${code}</Code><Message>${message}</Message></Error></ErrorResponse>`,
+        status,
+      );
+}
+
+describe.each(SOURCES)('the states of "$label"', ({ label, protocol, things, operation, empty, held, value }) => {
+  /** The field with its parent chosen, not opened yet. */
+  async function show() {
+    if (label === PLATFORM_ENDPOINT) {
+      answers.set('ListPlatformApplications', () => applicationsPage([{ name: 'mobile' }]));
+    }
+    answers.set('DescribeDeliveryStream', ({ DeliveryStreamName }) => streamDescribed(String(DeliveryStreamName)));
+    render(tree(protocol, false));
+    if (label === PLATFORM_ENDPOINT) {
+      await pick(APPLICATION, applicationArn('mobile'));
+      chosen = undefined;
+    }
+  }
+
+  it('loading, then empty', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    answers.set(
+      operation,
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await show();
+    fieldSelect(label).openDropdown();
+    await waitFor(() => {
+      expect(requestsOf(operation)).toHaveLength(1);
+    });
+    expect(dropdownText(label)).toContain(`Loading ${things}`);
+    answer(empty());
+    await waitFor(() => {
+      expect(dropdownText(label)).toContain(`No ${things} found`);
+    });
+  });
+
+  it('a failure → its code and message, nothing to choose; "Retry" reads again', async () => {
+    answers.set(operation, () => refusal(operation, 400, 'ValidationError', 'went wrong'));
+    await show();
+    fieldSelect(label).openDropdown();
+    await waitFor(() => {
+      expect(dropdownText(label)).toContain(`The ${things} could not be loaded: ValidationError: went wrong`);
+    });
+    expect(valuesOf(label)).toEqual([]);
+    expect(chosen).toBeUndefined();
+    answers.set(operation, held);
+    fireEvent.click(screen.getByText('Retry'));
+    await waitFor(() => {
+      expect(valuesOf(label)).toEqual([value]);
+    });
+  });
+
+  it('a denial gives its reason', async () => {
+    answers.set(operation, () => refusal(operation, 403, 'AccessDenied', 'not for you'));
+    await show();
+    fieldSelect(label).openDropdown();
+    await waitFor(() => {
+      expect(dropdownText(label)).toContain(`Access denied. ${operation} was refused: not for you`);
+    });
+  });
+
+  it('the emulator silent and the engine silent say different things', async () => {
+    answers.set(operation, () => refusal(operation, 400, 'EmulatorUnavailable', 'no emulator'));
+    await show();
+    fieldSelect(label).openDropdown();
+    await waitFor(() => {
+      expect(dropdownText(label)).toContain('The emulator did not answer');
+    });
+    answers.set(operation, () => Promise.reject(new TypeError('Failed to fetch')));
+    fireEvent.click(screen.getByText('Retry'));
+    await waitFor(() => {
+      expect(dropdownText(label)).toMatch(/EmuForge engine .*did not answer/);
+    });
+    expect(dropdownText(label)).not.toContain('The emulator did not answer');
+  });
+
+  it('a 501 → the field is unavailable and names the operation', async () => {
+    answers.set(operation, () => refusal(operation, 501, 'NotImplemented', ''));
+    await show();
+    fieldSelect(label).openDropdown();
+    const reason = await screen.findByText(
+      `Not implemented by the emulator. The emulator answered 501 Not Implemented for ${operation}.`,
+    );
+    expect(reason).toBeVisible();
+    expect(fieldSelect(label).findTrigger().getElement()).toBeDisabled();
+    expect(chosen).toBeUndefined();
+    expect(requestsOf(operation)).toHaveLength(1);
   });
 });
