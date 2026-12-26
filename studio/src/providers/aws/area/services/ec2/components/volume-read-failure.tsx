@@ -32,13 +32,32 @@ export function VolumeOutage({ state }: { state: ReadFailureState }) {
   );
 }
 
-/** Why no volume can be created during a known outage, above the form. */
+/** Why no volume can be created during a known outage, and what becomes of the form, above it. */
 export function VolumeCreateOutage({ state, reason }: { state: ReadFailureState; reason: string }) {
   return (
     <Alert type="warning" header={reason}>
-      <SpaceBetween direction="horizontal" size="s">
-        <StatusIndicator type={state.type}>{state.first}</StatusIndicator>
-        <ConnectionStatusLink />
+      <SpaceBetween size="xs">
+        <SpaceBetween direction="horizontal" size="s">
+          <StatusIndicator type={state.type}>{state.first}</StatusIndicator>
+          <ConnectionStatusLink />
+        </SpaceBetween>
+        <Box variant="p" color="inherit">
+          This page reconnects by itself when the emulator is available again. Your entries are kept while you stay on
+          this page and discarded if you leave it.
+        </Box>
+      </SpaceBetween>
+    </Alert>
+  );
+}
+
+/** The choices a fresh read cleared, each with what follows from it, beside the actions of a long form. */
+export function VolumeClearedChoices({ lines }: { lines: string[] }) {
+  return (
+    <Alert type="warning" header="Check the cleared choices before you create the volume">
+      <SpaceBetween size="xxs">
+        {lines.map((line) => (
+          <div key={line}>{line}</div>
+        ))}
       </SpaceBetween>
     </Alert>
   );

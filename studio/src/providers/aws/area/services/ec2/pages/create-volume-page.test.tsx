@@ -649,6 +649,10 @@ describe('create volume without a connection', () => {
     const alert = creationAlert();
     expect(alert?.findHeader()?.getElement()).toHaveTextContent(CONNECT);
     expect(alert?.findContent().getElement()).toHaveTextContent(reason);
+    expect(alert?.findContent().getElement()).toHaveTextContent(
+      'This page reconnects by itself when the emulator is available again. ' +
+        'Your entries are kept while you stay on this page and discarded if you leave it.',
+    );
     expect(alert?.findContent().findLink()?.getElement()).toHaveTextContent('Connection status');
     expect(alert?.findContent().findLink()?.getElement()).toHaveAttribute('href', '/');
     expect(frameStatusLink()).toHaveAttribute('href', '/');
@@ -774,6 +778,27 @@ describe('create volume without a connection', () => {
     return field(name).findWarning()?.getElement().textContent;
   }
 
+  const CLEARED = {
+    zone: 'The previous Availability Zone is no longer available. Choose another one.',
+    snapshot:
+      'The previous snapshot is no longer available. Unless you choose another one, the new volume will be empty.',
+    key: 'The previous KMS key is no longer available. Unless you choose another one, no key is sent.',
+  };
+
+  /** What the warning at the end of the form, next to its actions, says of the cleared choices. */
+  function expectCleared(...lines: string[]) {
+    const alerts = page.findForm()?.findContent()?.findAllAlerts() ?? [];
+    expect(alerts.map((alert) => alert.findContent().getElement().textContent)).toEqual(
+      lines.length === 0 ? [] : [lines.join('')],
+    );
+    if (alerts[0] === undefined) return;
+    expect(alerts[0].findHeader()?.getElement()).toHaveTextContent(
+      'Check the cleared choices before you create the volume',
+    );
+    const addTag = screen.getByRole('button', { name: 'Add tag' });
+    expect(addTag.compareDocumentPosition(alerts[0].getElement())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  }
+
   /** The failed read of a field's choices, beside its form field. */
   function checkFailure(things: string) {
     return page
@@ -840,6 +865,7 @@ describe('create volume without a connection', () => {
       expect(choice('KMS key').findTrigger().getElement()).toHaveTextContent('alias/renamed');
       expect(select().findTrigger().getElement()).toHaveTextContent('us-east-1b');
       for (const each of ['zone', 'Snapshot', 'KMS key']) expect(warning(each)).toBeUndefined();
+      expectCleared();
       expect(listVolumeSnapshots).toHaveBeenCalledTimes(2);
       expect(readKeys).toHaveBeenCalledTimes(2);
       expectTyped();
@@ -880,7 +906,7 @@ describe('create volume without a connection', () => {
     expect(listVolumeSnapshots).toHaveBeenCalledExactlyOnceWith(endpoint, undefined, expect.any(AbortSignal));
   });
 
-  it('clears each choice the fresh reads no longer hold and says so at its field', async () => {
+  it('clears each choice the fresh reads no longer hold and says so at its field and by the actions', async () => {
     const { connect } = openAt(connection);
     await fillForm();
     connect(notStarted);
@@ -895,6 +921,7 @@ describe('create volume without a connection', () => {
     expect(warning('zone')).toBe('The previous Availability Zone is no longer available.');
     expect(warning('Snapshot')).toBe('The previous snapshot is no longer available.');
     expect(warning('KMS key')).toBe('The previous KMS key is no longer available.');
+    expectCleared(CLEARED.zone, CLEARED.snapshot, CLEARED.key);
     expect(listVolumeSnapshots).toHaveBeenCalledTimes(2);
     expect(select().findPlaceholder()?.getElement()).toHaveTextContent('Choose an Availability Zone');
     expect(choice('Snapshot').findTrigger().getElement()).toHaveTextContent('No snapshot');
@@ -908,11 +935,37 @@ describe('create volume without a connection', () => {
     await choose('KMS key', 'arn:key-2');
     expect(warning('zone')).toBeUndefined();
     expect(warning('KMS key')).toBeUndefined();
+    expectCleared(CLEARED.snapshot);
+    creationReady();
     submit();
     await waitFor(expectVolumeHeading);
     const sent = vi.mocked(createVolume).mock.calls[0]?.[1];
     expect(sent).toMatchObject({ zone: 'us-east-1c', size: 8, kmsKeyId: 'arn:key-2' });
     expect(sent).not.toHaveProperty('snapshotId');
+  });
+
+  it('warns by the actions only while a cleared choice stands and the form can be sent', async () => {
+    const { connect } = openAt(connection);
+    await fillForm();
+    connect(notStarted);
+    expectCleared();
+    answerAfresh();
+    vi.mocked(listVolumeSnapshots).mockResolvedValue({ items: [{ id: 'snap-new', size: 4 }] });
+    readKeys.mockResolvedValue({ items: [] });
+    connect(connection);
+    await waitFor(creationReady);
+    expectCleared(CLEARED.snapshot, CLEARED.key);
+    encrypt();
+    expectCleared(CLEARED.snapshot);
+
+    connect(notStarted);
+    expectCleared();
+    connect(connection);
+    await waitFor(creationReady);
+    expectCleared(CLEARED.snapshot);
+    await choose('Snapshot', 'snap-new');
+    expect(warning('Snapshot')).toBeUndefined();
+    expectCleared();
   });
 
   it('offers Retry where a check fails, claims no absence and never submits the unchecked choice', async () => {
@@ -932,6 +985,7 @@ describe('create volume without a connection', () => {
     ] as const) {
       await waitFor(() => expect(checkFailure(things)?.getElement()).toHaveTextContent('InternalError'));
       expect(warning(name)).toBeUndefined();
+      expectCleared();
       expect(choice(name).findTrigger().getElement()).toHaveTextContent(shown);
       expectBlocked();
       act(() => checkFailure(things)?.findButton()?.click());
