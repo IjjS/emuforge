@@ -12,7 +12,6 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
-import { ChoiceSelect } from '../../../components/choice-select';
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
 import { actionFailureItem, readFailureState } from '../../../components/failure-states';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
@@ -23,6 +22,8 @@ import { failureOf, noEndpoint, usePageSignal } from '../../../components/use-to
 import { withValues } from '../../../lib/ec2-client';
 import { checkTagRows, type TagRow } from '../../../lib/tag-rows';
 import type { ScreenPageProps } from '../../../screens';
+import { Ec2ReadSelect } from '../components/ec2-read-choice';
+import { unavailableRead, unavailableReason, type UnavailableRead } from '../components/ec2-read-unavailable';
 import { SnapshotVolumeFailure } from '../components/snapshot-volume-failure';
 import { createSnapshot, SNAPSHOT_OPERATIONS, type NewSnapshot } from '../snapshot-api';
 import { SNAPSHOTS_PATH, SNAPSHOTS_WORD } from '../snapshot-format';
@@ -64,6 +65,8 @@ export function CreateSnapshotPage({ connection }: ScreenPageProps) {
   // The last read of the volumes that failed, until one succeeds or the connection is connected again.
   const [volumeFailure, setVolumeFailure] = useState<RequestFailure>();
   const [retrying, setRetrying] = useState(false);
+  // The 501 that made the volumes unavailable, and which of the two controls asked: the field says its own.
+  const [refused, setRefused] = useState<{ failure: UnavailableRead; by: 'field' | 'retry' }>();
   // One more each time the connection is connected again, so an open list of volumes is read again by itself.
   const [reconnects, setReconnects] = useState(0);
   const connected = connection.result?.kind === 'connected';
@@ -73,30 +76,51 @@ export function CreateSnapshotPage({ connection }: ScreenPageProps) {
     if (connected) {
       setReconnects(reconnects + 1);
       setVolumeFailure(undefined);
+      setRefused(undefined);
     }
   }
 
   const volumeChoices = snapshotVolumeChoices(engineOrigin);
-  const readVolumes: ChoiceSource<Volume>['read'] = async (at, text, token, signal) => {
-    try {
-      const answer = await volumeChoices.read(at, text, token, signal);
-      if (!signal.aborted) setVolumeFailure(undefined);
-      return answer;
-    } catch (error) {
-      if (!signal.aborted) setVolumeFailure(failureOf(error, VOLUME_OPERATIONS.describeVolumes));
-      throw error;
-    }
+  const readVolumesBy =
+    (by: 'field' | 'retry'): ChoiceSource<Volume>['read'] =>
+    async (at, text, token, signal) => {
+      try {
+        const answer = await volumeChoices.read(at, text, token, signal);
+        if (!signal.aborted) setVolumeFailure(undefined);
+        return answer;
+      } catch (error) {
+        if (!signal.aborted) {
+          const reason = failureOf(error, VOLUME_OPERATIONS.describeVolumes);
+          const unavailable = unavailableRead(reason);
+          setVolumeFailure(reason);
+          if (unavailable !== undefined) setRefused((current) => current ?? { failure: unavailable, by });
+        }
+        throw error;
+      }
+    };
+  // The field stops by itself after a 501 of its own; after one of "Retry" it is given nothing to ask with.
+  const refusedRetry = refused?.by === 'retry' ? refused.failure : undefined;
+  const volumeSource: ChoiceSource<Volume> =
+    refusedRetry === undefined
+      ? { ...volumeChoices, key: [...volumeChoices.key, reconnects], read: readVolumesBy('field') }
+      : {
+          ...volumeChoices,
+          key: [...volumeChoices.key, reconnects, 'unavailable'],
+          read: () => Promise.resolve({ items: [] }),
+        };
+  const shownFailure = refused === undefined ? volumeFailure : refusedRetry;
+  const volumeState = shownFailure && {
+    failure: shownFailure,
+    state: readFailureState(shownFailure, connection, 'volume list'),
   };
-  const volumeState =
-    volumeFailure === undefined ? undefined : readFailureState(volumeFailure, connection, 'volume list');
 
   // The list is closed by the time "Retry" is pressed and is read afresh when it opens: this asks whether it can be.
   const handleRetryVolumes = async () => {
-    if (retrying || engineOrigin === undefined) return;
+    if (retrying || refused !== undefined || engineOrigin === undefined) return;
     const signal = pageSignal();
     setRetrying(true);
     try {
-      await readVolumes(engineOrigin, '', undefined, signal);
+      await readVolumesBy('retry')(engineOrigin, '', undefined, signal);
     } catch {
       // The failure is shown with the field.
     } finally {
@@ -189,11 +213,11 @@ export function CreateSnapshotPage({ connection }: ScreenPageProps) {
             <Container header={<Header variant="h2">Snapshot settings</Header>}>
               <SpaceBetween size="l">
                 <FormField label="Volume" errorText={missingVolume ? 'Choose a volume.' : undefined}>
-                  <ChoiceSelect
-                    source={{ ...volumeChoices, key: [...volumeChoices.key, reconnects], read: readVolumes }}
+                  <Ec2ReadSelect
+                    source={volumeSource}
                     connection={connection}
                     things="volumes"
-                    none="No volumes found."
+                    none={refusedRetry === undefined ? 'No volumes found.' : unavailableReason(refusedRetry)}
                     ariaLabel="Volume"
                     placeholder="Choose a volume"
                     triggerVariant="option"
@@ -204,9 +228,9 @@ export function CreateSnapshotPage({ connection }: ScreenPageProps) {
                     onChange={setVolume}
                   />
                 </FormField>
-                {volumeState?.recovery === true && (
+                {volumeState !== undefined && (volumeState.state.recovery || refusedRetry !== undefined) && (
                   <SnapshotVolumeFailure
-                    state={volumeState}
+                    {...volumeState}
                     retrying={retrying}
                     onRetry={() => void handleRetryVolumes()}
                   />

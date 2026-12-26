@@ -1,6 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 import { createContext, useContext, useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -143,6 +143,14 @@ async function shownVolume(expected: string) {
   await waitFor(() => expect(volumes().findDropdown().findOptionByValue(expected)).not.toBeNull());
 }
 
+const loadMore = () => volumes().findDropdownFooter()?.findButton() ?? null;
+
+const closeVolumes = () =>
+  act(async () => {
+    volumes().closeDropdown();
+    await Promise.resolve();
+  });
+
 async function chooseNear() {
   await openVolumes(near.id);
   act(() => volumes().selectOptionByValue(near.id));
@@ -238,6 +246,45 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const LACKING = 'The emulator answered 501 Not Implemented for DescribeVolumes';
+const lacking = () => refusal({ kind: 'not-implemented', operation: 'DescribeVolumes' });
+
+/** The form's own content, without the emulator line, which has a link and a status of its own. */
+function formContent() {
+  const content = page.findForm()?.findContent();
+  if (content == null) throw new Error('Missing form');
+  return content;
+}
+
+/** The states the form shows outside the list of volumes. */
+const formStates = () =>
+  formContent()
+    .findAllStatusIndicators()
+    .map((each) => each.getElement())
+    .filter((each) => !volumes().getElement().contains(each) && !volumes().findDropdown().getElement().contains(each))
+    .map((each) => each.textContent);
+
+const formButton = (name: string) =>
+  formContent()
+    .findAllButtons()
+    .find((each) => each.findTextRegion()?.getElement().textContent === name);
+
+const statusLink = () =>
+  formContent()
+    .findAllLinks()
+    .find((each) => each.getElement().textContent === 'Connection status');
+
+/** Opens the list of volumes twice more: it says why it is unavailable, offers no Retry and asks nothing. */
+async function expectNoMoreVolumeReads(reads: number) {
+  for (let opening = 0; opening < 2; opening += 1) {
+    await closeVolumes();
+    act(() => volumes().openDropdown());
+    await waitFor(() => expect(volumes().findDropdown().findFooterRegion()).not.toBeNull());
+    expect(volumes().findErrorRecoveryButton()).toBeNull();
+  }
+  expect(listVolumes).toHaveBeenCalledTimes(reads);
+}
+
 describe('volume choice', () => {
   it('reads volumes when opened, says when it loads, describes each and follows the token to a further page', async () => {
     const read = deferred<Awaited<ReturnType<typeof listVolumes>>>();
@@ -253,13 +300,14 @@ describe('volume choice', () => {
     expect(volumes().findDropdown().findOptionByValue(near.id)?.getElement()).toHaveTextContent(
       '3 GiB · available · us-east-1a',
     );
-    act(() => screen.getByRole('button', { name: 'Load more' }).click());
+    expect(loadMore()?.getElement()).toHaveTextContent('Load more');
+    act(() => loadMore()?.click());
     await shownVolume(far.id);
     expect(listVolumes).toHaveBeenLastCalledWith(endpoint, 'page-two', signal);
     expect(volumes().findDropdown().findOptionByValue(far.id)?.getElement()).toHaveTextContent(
       '8 GiB · in-use · us-east-1b',
     );
-    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+    expect(loadMore()).toBeNull();
     act(() => volumes().selectOptionByValue(far.id));
     submit();
     await waitFor(() => expect(createSnapshot).toHaveBeenCalledWith(endpoint, { volumeId: far.id }, signal));
@@ -293,7 +341,7 @@ describe('volume choice', () => {
     open();
     await waitFor(volumes);
     act(() => volumes().openDropdown());
-    expect(await screen.findByText('No volumes found.')).toBeVisible();
+    await waitFor(() => expect(volumes().findDropdown().getElement()).toHaveTextContent('No volumes found.'));
     act(() => volumes().closeDropdown());
     await openVolumes(near.id);
   });
@@ -319,7 +367,6 @@ describe('volume choice', () => {
       { kind: 'emulator-did-not-answer', operation: 'DescribeVolumes', message: 'timed out' },
       'The emulator did not answer',
     ],
-    ['a 501', { kind: 'not-implemented', operation: 'DescribeVolumes' }, '501 Not Implemented for DescribeVolumes'],
   ])('shows the reason of %s and reads again on Retry', async (_name, failure, text) => {
     vi.mocked(listVolumes).mockRejectedValueOnce(refusal(failure));
     open();
@@ -329,17 +376,54 @@ describe('volume choice', () => {
     act(() => volumes().findErrorRecoveryButton()?.click());
     await shownVolume(near.id);
   });
+
+  it('names DescribeVolumes answered 501, keeps the draft and reads no more, without a second state', async () => {
+    open();
+    await waitFor(volumes);
+    await chooseNear();
+    describeIt('before change');
+    await closeVolumes();
+    vi.mocked(listVolumes).mockRejectedValue(lacking());
+    act(() => volumes().openDropdown());
+    await waitFor(() => expect(formStates()).toEqual(['Not implemented by the emulator']));
+    expect(field('Volume').getElement()).toHaveTextContent(`${LACKING}, so Studio cannot show the volumes.`);
+    const reads = vi.mocked(listVolumes).mock.calls.length;
+    await expectNoMoreVolumeReads(reads);
+    expect(formButton('Retry')).toBeUndefined();
+    expect(volumes().findTrigger().getElement()).toHaveTextContent(near.id);
+    expect(description().getTextareaValue()).toBe('before change');
+    submit();
+    await waitFor(() => expect(listedIds()).toEqual([id]));
+    expect(createSnapshot).toHaveBeenCalledExactlyOnceWith(
+      endpoint,
+      { volumeId: near.id, description: 'before change' },
+      signal,
+    );
+  });
+
+  it('keeps the volumes read before a further page is answered 501, with no Load more or Retry', async () => {
+    vi.mocked(listVolumes)
+      .mockResolvedValueOnce({ items: [near], next: 'page-two' })
+      .mockRejectedValue(lacking());
+    open();
+    await waitFor(volumes);
+    await openVolumes(near.id);
+    act(() => loadMore()?.click());
+    await waitFor(() => expect(formStates()).toEqual(['Not implemented by the emulator']));
+    await shownVolume(near.id);
+    expect(loadMore()).toBeNull();
+    await expectNoMoreVolumeReads(2);
+    await shownVolume(near.id);
+  });
 });
 
 describe('while the emulator is not started', () => {
   const silent = () => refusal({ kind: 'emulator-did-not-answer', operation: 'DescribeVolumes', message: '' });
-  const unread = () => screen.queryByText('The volume list could not be read.');
-  // The emulator line has a link and a status of its own; the field's stand in the form.
-  const inForm = () => {
-    const form = page.findForm();
-    if (form === null) throw new Error('Missing form');
-    return within(form.getElement());
-  };
+  const unread = () =>
+    formContent()
+      .findAllBoxes()
+      .find((each) => each.getElement().textContent === 'The volume list could not be read.')
+      ?.getElement();
 
   it('says the volumes could not be read, with Retry and Connection status, and what was entered stays', async () => {
     vi.mocked(listVolumes).mockRejectedValue(silent());
@@ -347,22 +431,23 @@ describe('while the emulator is not started', () => {
     await waitFor(volumes);
     describeIt('before change');
     act(() => volumes().openDropdown());
-    await waitFor(() => expect(unread()).toBeVisible());
+    await waitFor(() => expect(unread()).toBeDefined());
+    expect(unread()).toBeVisible();
     expect(volumes().findStatusIndicator()?.getElement()).toHaveTextContent('Not started on port 9311');
     act(() => volumes().closeDropdown());
     expect(unread()).toBeVisible();
-    expect(inForm().getByText('9311').parentElement).toHaveTextContent('Not started on port 9311');
-    expect(inForm().getByRole('link', { name: 'Connection status' })).toHaveAttribute('href', '/');
+    expect(formStates()).toEqual(['Not started on port 9311']);
+    expect(statusLink()?.getElement()).toHaveAttribute('href', '/');
 
     const reads = vi.mocked(listVolumes).mock.calls.length;
-    act(() => inForm().getByRole('button', { name: 'Retry' }).click());
+    act(() => formButton('Retry')?.click());
     await waitFor(() => expect(listVolumes).toHaveBeenCalledTimes(reads + 1));
-    await waitFor(() => expect(inForm().getByRole('button', { name: 'Retry' })).not.toHaveAttribute('aria-disabled'));
+    await waitFor(() => expect(formButton('Retry')?.getElement()).not.toHaveAttribute('aria-disabled'));
     expect(unread()).toBeVisible();
 
     vi.mocked(listVolumes).mockResolvedValue({ items: [near] });
-    act(() => inForm().getByRole('button', { name: 'Retry' }).click());
-    await waitFor(() => expect(unread()).toBeNull());
+    act(() => formButton('Retry')?.click());
+    await waitFor(() => expect(unread()).toBeUndefined());
     await openVolumes(near.id);
     expect(description().getTextareaValue()).toBe('before change');
     expect(createSnapshot).not.toHaveBeenCalled();
@@ -373,11 +458,50 @@ describe('while the emulator is not started', () => {
     const { connect } = openWith(notStarted);
     await waitFor(volumes);
     act(() => volumes().openDropdown());
-    await waitFor(() => expect(unread()).toBeVisible());
+    await waitFor(() => expect(unread()).toBeDefined());
     vi.mocked(listVolumes).mockResolvedValue({ items: [near] });
     connect(connected);
     await shownVolume(near.id);
-    expect(unread()).toBeNull();
+    expect(unread()).toBeUndefined();
+  });
+
+  it('makes the form’s Retry and the field unavailable once that Retry is answered 501, until reconnected', async () => {
+    const { connect } = openWith(connected);
+    await waitFor(volumes);
+    await chooseNear();
+    describeIt('before change');
+    await closeVolumes();
+    connect(notStarted);
+    vi.mocked(listVolumes).mockRejectedValue(silent());
+    act(() => volumes().openDropdown());
+    await waitFor(() => expect(unread()).toBeDefined());
+    await closeVolumes();
+
+    vi.mocked(listVolumes).mockRejectedValue(lacking());
+    act(() => formButton('Retry')?.click());
+    await waitFor(() => expect(formStates()).toEqual(['Not implemented by the emulator']));
+    expect(formContent().getElement()).toHaveTextContent(`${LACKING}, so Studio cannot show the volume list.`);
+    expect(statusLink()).toBeUndefined();
+    const reads = vi.mocked(listVolumes).mock.calls.length;
+    await waitFor(() => expect(formButton('Retry')?.isDisabled()).toBe(true));
+    act(() => formButton('Retry')?.focus());
+    expect(formButton('Retry')?.findDisabledReason()?.getElement()).toHaveTextContent(`${LACKING}.`);
+    act(() => formButton('Retry')?.click());
+    act(() => volumes().openDropdown());
+    await waitFor(() => expect(volumes().findDropdown().getElement()).toHaveTextContent(`${LACKING}.`));
+    await expectNoMoreVolumeReads(reads);
+    expect(formStates()).toEqual(['Not implemented by the emulator']);
+    expect(volumes().findTrigger().getElement()).toHaveTextContent(near.id);
+    expect(description().getTextareaValue()).toBe('before change');
+
+    await closeVolumes();
+    vi.mocked(listVolumes).mockResolvedValue({ items: [near, far] });
+    connect(connected);
+    expect(formStates()).toEqual([]);
+    await openVolumes(far.id);
+    expect(listVolumes).toHaveBeenCalledTimes(reads + 1);
+    expect(volumes().findTrigger().getElement()).toHaveTextContent(near.id);
+    expect(description().getTextareaValue()).toBe('before change');
   });
 
   it('keeps the volume, the description and the tags through a lost connection, and sends them after it', async () => {
