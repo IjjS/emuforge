@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import { NameText } from '../../../components/name-text';
 import { ValueText } from '../../../components/value-text';
 import type { ActivitySectionProps } from '../contracts';
-import { useCancelUpdate, useUpdateClusterVersion, useUpdateListing, useVisit } from '../queries';
+import { EKS_KEYS, useCancelUpdate, useUpdateClusterVersion, useUpdateListing, useVisit } from '../queries';
 import { LIST_PAGE_SIZE, OPERATIONS } from '../requests/client';
 import { canCancelRollback } from '../requests/readings';
 import type { UpdateRecord } from '../requests/updates';
@@ -18,13 +18,21 @@ import { DateText, EmptyList, ListPagination, ListPreferences, NONE, RecordState
 import { CancellationFields, UpdateFields } from './update-detail';
 import { useUpdateReads, type UpdateRead } from './update-reads';
 import { UpdateRowStatus } from './update-row';
-import { REVEAL_MARGIN, useRefreshes, useReveal, useRowActivation, useUnavailable } from './use-activity';
+import {
+  REVEAL_MARGIN,
+  useHeldAnswers,
+  useKeptUnavailable,
+  useRefreshes,
+  useReveal,
+  useRowActivation,
+  useUnavailable,
+} from './use-activity';
 import { WriteDialog } from './write-dialog';
 
-/** An accepted cancellation, and the read shown when it came. That read is out of date until another replaces it. */
+/** An accepted cancellation, shown in place of the answers from before it. */
 interface CancellationAnswer {
   update: UpdateRecord;
-  replaces: UpdateRead['value'];
+  replaces: ReadonlySet<unknown>;
 }
 
 /** The changes of the cluster itself: its version, the updates EKS keeps, and the cancellation of a rollback. */
@@ -48,7 +56,8 @@ export function Updates({
   }
 
   const [pageSize, setPageSize] = useState(LIST_PAGE_SIZE);
-  const listing = useUpdateListing(endpoint, name, pageSize);
+  const list = useKeptUnavailable();
+  const listing = list.kept(useUpdateListing(list.unavailable ? undefined : endpoint, name, pageSize));
   const rows = listing.items ?? [];
   const reads = useUpdateReads(endpoint, name, selected === undefined ? rows : [...rows, selected]);
   const refresh = () => {
@@ -65,11 +74,12 @@ export function Updates({
   const [cancelling, setCancelling] = useState<string>();
   const cancel = useCancelUpdate(endpoint, name, cancelling);
   const cancelUnavailable = useUnavailable(OPERATIONS.cancelUpdate, cancel.failure);
+  const heldAnswers = useHeldAnswers();
   const [answer, setAnswer] = useState<CancellationAnswer>();
 
   function shownRead(id: string): UpdateRead | undefined {
     const read = reads.get(id);
-    return answer?.update.id === id && read?.value !== undefined && read.value === answer.replaces
+    return answer?.update.id === id && read?.value !== undefined && answer.replaces.has(read.value)
       ? { ...read, value: { found: true, value: answer.update } }
       : read;
   }
@@ -114,7 +124,7 @@ export function Updates({
     cancel.submit(id, (cancelled) => {
       if (!isCurrent()) return;
       setCancelling(undefined);
-      setAnswer({ update: cancelled, replaces: reads.get(id)?.value });
+      setAnswer({ update: cancelled, replaces: heldAnswers(EKS_KEYS.update(name, id)) });
       onResult([{ type: 'success', content: `Cancellation requested for ${id}.` }]);
     });
   }
@@ -220,6 +230,7 @@ export function Updates({
                 title="Update list preferences"
                 things="updates"
                 pageSize={pageSize}
+                disabled={list.unavailable !== undefined}
                 onChange={setPageSize}
               />
             }
