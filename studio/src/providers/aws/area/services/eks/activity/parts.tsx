@@ -1,10 +1,12 @@
 import Box from '@cloudscape-design/components/box';
+import CollectionPreferences from '@cloudscape-design/components/collection-preferences';
 import Link from '@cloudscape-design/components/link';
 import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator, { type StatusIndicatorProps } from '@cloudscape-design/components/status-indicator';
 import type { ReactNode } from 'react';
 
+import { useAreaModalRoot } from '../../../components/area-modal';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { creationDateText } from '../../../components/format-date';
 import { NameText } from '../../../components/name-text';
@@ -13,7 +15,7 @@ import type { TokenListing } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import { CLUSTERS_PATH } from '../contracts';
 import type { EksRead } from '../queries';
-import type { RecordRead } from '../requests/client';
+import { LIST_PAGE_SIZE, type RecordRead } from '../requests/client';
 import { EksReadFailure } from '../requests/read-failure';
 
 /** What stands in the place of a value the emulator did not return. */
@@ -31,7 +33,45 @@ export function StatusText<Status extends string>({
   status: Status | undefined;
   typeOf: (status: Status) => StatusIndicatorProps.Type;
 }) {
-  return status ? <StatusIndicator type={typeOf(status)}>{status}</StatusIndicator> : <>{NONE}</>;
+  if (!status) return <>{NONE}</>;
+  return (
+    <StatusIndicator type={typeOf(status)}>
+      <ValueText kind="fixed" value={status} />
+    </StatusIndicator>
+  );
+}
+
+/** ListUpdates refuses a page above 25. */
+const PAGE_SIZES = [2, 10, LIST_PAGE_SIZE];
+
+/** The choice of a list's page size, in a dialog named for the list, since a page of activity has two. */
+export function ListPreferences({
+  title,
+  things,
+  pageSize,
+  onChange,
+}: {
+  title: string;
+  things: string;
+  pageSize: number;
+  onChange: (pageSize: number) => void;
+}) {
+  const modalRoot = useAreaModalRoot();
+  return (
+    <CollectionPreferences
+      {...modalRoot}
+      title={title}
+      confirmLabel="Confirm"
+      cancelLabel="Cancel"
+      closeAriaLabel="Close modal"
+      preferences={{ pageSize }}
+      pageSizePreference={{
+        title: 'Page size',
+        options: PAGE_SIZES.map((size) => ({ value: size, label: `${String(size)} ${things}` })),
+      }}
+      onConfirm={({ detail }) => onChange(detail.pageSize ?? pageSize)}
+    />
+  );
 }
 
 /** Previous and Next over the pages a list has tokens for, once there is more than one. */

@@ -563,13 +563,16 @@ describe('a cluster that cannot be shown', () => {
     expect(alert).toHaveTextContent('Not here.');
     expect(values()['Cluster ARN']).toBe(ARN);
     expect(button('Delete cluster')).toBeEnabled();
-    const others = calls.filter((call) => call.operation !== failing).length;
+    const others = calls.filter((call) => call.operation !== failing);
 
     respond.mockImplementation(held);
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
     if (role === undefined) expect(await screen.findByText(shown)).toBeInTheDocument();
     else expect(await screen.findByRole(role, { name: shown })).toBeInTheDocument();
-    expect(calls.filter((call) => call.operation !== failing)).toHaveLength(others);
+    // The recovered list of updates reads its one row. Nothing else is asked again.
+    const rows =
+      failing === 'ListUpdates' ? [{ operation: 'DescribeUpdate', input: { name: NAME, updateId: 'u-old' } }] : [];
+    expect(calls.filter((call) => call.operation !== failing)).toEqual([...others, ...rows]);
   });
 });
 
