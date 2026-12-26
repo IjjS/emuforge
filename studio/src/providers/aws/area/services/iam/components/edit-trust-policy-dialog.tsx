@@ -9,7 +9,7 @@ import { DialogRefusal } from '../../../components/dialog-refusal';
 import { DiscardDialog } from '../../../components/discard-dialog';
 import type { FlashItem } from '../../../components/page-flash';
 import { usePageFlash } from '../../../components/page-flash';
-import { documentErrorText, documentTextForDisplay } from '../document-text';
+import { documentTextForDisplay, isOneJsonValue } from '../document-text';
 import { failureOf, useUpdateTrustPolicy } from '../queries';
 import { DocumentEditor } from './document-editor';
 import { actionFailureItem } from './failures';
@@ -44,9 +44,7 @@ export function EditTrustPolicyDialog({
 }: EditTrustPolicyDialogProps) {
   const [startText] = useState(() => documentTextForDisplay(document));
   const [text, setText] = useState(startText);
-  // Once a save was tried, the document's error follows the text.
-  const [checked, setChecked] = useState(false);
-  const errorText = checked ? documentErrorText(text) : undefined;
+  const [submits, setSubmits] = useState(0);
   const [failure, setFailure] = useState<FlashItem>();
   const flash = usePageFlash();
   const update = useUpdateTrustPolicy(engineOrigin);
@@ -62,8 +60,8 @@ export function EditTrustPolicyDialog({
     if (pending || roleMissing) {
       return;
     }
-    setChecked(true);
-    if (documentErrorText(text) !== undefined) {
+    setSubmits((count) => count + 1);
+    if (!isOneJsonValue(text)) {
       return;
     }
     setFailure(undefined);
@@ -113,7 +111,7 @@ export function EditTrustPolicyDialog({
             ref={documentRef}
             label="Trust policy"
             description="Who may assume this role, as one JSON value. It is sent as typed."
-            errorText={errorText}
+            submits={submits}
             value={text}
             onChange={setText}
             disabled={pending}

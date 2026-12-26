@@ -9,7 +9,7 @@ import { DialogRefusal } from '../../../components/dialog-refusal';
 import { DiscardDialog } from '../../../components/discard-dialog';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
-import { documentErrorText, documentTextForDisplay } from '../document-text';
+import { documentTextForDisplay, isOneJsonValue } from '../document-text';
 import { failureOf, useCreatePolicyVersion, useManagedPolicyDocument } from '../queries';
 import { DocumentEditor } from './document-editor';
 import { actionFailureItem } from './failures';
@@ -65,9 +65,8 @@ export function EditPolicyDialog({
     setText(initialText);
     setStart(initialText);
   }
-  const [checked, setChecked] = useState(false);
+  const [submits, setSubmits] = useState(0);
   const [failure, setFailure] = useState<FlashItem>();
-  const errorText = checked && text !== undefined ? documentErrorText(text) : undefined;
   const changed = text !== start;
 
   const { asking, documentRef, handleDismiss, handleDiscardAnswer } = useRoleDraftDismiss(changed, pending, onClose);
@@ -76,8 +75,8 @@ export function EditPolicyDialog({
     if (pending || policyMissing || text === undefined || !changed) {
       return;
     }
-    setChecked(true);
-    if (documentErrorText(text) !== undefined) {
+    setSubmits((count) => count + 1);
+    if (!isOneJsonValue(text)) {
       return;
     }
     setFailure(undefined);
@@ -129,7 +128,7 @@ export function EditPolicyDialog({
               ref={documentRef}
               label="Policy document"
               description="Saving creates a new version and makes it the default."
-              errorText={errorText}
+              submits={submits}
               value={text}
               onChange={setText}
               disabled={pending}

@@ -31,7 +31,7 @@ function Editor({
     <DocumentEditor
       label="Policy document"
       description="Saving creates a new version and makes it the default."
-      errorText={checkOnChange ? documentErrorText(text) : undefined}
+      submits={checkOnChange ? 1 : 0}
       value={text}
       onChange={(next) => {
         setText(next);
@@ -251,18 +251,26 @@ describe('the JSON error of the document editor', () => {
     };
   }
 
-  it('says where the text goes wrong on "Format JSON" and keeps it; corrected, it is indented with no error', () => {
+  it('says where the text goes wrong on "Format JSON" alone; an edit keeps the sentence, a correction clears it', () => {
     const { field, type, format, error } = openEditor();
     const malformed = '{\n  "Statement": [],\n  }';
     type(malformed);
     format();
     expect(error()).toBe('Enter the policy as one JSON value. Line 3, column 3.');
+    expect(field).toHaveAttribute('aria-invalid', 'true');
     expect(field).toHaveValue(malformed);
 
-    type('{\n  "Statement": []\n  }');
-    format();
+    type('{\n  "Statements": [],\n  }');
+    expect(error()).toBe('Enter the policy as one JSON value.');
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+
+    type('{\n  "Statements": []\n  }');
     expect(error()).toBeUndefined();
-    expect(field).toHaveValue('{\n  "Statement": []\n}');
+    expect(field).not.toHaveAttribute('aria-invalid', 'true');
+    format();
+    expect(field).toHaveValue('{\n  "Statements": []\n}');
+    expect(error()).toBeUndefined();
+    expect(field).not.toHaveAttribute('aria-invalid', 'true');
   });
 
   it('shows the sentence alone for an empty text', () => {

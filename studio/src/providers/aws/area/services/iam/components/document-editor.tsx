@@ -4,15 +4,15 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import Textarea, { type TextareaProps } from '@cloudscape-design/components/textarea';
 import { useState, type Ref } from 'react';
 
-import { documentErrorText, indentJson } from '../document-text';
+import { documentErrorText, indentJson, isOneJsonValue, NOT_JSON_TEXT } from '../document-text';
 import { CopyDocument } from './copy-document';
 import styles from './document-editor.module.scss';
 
 interface DocumentEditorProps {
   label: string;
   description?: string;
-  /** Shown below the field; none while the text is accepted or not yet checked. */
-  errorText?: string | undefined;
+  /** How often the text was submitted. From the first time on, the field's error follows the text. */
+  submits: number;
   value: string;
   onChange: (text: string) => void;
   /** A save is in flight: the field cannot be changed. */
@@ -22,11 +22,14 @@ interface DocumentEditorProps {
   ref?: Ref<TextareaProps.Ref>;
 }
 
-/** A document's field. */
+/**
+ * A document's field, with its error. "Format JSON" and each submit say where the text goes wrong; from the next edit
+ * on the error is its sentence alone, so that a screen reader is not told the whole error again at every key.
+ */
 export function DocumentEditor({
   label,
   description,
-  errorText,
+  submits,
   value,
   onChange,
   disabled = false,
@@ -34,11 +37,20 @@ export function DocumentEditor({
   ref,
 }: DocumentEditorProps) {
   const [formatChecked, setFormatChecked] = useState(false);
-  const fieldError = errorText ?? (formatChecked ? documentErrorText(value) : undefined);
+  // The text is as it was when "Format JSON" was last pressed.
+  const [formatCurrent, setFormatCurrent] = useState(false);
+  // The submits made before the last edit; a later one was made with the text as it is.
+  const [submitsBeforeEdit, setSubmitsBeforeEdit] = useState(0);
+  const located = formatCurrent || submits > submitsBeforeEdit;
+  let fieldError;
+  if ((submits > 0 || formatChecked) && !isOneJsonValue(value)) {
+    fieldError = located ? documentErrorText(value) : NOT_JSON_TEXT;
+  }
 
   const handleFormat = () => {
-    const invalid = documentErrorText(value) !== undefined;
+    const invalid = !isOneJsonValue(value);
     setFormatChecked(invalid);
+    setFormatCurrent(true);
     if (!invalid) {
       onChange(indentJson(value));
     }
@@ -63,6 +75,8 @@ export function DocumentEditor({
         ref={ref}
         value={value}
         onChange={({ detail }) => {
+          setFormatCurrent(false);
+          setSubmitsBeforeEdit(submits);
           onChange(detail.value);
         }}
         disabled={disabled}

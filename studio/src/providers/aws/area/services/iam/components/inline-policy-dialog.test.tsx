@@ -10,6 +10,7 @@ import { AreaRootContext } from '../../../area-root';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { PageFlashContext, type FlashResult } from '../../../components/page-flash';
 import { RolePage } from '../pages/role-page';
+import { InlinePolicyDialog } from './inline-policy-dialog';
 
 // Test criteria, "Unit s3 — providers/aws/area/services/iam/components/inline-policy-dialog.test.tsx" (issue 535,
 // task 3): "Add inline policy" and an inline policy's "Edit" on a role's page, against a fake engine behind `fetch`.
@@ -554,10 +555,11 @@ describe('closing with what was entered', () => {
 });
 
 // Test criteria, "Unit s3 — providers/aws/area/services/iam/components/inline-policy-dialog.test.tsx" (issue 852).
-describe('the JSON error', () => {
+describe('the errors at the fields', () => {
   const MALFORMED = '{\n  "Statement": [],\n  }';
+  const SHIFTED = '{\n  "Statement": [],\n }';
   const CORRECTED = '{\n  "Statement": []\n  }';
-  const MALFORMED_ERROR = 'Enter the policy as one JSON value. Line 3, column 3.';
+  const SENTENCE = 'Enter the policy as one JSON value.';
 
   /** Each dialog open and ready to save but for its document, with its save button's name and the policy it saves. */
   const DIALOGS: [string, () => Promise<HTMLElement>, 'Add policy' | 'Save changes', string][] = [
@@ -603,7 +605,7 @@ describe('the JSON error', () => {
   }
 
   it.each(DIALOGS)(
-    '%s: comes with the first save, then follows the text; the corrected text is sent as typed',
+    '%s: says where on a save and "Format JSON" alone, and follows the text between; the corrected text is sent as typed',
     async (_, openReady, saveName, policy) => {
       given();
       const modal = await openReady();
@@ -611,20 +613,30 @@ describe('the JSON error', () => {
       expectNoError(modal);
 
       fireEvent.click(saveButton(modal, saveName));
-      expectError(modal, MALFORMED_ERROR);
+      expectError(modal, `${SENTENCE} Line 3, column 3.`);
       expect(documentField(modal)).toHaveValue(MALFORMED);
 
-      type(documentField(modal), '{\n  "Statement": [],\n }');
-      expectError(modal, 'Enter the policy as one JSON value. Line 3, column 2.');
+      type(documentField(modal), SHIFTED);
+      expectError(modal, SENTENCE);
+      type(documentField(modal), MALFORMED);
+      expectError(modal, SENTENCE);
+
+      type(documentField(modal), SHIFTED);
+      fireEvent.click(within(modal).getByRole('button', { name: 'Format JSON' }));
+      expect(documentField(modal)).toHaveValue(SHIFTED);
+      expectError(modal, `${SENTENCE} Line 3, column 2.`);
+      type(documentField(modal), MALFORMED);
+      expectError(modal, SENTENCE);
+      fireEvent.click(saveButton(modal, saveName));
+      expectError(modal, `${SENTENCE} Line 3, column 3.`);
 
       type(documentField(modal), CORRECTED);
       expectNoError(modal);
       fireEvent.click(within(modal).getByRole('button', { name: 'Format JSON' }));
       expect(documentField(modal)).toHaveValue('{\n  "Statement": []\n}');
       expectNoError(modal);
-
       type(documentField(modal), MALFORMED);
-      expectError(modal, MALFORMED_ERROR);
+      expectError(modal, SENTENCE);
       expect(engine.of('PutRolePolicy')).toEqual([]);
 
       const corrected = `${CORRECTED} \n`;
@@ -652,8 +664,92 @@ describe('the JSON error', () => {
       expectNoError(modal);
 
       type(documentField(modal), MALFORMED);
-      expectError(modal, MALFORMED_ERROR);
+      expectError(modal, SENTENCE);
       expect(engine.of('PutRolePolicy')).toHaveLength(1);
     },
   );
+
+  function expectName(modal: HTMLElement, invalid: boolean) {
+    if (invalid) {
+      expect(nameField(modal)).toHaveAttribute('aria-invalid', 'true');
+    } else {
+      expect(nameField(modal)).not.toHaveAttribute('aria-invalid', 'true');
+    }
+  }
+
+  it('Add: after a failed save the name’s error follows the name, apart from the document’s', async () => {
+    given();
+    const modal = await openAdd();
+    type(documentField(modal), MALFORMED);
+    fireEvent.click(saveButton(modal, 'Add policy'));
+    expect(fieldErrors(modal)).toEqual(['Enter a policy name.', `${SENTENCE} Line 3, column 3.`]);
+    expectName(modal, true);
+
+    type(nameField(modal), 'fresh');
+    expectError(modal, `${SENTENCE} Line 3, column 3.`);
+    expectName(modal, false);
+
+    type(nameField(modal), '');
+    expect(fieldErrors(modal)).toEqual(['Enter a policy name.', `${SENTENCE} Line 3, column 3.`]);
+    expectName(modal, true);
+
+    type(documentField(modal), CORRECTED);
+    expect(fieldErrors(modal)).toEqual(['Enter a policy name.']);
+    expectName(modal, true);
+    expect(documentField(modal)).not.toHaveAttribute('aria-invalid', 'true');
+    expect(engine.of('PutRolePolicy')).toEqual([]);
+  });
+
+  it('Add: a list read again with the name being saved, or saved, flags no duplicate', async () => {
+    given();
+    const release = holdAnswers('PutRolePolicy');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onClose = vi.fn();
+    // The dialog alone, kept open after the success, with the names held as the role's page passes them.
+    function Dialog({ held }: { held: string[] }) {
+      const root = useRef<HTMLDivElement>(null);
+      const flash = useMemo(() => ({ show: () => undefined, handOver: () => undefined }), []);
+      return (
+        <QueryClientProvider client={client}>
+          <AreaRootContext.Provider value={root}>
+            <PageFlashContext.Provider value={flash}>
+              <div ref={root}>
+                <InlinePolicyDialog role="app" mode={{ kind: 'add', held }} connection={connection} onClose={onClose} />
+              </div>
+            </PageFlashContext.Provider>
+          </AreaRootContext.Provider>
+        </QueryClientProvider>
+      );
+    }
+    const { rerender } = render(<Dialog held={['held']} />);
+    const modal = await dialog();
+    type(documentField(modal), MALFORMED);
+    fireEvent.click(saveButton(modal, 'Add policy'));
+    expect(fieldErrors(modal)).toHaveLength(2);
+
+    type(nameField(modal), 'fresh');
+    type(documentField(modal), CORRECTED);
+    fireEvent.click(saveButton(modal, 'Add policy'));
+    await waitFor(() => {
+      expect(engine.of('PutRolePolicy')).toHaveLength(1);
+    });
+    rerender(<Dialog held={['held', 'fresh']} />);
+    expect(nameField(modal)).toBeDisabled();
+    expectNoError(modal);
+    expectName(modal, false);
+
+    act(() => {
+      release();
+    });
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(nameField(modal)).toBeEnabled();
+    });
+    rerender(<Dialog held={['fresh', 'held']} />);
+    expectNoError(modal);
+    expectName(modal, false);
+    expect(engine.of('PutRolePolicy')).toHaveLength(1);
+  });
 });
