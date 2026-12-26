@@ -34,6 +34,7 @@ import {
 } from '../address-format';
 import { useAddressChanges, useAddressesReading, useAddressListing, useReadAddressesAgain } from '../address-queries';
 import { AddressAssociateDialog } from '../components/address-associate-dialog';
+import { useAddressConnection } from '../components/address-connection';
 import { AddressDetails } from '../components/address-details';
 import { AddressDisassociateDialog } from '../components/address-disassociate-dialog';
 import { AddressDisplaced } from '../components/address-displaced';
@@ -91,6 +92,7 @@ export function AddressListPage({ connection }: ScreenPageProps) {
   const pageSignal = usePageSignal();
   const [announcement, announce] = useAnnouncer();
   const { engineOrigin } = connection;
+  const currentConnection = useAddressConnection(connection);
   const listing = useAddressListing(engineOrigin);
   const reading = useAddressesReading();
   const readAgain = useReadAddressesAgain();
@@ -187,7 +189,7 @@ export function AddressListPage({ connection }: ScreenPageProps) {
           {displaced !== undefined && (
             <>
               {' '}
-              <AddressDisplaced connection={connection} displaced={displaced} />
+              <AddressDisplaced source={currentConnection} displaced={displaced} />
             </>
           )}
         </>
@@ -206,7 +208,7 @@ export function AddressListPage({ connection }: ScreenPageProps) {
           {instanceId !== undefined && (
             <>
               {' '}
-              <AddressInstanceIp connection={connection} id={instanceId} />
+              <AddressInstanceIp source={currentConnection} id={instanceId} />
             </>
           )}
         </>
