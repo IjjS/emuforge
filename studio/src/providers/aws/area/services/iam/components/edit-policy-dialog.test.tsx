@@ -1,3 +1,4 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef, type ReactNode } from 'react';
@@ -116,6 +117,24 @@ describe('"Edit" of a policy', () => {
     expect(await screen.findByText('Enter the policy as one JSON value.')).toBeTruthy();
     expect(createPolicyVersion).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  // Test criteria, "Unit s3 — …/edit-policy-dialog.test.tsx" (issue 852).
+  it('says where the text goes wrong once "Save changes" was pressed, and clears it when the text is corrected', async () => {
+    open();
+    const text = await field();
+    const error = () =>
+      createWrapper(screen.getByRole('dialog')).findFormField()?.findError()?.getElement().textContent;
+    const malformed = '{\n  "Statement": [],\n  }';
+    fireEvent.change(text, { target: { value: malformed } });
+    save();
+
+    expect(error()).toBe('Enter the policy as one JSON value. Line 3, column 3.');
+    expect(text).toHaveValue(malformed);
+
+    fireEvent.change(text, { target: { value: '{\n  "Statement": []\n  }' } });
+    expect(error()).toBeUndefined();
+    expect(createPolicyVersion).not.toHaveBeenCalled();
   });
 
   it('sends one request for a valid text; a success reports the new version and closes', async () => {

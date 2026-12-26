@@ -448,22 +448,24 @@ describe('"Edit trust policy"', () => {
     expect(updates()).toEqual([]);
   });
 
-  it.each(['', '{ "Version": ', 'not json', '{} {}'])(
-    'a text that is not one JSON value (%j): "Enter the policy as one JSON value." and nothing sent',
-    async (text) => {
-      const { dialog } = await openDialog(ROLE);
+  it.each([
+    ['', 'Enter the policy as one JSON value.'],
+    ['{ "Version": ', 'Enter the policy as one JSON value.'],
+    ['not json', 'Enter the policy as one JSON value. Line 1, column 1.'],
+    ['{} {}', 'Enter the policy as one JSON value. Line 1, column 4.'],
+  ])('a text that is not one JSON value (%j): "%s" and nothing sent', async (text, message) => {
+    const { dialog } = await openDialog(ROLE);
 
-      type(dialog, text);
-      save(dialog);
+    type(dialog, text);
+    save(dialog);
 
-      await waitFor(() => {
-        expect(fieldError(dialog)).toBe('Enter the policy as one JSON value.');
-      });
-      expect(updates()).toEqual([]);
-      expect(screen.getByRole('dialog', { name: 'Edit trust policy' })).toBe(dialog);
-      expect(field(dialog).value).toBe(text);
-    },
-  );
+    await waitFor(() => {
+      expect(fieldError(dialog)).toBe(message);
+    });
+    expect(updates()).toEqual([]);
+    expect(screen.getByRole('dialog', { name: 'Edit trust policy' })).toBe(dialog);
+    expect(field(dialog).value).toBe(text);
+  });
 
   it('a valid text: one request with the role and the text as typed, white space and line breaks included; in flight "Saving changes" and a second press sends nothing', async () => {
     const release = holdAnswers('UpdateAssumeRolePolicy');
@@ -658,5 +660,63 @@ describe('"Edit trust policy"', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
 
     await expectClosed();
+  });
+});
+
+// Test criteria, "Unit s3 — providers/aws/area/services/iam/components/edit-trust-policy-dialog.test.tsx" (issue 852).
+describe('the JSON error of "Edit trust policy"', () => {
+  const MALFORMED = '{\n  "Statement": [],\n  }';
+  const CORRECTED = '{\n  "Statement": []\n  }';
+  const MALFORMED_ERROR = 'Enter the policy as one JSON value. Line 3, column 3.';
+
+  function expectError(dialog: HTMLElement, message: string) {
+    expect(fieldError(dialog)).toBe(message);
+    expect(field(dialog)).toHaveAttribute('aria-invalid', 'true');
+  }
+
+  function expectNoError(dialog: HTMLElement) {
+    expect(fieldError(dialog)).toBeNull();
+    expect(field(dialog)).not.toHaveAttribute('aria-invalid', 'true');
+  }
+
+  it('comes with the first "Save changes", then follows the text; the corrected text is sent as typed', async () => {
+    const { dialog } = await openDialog(ROLE);
+    type(dialog, MALFORMED);
+    expectNoError(dialog);
+
+    save(dialog);
+    expectError(dialog, MALFORMED_ERROR);
+    expect(field(dialog)).toHaveValue(MALFORMED);
+
+    type(dialog, CORRECTED);
+    expectNoError(dialog);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Format JSON' }));
+    expect(field(dialog)).toHaveValue('{\n  "Statement": []\n}');
+    expectNoError(dialog);
+
+    type(dialog, MALFORMED);
+    expectError(dialog, MALFORMED_ERROR);
+    expect(updates()).toEqual([]);
+
+    const corrected = `${CORRECTED} \n`;
+    type(dialog, corrected);
+    save(dialog);
+    await expectClosed();
+    expect(updates().map(({ params }) => params.get('PolicyDocument'))).toEqual([corrected]);
+  });
+
+  it('follows the text after a first save the service refused, before another save', async () => {
+    engine.handlers.UpdateAssumeRolePolicy = () => errorAnswer(400, 'MalformedPolicyDocument', 'Invalid principal.');
+    const { dialog } = await openDialog(ROLE);
+    type(dialog, EC2_TRUST);
+    save(dialog);
+    await waitFor(() => {
+      expect(dialogAlert(dialog)?.text).toContain('MalformedPolicyDocument: Invalid principal.');
+    });
+    expectNoError(dialog);
+
+    type(dialog, MALFORMED);
+    expectError(dialog, MALFORMED_ERROR);
+    expect(updates()).toHaveLength(1);
   });
 });

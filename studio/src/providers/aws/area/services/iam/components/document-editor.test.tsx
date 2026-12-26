@@ -78,7 +78,7 @@ describe('the document editor', () => {
   it('checks that a document is one JSON value', () => {
     expect(documentErrorText('{"Version": "2012-10-17"}')).toBeUndefined();
     expect(documentErrorText('')).toBe('Enter the policy as one JSON value.');
-    expect(documentErrorText('{} {}')).toBe(NOT_JSON_TEXT);
+    expect(documentErrorText('{} {}')).toBe(`${NOT_JSON_TEXT} Line 1, column 4.`);
   });
 
   it.each([
@@ -106,7 +106,7 @@ describe('the document editor', () => {
 
     const invalid = '{"a": ';
     fireEvent.change(field, { target: { value: invalid } });
-    expect(screen.queryByText(NOT_JSON_TEXT)).toBeNull();
+    expect(screen.queryByText(NOT_JSON_TEXT, { exact: false })).toBeNull();
     fireEvent.click(format);
     expect(screen.getByText(NOT_JSON_TEXT)).toBeInTheDocument();
     expect(field).toHaveValue(invalid);
@@ -119,7 +119,7 @@ describe('the document editor', () => {
     const formatted = '{\n  "a": [\n    1,\n    2\n  ]\n}';
     expect(field).toHaveValue(formatted);
     expect(changes).toHaveBeenLastCalledWith(formatted);
-    expect(screen.queryByText(NOT_JSON_TEXT)).toBeNull();
+    expect(screen.queryByText(NOT_JSON_TEXT, { exact: false })).toBeNull();
     expect(submitted).not.toHaveBeenCalled();
   });
 
@@ -227,7 +227,7 @@ describe('the typography of the document editor', () => {
 
     const corrected = `${malformed}1}`;
     fireEvent.change(field, { target: { value: corrected } });
-    expect(screen.queryByText('Enter the policy as one JSON value.')).toBeNull();
+    expect(screen.queryByText('Enter the policy as one JSON value.', { exact: false })).toBeNull();
     rerender(<Editor onChange={vi.fn()} checkOnChange={false} disabled />);
     expect(screen.getByRole('textbox', { name: 'Policy document' })).toBe(field);
     expect(field).toBeDisabled();
@@ -235,5 +235,72 @@ describe('the typography of the document editor', () => {
     expect(familyOf(field)).toBe(fontFamilyMonospace);
     expect(screen.getByRole('button', { name: 'Format JSON' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Copy document' })).toBeDisabled();
+  });
+});
+
+// Test criteria, "Unit s3 — providers/aws/area/services/iam/components/document-editor.test.tsx" (issue 852).
+describe('the JSON error of the document editor', () => {
+  function openEditor() {
+    const { container } = render(<Editor onChange={vi.fn()} checkOnChange={false} />);
+    const field = screen.getByRole('textbox', { name: 'Policy document' });
+    return {
+      field,
+      type: (value: string) => fireEvent.change(field, { target: { value } }),
+      format: () => fireEvent.click(screen.getByRole('button', { name: 'Format JSON' })),
+      error: () => createWrapper(container).findFormField()?.findError()?.getElement().textContent,
+    };
+  }
+
+  it('says where the text goes wrong on "Format JSON" and keeps it; corrected, it is indented with no error', () => {
+    const { field, type, format, error } = openEditor();
+    const malformed = '{\n  "Statement": [],\n  }';
+    type(malformed);
+    format();
+    expect(error()).toBe('Enter the policy as one JSON value. Line 3, column 3.');
+    expect(field).toHaveValue(malformed);
+
+    type('{\n  "Statement": []\n  }');
+    format();
+    expect(error()).toBeUndefined();
+    expect(field).toHaveValue('{\n  "Statement": []\n}');
+  });
+
+  it('shows the sentence alone for an empty text', () => {
+    const { type, format, error } = openEditor();
+    type('');
+    format();
+    expect(error()).toBe('Enter the policy as one JSON value.');
+  });
+
+  it('accepts one scalar with white space around it and refuses two values', () => {
+    const { field, type, format, error } = openEditor();
+    type(' \n 42\t');
+    format();
+    expect(error()).toBeUndefined();
+    expect(field).toHaveValue('42');
+
+    type('1 2');
+    format();
+    expect(error()).toBe('Enter the policy as one JSON value. Line 1, column 3.');
+    expect(field).toHaveValue('1 2');
+  });
+
+  it.each([
+    ['a word that is no JSON value', '{"a": nope}', 1, 7],
+    ['a key without quotes', '{a: 1}', 1, 2],
+    ['a missing comma', '{"a": 1\r\n "b": 2}', 2, 2],
+    ['a missing colon', '{"a" 1}', 1, 6],
+    ['the wrong closing sign', '[\n1}', 2, 2],
+    ['a comma before the end of a list', '["}", 1, ]', 1, 10],
+    ['an escape JSON does not have', '["\\"\\u00e9", "\\x"]', 1, 15],
+    ['a line break in a string', '["a\n"]', 1, 4],
+    ['a space JSON does not take', '{\u00a0"a": 1}', 1, 2],
+    ['a character of two code units before the fault', '["😀" 1]', 1, 6],
+  ])('finds %s', (_fault, text, line, column) => {
+    expect(documentErrorText(text)).toBe(`${NOT_JSON_TEXT} Line ${String(line)}, column ${String(column)}.`);
+  });
+
+  it.each(['{', '[1,', '{"a"', '{"a": "b', '[[]'])('names no position for %j, which only ends too early', (text) => {
+    expect(documentErrorText(text)).toBe(NOT_JSON_TEXT);
   });
 });

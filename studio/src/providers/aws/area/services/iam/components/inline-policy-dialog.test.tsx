@@ -1,3 +1,4 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useMemo, useRef } from 'react';
@@ -550,4 +551,109 @@ describe('closing with what was entered', () => {
     await closed();
     expect(engine.of('PutRolePolicy')).toEqual([]);
   });
+});
+
+// Test criteria, "Unit s3 — providers/aws/area/services/iam/components/inline-policy-dialog.test.tsx" (issue 852).
+describe('the JSON error', () => {
+  const MALFORMED = '{\n  "Statement": [],\n  }';
+  const CORRECTED = '{\n  "Statement": []\n  }';
+  const MALFORMED_ERROR = 'Enter the policy as one JSON value. Line 3, column 3.';
+
+  /** Each dialog open and ready to save but for its document, with its save button's name and the policy it saves. */
+  const DIALOGS: [string, () => Promise<HTMLElement>, 'Add policy' | 'Save changes', string][] = [
+    [
+      'Add',
+      async () => {
+        const modal = await openAdd();
+        type(nameField(modal), 'fresh');
+        return modal;
+      },
+      'Add policy',
+      'fresh',
+    ],
+    [
+      'Edit',
+      async () => {
+        const modal = await openEdit();
+        await waitFor(() => {
+          expect(documentField(modal).value).toBe(DOC_A);
+        });
+        return modal;
+      },
+      'Save changes',
+      'held',
+    ],
+  ];
+
+  /** The errors shown at the dialog's fields. */
+  function fieldErrors(modal: HTMLElement): (string | null)[] {
+    return createWrapper(modal)
+      .findAllFormFields()
+      .flatMap((field) => field.findError()?.getElement().textContent ?? []);
+  }
+
+  function expectError(modal: HTMLElement, message: string) {
+    expect(fieldErrors(modal)).toEqual([message]);
+    expect(documentField(modal)).toHaveAttribute('aria-invalid', 'true');
+  }
+
+  function expectNoError(modal: HTMLElement) {
+    expect(fieldErrors(modal)).toEqual([]);
+    expect(documentField(modal)).not.toHaveAttribute('aria-invalid', 'true');
+  }
+
+  it.each(DIALOGS)(
+    '%s: comes with the first save, then follows the text; the corrected text is sent as typed',
+    async (_, openReady, saveName, policy) => {
+      given();
+      const modal = await openReady();
+      type(documentField(modal), MALFORMED);
+      expectNoError(modal);
+
+      fireEvent.click(saveButton(modal, saveName));
+      expectError(modal, MALFORMED_ERROR);
+      expect(documentField(modal)).toHaveValue(MALFORMED);
+
+      type(documentField(modal), '{\n  "Statement": [],\n }');
+      expectError(modal, 'Enter the policy as one JSON value. Line 3, column 2.');
+
+      type(documentField(modal), CORRECTED);
+      expectNoError(modal);
+      fireEvent.click(within(modal).getByRole('button', { name: 'Format JSON' }));
+      expect(documentField(modal)).toHaveValue('{\n  "Statement": []\n}');
+      expectNoError(modal);
+
+      type(documentField(modal), MALFORMED);
+      expectError(modal, MALFORMED_ERROR);
+      expect(engine.of('PutRolePolicy')).toEqual([]);
+
+      const corrected = `${CORRECTED} \n`;
+      type(documentField(modal), corrected);
+      fireEvent.click(saveButton(modal, saveName));
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+      expect(
+        engine.of('PutRolePolicy').map(({ params }) => [params.get('PolicyName'), params.get('PolicyDocument')]),
+      ).toEqual([[policy, corrected]]);
+    },
+  );
+
+  it.each(DIALOGS)(
+    '%s: follows the text after a first save the service refused, before another save',
+    async (_, openReady, saveName) => {
+      given();
+      engine.handlers.PutRolePolicy = () => refusal(400, 'MalformedPolicyDocument', 'Syntax errors in policy.');
+      const modal = await openReady();
+      type(documentField(modal), DOC_B);
+      fireEvent.click(saveButton(modal, saveName));
+      expect(await within(modal).findByText(/Syntax errors in policy\./)).toBeInTheDocument();
+      expect(screen.getByRole('dialog')).toBe(modal);
+      expectNoError(modal);
+
+      type(documentField(modal), MALFORMED);
+      expectError(modal, MALFORMED_ERROR);
+      expect(engine.of('PutRolePolicy')).toHaveLength(1);
+    },
+  );
 });
