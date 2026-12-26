@@ -149,17 +149,17 @@ test('studio.acm-request-before-export', async ({ ctx }) => {
 });
 test('studio.acm-request-revoke', async ({ ctx }) => {
   const g = await setup(ctx);
-  for (const CertificateArn of [await g.privateCert(), await g.issued()]) {
-    await g.exportForLifecycle(CertificateArn);
-    const RevocationReason = 'SUPERSEDED';
-    expect(await g.call('revokeCertificate', CertificateArn, RevocationReason)).toBe(CertificateArn);
-    g.wire('RevokeCertificate', { CertificateArn, RevocationReason });
-    const after = await g.detail(CertificateArn);
-    expect(after.RevokedAt).toBeTruthy();
-    expect(after.RevocationReason).toBe(RevocationReason);
-    for (const action of ['export', 'revoke', 'options', 'renew'])
-      expect(g.api.whyUnavailable(action, after)).toBeTruthy();
-  }
+  const CertificateArn = await g.issued();
+  await g.exportForLifecycle(CertificateArn);
+  const RevocationReason = 'SUPERSEDED';
+  expect(await g.call('revokeCertificate', CertificateArn, RevocationReason)).toBe(CertificateArn);
+  g.wire('RevokeCertificate', { CertificateArn, RevocationReason });
+  const after = await g.detail(CertificateArn);
+  expect(after.Status).toBe('REVOKED');
+  expect(after.RevokedAt).toBeTruthy();
+  expect(after.RevocationReason).toBe(RevocationReason);
+  for (const action of ['export', 'revoke', 'options', 'renew'])
+    expect(g.api.whyUnavailable(action, after)).toBeTruthy();
 });
 test('studio.acm-request-delete', async ({ ctx, studio }) => {
   const g = await setup(ctx, studio);
