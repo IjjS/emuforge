@@ -114,14 +114,70 @@ function hold() {
 }
 
 const inputs = (request: typeof list) => request.mock.calls.map(([input]) => input);
-const flash = () => present(createWrapper().findFlashbar()?.findItems()[0], 'flash').getElement();
+const flashes = () => createWrapper().findFlashbar()?.findItems() ?? [];
+const flashItem = () => present(flashes()[0], 'flash');
+const flash = () => flashItem().getElement();
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
-const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-const dialogButton = (name: string | RegExp) => within(screen.getByRole('dialog')).getByRole('button', { name });
+const modal = () => present(createWrapper().findModal(), 'dialog');
+const modalContent = () => modal().findContent().getElement();
+const closed = () => waitFor(() => expect(createWrapper().findModal()).toBeNull());
+const dialogButton = (name: string | RegExp) => within(modal().getElement()).getByRole('button', { name });
 const domain = () => screen.getByRole('textbox', { name: 'Domain name' });
 const setText = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
 const endpointOf = (app: ReturnType<typeof renderApp>) =>
   new URLSearchParams(app.router.state.location.search).get('endpoint');
+
+/** Wait for the open dialog of that heading. */
+async function findDialog(header: string) {
+  await waitFor(() => expect(createWrapper().findModal()?.findHeader().getElement()).toHaveTextContent(header));
+}
+
+/** Wait for the page of that heading, found as the header of its Cloudscape layout. */
+async function findPageTitle(name: string) {
+  const header = () => createWrapper().findContentLayout()?.findHeader()?.findHeader();
+  await waitFor(() => expect(header()?.findHeadingText().getElement().textContent).toBe(name));
+  expect(header()?.find('h1')?.getElement()).toHaveTextContent(name);
+}
+
+/** Wait for the detail page's container under the second-level heading "Details". */
+async function findDetails() {
+  const header = () => createWrapper().findContentLayout()?.findContent().findContainer()?.findHeader()?.findHeader();
+  await waitFor(() => expect(header()?.findHeadingText().getElement().textContent).toBe('Details'));
+}
+
+/** Every pair the page shows, by its label. */
+function details() {
+  const pairs = createWrapper()
+    .findAllKeyValuePairs()
+    .flatMap((group) => group.findItems());
+  return Object.fromEntries(
+    pairs.map((pair) => [pair.findLabel()?.getElement().textContent, pair.findValue()?.getElement().textContent]),
+  ) as Record<string, string>;
+}
+
+/** Wait for the row that `name` heads in the Cloudscape table under the heading `title`. */
+async function findRow(title: 'Domain validations' | 'Tags', name: string) {
+  const headers = () =>
+    createWrapper()
+      .findAllTables()
+      .filter((each) => each.findHeaderSlot()?.findHeader()?.findHeadingText().getElement().textContent === title)
+      .flatMap((table) => table.findRows().map((_, row) => table.findBodyCell(row + 1, 1)?.getElement()));
+  await waitFor(() => expect(headers().map((header) => header?.textContent)).toContain(name));
+  expect(headers().find((header) => header?.textContent === name)).toHaveRole('rowheader');
+}
+
+/** Wait for the state the dialog shows in place of its fields when its read fails. */
+const findReadState = (text: string) =>
+  waitFor(() => expect(createWrapper(modalContent()).findStatusIndicator()?.getElement()).toHaveTextContent(text));
+
+const dialogAlert = () => present(modal().findContent().findAlert(), 'refusal');
+type Refused = () => ReturnType<typeof flashItem> | ReturnType<typeof dialogAlert>;
+
+/** Wait for the heading of a refused write, on the page's flash or in the dialog, and return its content. */
+async function findRefusal(refused: Refused, title: string) {
+  await waitFor(() => expect(refused().findHeader()?.getElement().textContent).toBe(title));
+  return present(refused().findContent(), 'refusal').getElement();
+}
 
 function field(label: string) {
   return present(
@@ -137,6 +193,10 @@ const scopeOf = (label: string) => selectOf(`${label} - optional`);
 const outcome = (label: string) => field(`${label} - optional`).findConstraint()?.getElement().textContent;
 const zoneSelect = () => selectOf('Hosted zone - optional');
 const zoneOptions = () => zoneSelect().findDropdown().findOptions();
+const zoneDropdown = () => present(zoneSelect().findDropdown().findOpenDropdown(), 'open zone list').getElement();
+/** Wait until the chosen endpoint is found among the held ones, which describes it under its field. */
+const endpointHeld = () =>
+  waitFor(() => expect(field('ACME endpoint').findConstraint()?.getElement()).toHaveTextContent('ACTIVE'));
 
 function chooseScope(label: string, value: string) {
   scopeOf(label).openDropdown();
@@ -163,13 +223,26 @@ async function chooseEndpoint(arn: string) {
   selectOf('ACME endpoint').openDropdown();
   await waitFor(() => expect(selectOf('ACME endpoint').findDropdown().findOptionByValue(arn)).not.toBeNull());
   selectOf('ACME endpoint').selectOptionByValue(arn);
-  await screen.findByText(/ACTIVE/);
+  await endpointHeld();
+}
+
+const tagEditor = () => present(createWrapper().findAttributeEditor(), 'tag editor');
+
+/** The input of the row's key or value, by the column it is in. */
+function tagInput(row: number, name: 'Key' | 'Value - optional') {
+  const tagField = tagEditor()
+    .findRow(row)
+    ?.findField(name === 'Key' ? 1 : 2);
+  const input = present(tagField?.findControl()?.findInput(), name).findNativeInput().getElement();
+  expect(input).toHaveAccessibleName(name);
+  return input;
 }
 
 function addTag(key: string, value: string) {
   press('Add tag');
-  setText(present(screen.getAllByRole('textbox', { name: 'Key' }).at(-1), 'key'), key);
-  setText(present(screen.getAllByRole('textbox', { name: 'Value - optional' }).at(-1), 'value'), value);
+  const last = tagEditor().findRows().length;
+  setText(tagInput(last, 'Key'), key);
+  setText(tagInput(last, 'Value - optional'), value);
 }
 
 /** The create page, for the first endpoint unless told otherwise, with a domain entered unless it is left out. */
@@ -177,8 +250,8 @@ async function openCreate({ endpoint = A, name = DOMAIN }: { endpoint?: string; 
   const app = renderApp(
     endpoint === '' ? CREATE_ACME_VALIDATION_PATH : withParentEndpoint(CREATE_ACME_VALIDATION_PATH, endpoint),
   );
-  await screen.findByRole('heading', { name: 'Create domain validation', level: 1 });
-  if (endpoint !== '') await screen.findByText(/ACTIVE/);
+  await findPageTitle('Create domain validation');
+  if (endpoint !== '') await endpointHeld();
   if (name !== '') setText(domain(), name);
   return app;
 }
@@ -188,20 +261,21 @@ const save = () => dialogButton(/^Sav(e|ing)/);
 
 async function openEdit() {
   const app = renderApp(acmeValidationPath(ARN));
-  await screen.findByRole('heading', { name: 'Details' });
+  await findDetails();
   const opener = screen.getByRole('button', { name: 'Edit domain validation' });
   opener.focus();
   fireEvent.click(opener);
+  await findDialog('Edit domain validation');
   await waitFor(() => expect(scopeOf('Wildcards')).toBeTruthy());
   return app;
 }
 
 /** Submit and wait for the refusal that keeps the page, so the next payload can be read from the same form. */
-async function payload(request = create, submit = submitButton) {
+async function payload(request = create, submit = submitButton, refused: Refused = flashItem) {
   const count = request.mock.calls.length;
   request.mockRejectedValueOnce(refusal(400, 'ValidationException', `Kept ${String(count)}`));
   fireEvent.click(submit());
-  await screen.findByText(new RegExp(`Kept ${String(count)}`));
+  await waitFor(() => expect(refused().findContent()?.getElement()).toHaveTextContent(`Kept ${String(count)}`));
   return inputs(request).at(-1) as Record<string, unknown>;
 }
 
@@ -294,12 +368,13 @@ describe('creating', () => {
     ];
     if (order === 'after') answers.reverse();
     for (const answer of answers) await act(() => answer());
-    expect(await screen.findByRole('rowheader', { name: 'first' })).toBeInTheDocument();
-    expect(within(flash()).getByRole('link', { name: ARN })).toHaveAttribute('href', acmeValidationPath(ARN));
-    expect(within(flash()).getByRole('link', { name: 'View domain validation' })).toHaveAttribute(
-      'href',
-      acmeValidationPath(ARN),
-    );
+    await findRow('Domain validations', 'first');
+    const links = present(flashItem().findContent(), 'receipt').findAllLinks();
+    expect(links).toHaveLength(2);
+    for (const [index, name] of [ARN, 'View domain validation'].entries()) {
+      expect(links[index]?.getElement()).toHaveAccessibleName(name);
+      expect(links[index]?.getElement()).toHaveAttribute('href', acmeValidationPath(ARN));
+    }
     expect(inputs(list)).toStrictEqual([{ AcmeEndpointArn: A, MaxResults: 10 }]);
     expect(inputs(create)).toStrictEqual([
       created(
@@ -320,7 +395,8 @@ describe('creating', () => {
     expect(await payload()).toStrictEqual(created({ DomainScope: { Subdomains: 'ENABLED' } }));
     await chooseEndpoint(B);
     press('Cancel');
-    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    await findDialog('Discard what you entered?');
+    fireEvent.click(dialogButton('Discard'));
     await waitFor(() => expect(app.router.state.location.pathname).toBe(ACME_VALIDATIONS_PATH));
     expect(endpointOf(app)).toBe(B);
   });
@@ -335,8 +411,9 @@ describe('creating', () => {
     await openCreate();
     addTag('', 'value');
     fireEvent.click(submitButton());
-    expect(await screen.findByText('Enter a key.')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Key' })).toHaveFocus());
+    const error = () => tagEditor().findRow(1)?.findField(1)?.findError()?.getElement();
+    await waitFor(() => expect(error()).toHaveTextContent('Enter a key.'));
+    await waitFor(() => expect(tagInput(1, 'Key')).toHaveFocus());
     expect(create).not.toHaveBeenCalled();
   });
 
@@ -371,19 +448,24 @@ describe('creating', () => {
   it('asks before discarding, keeps what was entered or leaves without writing', async () => {
     const app = await openCreate();
     press('Cancel');
-    await screen.findByText('Discard what you entered?');
-    press('Keep editing');
-    await waitFor(() => expect(screen.queryByText('Discard what you entered?')).not.toBeInTheDocument());
+    await findDialog('Discard what you entered?');
+    fireEvent.click(dialogButton('Keep editing'));
+    await closed();
     expect(domain()).toHaveValue(DOMAIN);
     press('Cancel');
-    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    await findDialog('Discard what you entered?');
+    fireEvent.click(dialogButton('Discard'));
     await waitFor(() => expect(app.router.state.location.pathname).toBe(ACME_VALIDATIONS_PATH));
     expect(create).not.toHaveBeenCalled();
   });
 
   it('does not submit for an endpoint the emulator does not hold', async () => {
     renderApp(withParentEndpoint(CREATE_ACME_VALIDATION_PATH, `${A}-gone`));
-    expect(await screen.findByText("Not in the emulator's list. Choose another ACME endpoint.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(field('ACME endpoint').findError()?.getElement().textContent).toBe(
+        "Not in the emulator's list. Choose another ACME endpoint.",
+      ),
+    );
     setText(domain(), DOMAIN);
     fireEvent.click(submitButton());
     await waitFor(() => expect(selectOf('ACME endpoint').findTrigger().getElement()).toHaveFocus());
@@ -409,7 +491,10 @@ describe('the hosted zones', () => {
     await openCreate();
     expect(zones).not.toHaveBeenCalled();
     await openZones();
-    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    const footer = present(zoneSelect().findDropdownFooter(), 'end of the list').getElement();
+    const more = present(createWrapper(footer).findButton(), 'Load more').getElement();
+    expect(more).toHaveAccessibleName('Load more');
+    fireEvent.click(more);
     await waitFor(() => expect(zoneOptions()).toHaveLength(3));
     expect(
       zoneOptions().map((option) => [
@@ -434,33 +519,37 @@ describe('the hosted zones', () => {
     zoneSelect().closeDropdown();
     zones.mockResolvedValue({ HostedZones: [] });
     zoneSelect().openDropdown();
-    expect(await screen.findByText('No hosted zones to choose from.')).toBeInTheDocument();
+    await waitFor(() => expect(zoneDropdown()).toHaveTextContent('No hosted zones to choose from.'));
     expect(domain()).toHaveValue(DOMAIN);
   });
 
-  it.each<[string, unknown, readonly RegExp[]]>([
-    ['a refusal', refusal(400, 'InvalidInput', 'Listing refused'), [/InvalidInput: Listing refused/]],
-    ['a denial', refusal(403, 'AccessDeniedException', 'Not allowed'), [/Access denied.*Not allowed/]],
-    ['a silent engine', new TypeError('network'), [/^Reconnect to the engine, then retry/]],
+  it.each<[string, unknown, RegExp, string | undefined]>([
+    ['a refusal', refusal(400, 'InvalidInput', 'Listing refused'), /InvalidInput: Listing refused/, undefined],
+    ['a denial', refusal(403, 'AccessDeniedException', 'Not allowed'), /Access denied.*Not allowed/, undefined],
+    ['a silent engine', new TypeError('network'), /did not answer/, 'Reconnect to the engine, then retry in the list.'],
     [
       'a silent emulator',
       refusal(503, 'EmulatorUnavailable', 'Stopped'),
-      [/The emulator did not answer/, /^Start the local emulator, then retry/],
+      /The emulator did not answer/,
+      'Start the local emulator, then retry in the list.',
     ],
     [
       'an unsupported listing',
       refusal(501, 'NotImplemented', 'No'),
-      [/501 Not Implemented for ListHostedZones/, /^ListHostedZones is not implemented by the emulator\.$/],
+      /501 Not Implemented for ListHostedZones/,
+      'ListHostedZones is not implemented by the emulator.',
     ],
-  ])('say why they failed with %s and come back on Retry', async (_, failure, texts) => {
+  ])('say why they failed with %s and come back on Retry', async (_, failure, reason, guidance) => {
     await openCreate();
     zones.mockRejectedValue(failure);
     zoneSelect().openDropdown();
-    for (const text of texts) expect(await screen.findByText(text)).toBeInTheDocument();
+    await waitFor(() => expect(zoneSelect().findStatusIndicator()?.getElement()).toHaveTextContent(reason));
+    await waitFor(() => expect(outcome('Hosted zone')).toBe(guidance));
     zones.mockReset().mockResolvedValue({ HostedZones: [zone('ZONE1', 'one.test.')] });
     present(zoneSelect().findErrorRecoveryButton(), 'Retry').click();
     await waitFor(() => expect(zoneOptions()).toHaveLength(2));
-    for (const text of texts) expect(screen.queryByText(text)).not.toBeInTheDocument();
+    expect(zoneDropdown()).not.toHaveTextContent(reason);
+    expect(outcome('Hosted zone')).toBeUndefined();
     expect(domain()).toHaveValue(DOMAIN);
   });
 });
@@ -468,13 +557,12 @@ describe('the hosted zones', () => {
 describe('editing', () => {
   it('starts from a fresh read, tells disabled from omitted and explains each choice', async () => {
     renderApp(acmeValidationPath(ARN));
-    await screen.findByRole('heading', { name: 'Details' });
+    await findDetails();
     describeRequest.mockResolvedValue(described({ DomainScope: { Wildcards: 'DISABLED' } }));
     press('Edit domain validation');
     await waitFor(() => expect(outcome('Wildcards')).toBe('Send DISABLED as the wildcards scope.'));
-    const dialog = screen.getByRole('dialog');
-    expect(dialog).toHaveTextContent('Saving starts validation again.');
-    expect(dialog).toHaveTextContent('Use DNS prevalidation.');
+    expect(modalContent()).toHaveTextContent('Saving starts validation again.');
+    expect(modalContent()).toHaveTextContent('Use DNS prevalidation.');
     for (const [label, , words] of SCOPES) {
       scopeOf(label).openDropdown();
       expect(
@@ -538,7 +626,7 @@ describe('editing', () => {
     fireEvent.click(save());
     await closed();
     expect(inputs(update)).toStrictEqual([updated(sent)]);
-    expect(await screen.findByText('VALIDATING')).toBeInTheDocument();
+    await waitFor(() => expect(details().Status).toBe('VALIDATING'));
     expect(flash()).toHaveTextContent(`ACME domain validation ${ARN} updated.`);
   });
 
@@ -563,22 +651,34 @@ describe('editing', () => {
     expect(zoneSelect().findTrigger().getElement()).toHaveTextContent('ZHELD');
     expect(outcome('Hosted zone')).toBe("Send ZHELD as the hosted zone. Not in the emulator's list");
     chooseScope('Subdomains', 'ENABLED');
-    expect(await payload(update, save)).toStrictEqual(
+    expect(await payload(update, save, dialogAlert)).toStrictEqual(
       updated({ DomainScope: { ExactDomain: 'ENABLED', Subdomains: 'ENABLED' }, HostedZoneId: 'ZHELD' }),
     );
   });
 
   it.each([
-    ['a denial', refusal(403, 'AccessDeniedException', 'Denied locally'), 'Denied locally'],
-    ['a refusal', refusal(400, 'ValidationException', 'Refused'), 'ValidationException: Refused'],
-    ['a silent engine', new TypeError('network'), 'Reconnect to the engine and retry.'],
-    ['a silent emulator', refusal(503, 'EmulatorUnavailable', 'Stopped'), 'Start the local emulator and retry.'],
-  ])('shows %s of its read and recovers on Retry', async (_, failure, text) => {
+    ['a denial', refusal(403, 'AccessDeniedException', 'Denied locally'), 'Access denied', 'Denied locally'],
+    ['a refusal', refusal(400, 'ValidationException', 'Refused'), 'Could not load', 'ValidationException: Refused'],
+    [
+      'a silent engine',
+      new TypeError('network'),
+      'The EmuForge engine did not answer.',
+      'Reconnect to the engine and retry.',
+    ],
+    [
+      'a silent emulator',
+      refusal(503, 'EmulatorUnavailable', 'Stopped'),
+      'The emulator did not answer.',
+      'Start the local emulator and retry.',
+    ],
+  ])('shows %s of its read and recovers on Retry', async (_, failure, first, text) => {
     renderApp(acmeValidationPath(ARN));
-    await screen.findByRole('heading', { name: 'Details' });
+    await findDetails();
     describeRequest.mockRejectedValueOnce(failure);
     press('Edit domain validation');
-    expect(await within(await screen.findByRole('dialog')).findByRole('alert')).toHaveTextContent(text);
+    await findDialog('Edit domain validation');
+    await findReadState(first);
+    expect(within(modalContent()).getByRole('alert')).toHaveTextContent(text);
     expect(save()).toBeDisabled();
     fireEvent.click(dialogButton('Retry'));
     await waitFor(() => expect(outcome('Exact domain')).toBe('Send ENABLED as the exact domain scope.'));
@@ -589,10 +689,11 @@ describe('editing', () => {
     ['cannot be read', refusal(501, 'NotImplemented', 'No'), /501 Not Implemented for DescribeAcmeDomainValidation/],
   ])('says that the validation %s', async (_, failure, text) => {
     renderApp(acmeValidationPath(ARN));
-    await screen.findByRole('heading', { name: 'Details' });
+    await findDetails();
     describeRequest.mockRejectedValueOnce(failure);
     press('Edit domain validation');
-    expect(await within(await screen.findByRole('dialog')).findByText(text)).toBeInTheDocument();
+    await findDialog('Edit domain validation');
+    await waitFor(() => expect(modalContent()).toHaveTextContent(text));
     expect(save()).toBeDisabled();
   });
 
@@ -614,9 +715,9 @@ describe('editing', () => {
       await act(() => answer());
       expect(flash()).toHaveTextContent(`ACME domain validation ${ARN} updated.`);
     }
-    expect(await screen.findByRole('rowheader', { name: 'reread' })).toBeInTheDocument();
-    expect(await screen.findByText('ZREREAD')).toBeInTheDocument();
-    expect(screen.queryByText('ZHELD')).not.toBeInTheDocument();
+    await findRow('Tags', 'reread');
+    await waitFor(() => expect(details()['Hosted zone ID']).toBe('ZREREAD'));
+    expect(document.body).not.toHaveTextContent('ZHELD');
   });
 
   it.each(['Cancel', 'Escape'])('writes nothing on %s and gives focus back', async (way) => {
@@ -638,6 +739,7 @@ describe.each([
     request: create,
     operation: 'CreateAcmeDomainValidation',
     failed: 'Could not create domain validation.',
+    refused: flashItem,
     receipt: `ACME domain validation ${ARN} created.`,
     fill: async () => {
       await openCreate();
@@ -650,6 +752,7 @@ describe.each([
     request: update,
     operation: 'UpdateAcmeDomainValidation',
     failed: 'Could not update domain validation.',
+    refused: dialogAlert,
     receipt: `ACME domain validation ${ARN} updated.`,
     fill: async () => {
       await openEdit();
@@ -657,7 +760,7 @@ describe.each([
     },
     submit: save,
   },
-])('a pending or refused $name', ({ name, request, operation, failed, receipt, fill, submit }) => {
+])('a pending or refused $name', ({ name, request, operation, failed, refused, receipt, fill, submit }) => {
   const kept = () => {
     expect(outcome('Wildcards')).toBe('Send ENABLED as the wildcards scope.');
     if (name === 'creation') expect(domain()).toHaveValue(DOMAIN);
@@ -677,7 +780,7 @@ describe.each([
     chooseNoZone();
     if (name === 'creation') setText(domain(), 'other.test');
     kept();
-    expect(createWrapper().findFlashbar()?.findItems() ?? []).toHaveLength(0);
+    expect(flashes()).toHaveLength(0);
     await act(() => answer.resolve({ AcmeDomainValidationArn: ARN }));
     await waitFor(() => expect(flash()).toHaveTextContent(receipt));
     expect(request).toHaveBeenCalledTimes(1);
@@ -692,8 +795,8 @@ describe.each([
     request.mockRejectedValueOnce(failure).mockResolvedValue({ AcmeDomainValidationArn: ARN });
     await fill();
     fireEvent.click(submit());
-    await screen.findByText(failed);
-    for (const text of [operation, ...texts]) expect(document.body).toHaveTextContent(text);
+    const reason = await findRefusal(refused, failed);
+    for (const text of [operation, ...texts]) expect(reason).toHaveTextContent(text);
     kept();
     fireEvent.click(submit());
     await waitFor(() => expect(flash()).toHaveTextContent(receipt));
@@ -705,7 +808,9 @@ describe.each([
     request.mockRejectedValue(refusal(501, 'NotImplemented', 'No'));
     await fill();
     fireEvent.click(submit());
-    await screen.findByText(`The emulator answered 501 Not Implemented for ${operation}.`);
+    expect(await findRefusal(refused, 'Not implemented by the emulator')).toHaveTextContent(
+      `The emulator answered 501 Not Implemented for ${operation}.`,
+    );
     const reason = `${operation} is not implemented by the emulator.`;
     expect(submit()).toHaveAccessibleDescription(reason);
     kept();
