@@ -610,6 +610,35 @@ describe('a batch (issue 546, R3)', () => {
     expect(api.publish).not.toHaveBeenCalled();
   });
 
+  it('an entry at fault removed, another added in its place → no message of the removed one until the next submit', () => {
+    const wrapped = (n: number) => createWrapper(screen.getByRole('group', { name: `Entry ${String(n)}` }));
+    const errors = (n: number) =>
+      wrapped(n)
+        .findAllFormFields()
+        .flatMap((field) => {
+          const error = field.findError();
+          return error === null ? [] : [[text(field.findLabel()?.getElement()), text(error.getElement())]];
+        });
+    const empty = [
+      ['Entry ID', 'Enter an entry ID.'],
+      ['Message', 'Enter a message.'],
+    ];
+    openBatch(['', '']);
+    pressBatch();
+    expect(errors(1)).toEqual(empty);
+    expect(errors(2)).toEqual(empty);
+
+    wrapped(2).findContainer()?.findHeader()?.findButton()?.click();
+    expect(screen.queryByRole('group', { name: 'Entry 2' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add entry' }));
+    expect(errors(1)).toEqual(empty);
+    expect(errors(2)).toEqual([]);
+
+    pressBatch();
+    expect(errors(2)).toEqual(empty);
+    expect(api.publishBatch).not.toHaveBeenCalled();
+  });
+
   it('submitted → one request with the entries in order, each with its own body, subject and attributes', async () => {
     vi.mocked(api.publishBatch).mockResolvedValue({ successful: [], failed: [] });
     openBatch(['b', 'a']);
@@ -890,6 +919,37 @@ describe('the subscriptions read after publishing (issue 546, R4)', () => {
       expect(rows()).toEqual([['sqs', queue, 'Confirmed', 'Allowed']]);
     });
     expect(api.listSubscriptions).toHaveBeenCalledTimes(2);
+    expect(api.publish).toHaveBeenCalledTimes(1);
+  });
+
+  it('a read answered 501 → "Retry" shown and unavailable with the operation, no second read', async () => {
+    vi.mocked(api.listSubscriptions).mockRejectedValue(
+      new RequestError({ kind: 'not-implemented', operation: 'ListSubscriptionsByTopic' }),
+    );
+    await publishOne();
+    const retry = () =>
+      PAGE.findAllContainers()
+        .find((each) => text(each.findHeader()?.getElement()) === 'Result')
+        ?.findContent()
+        .findAllButtons()
+        .find((each) => text(each.findTextRegion()?.getElement()) === 'Retry');
+    await waitFor(() => {
+      expect(retry()).toBeDefined();
+    });
+    expect(retry()?.isDisabled()).toBe(true);
+    retry()?.focus();
+    expect(text(retry()?.findDisabledReason()?.getElement())).toBe(
+      'Not implemented by the emulator: ListSubscriptionsByTopic.',
+    );
+    expect(result()).toContain(
+      'The emulator answered 501 Not Implemented for ListSubscriptionsByTopic, so Studio cannot show the subscription list.',
+    );
+    expect(result()).toContain('m-1');
+    retry()?.click();
+    fireEvent.click(screen.getByRole('button', { name: 'Other tab' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Other tab' }));
+    expect(retry()?.isDisabled()).toBe(true);
+    expect(api.listSubscriptions).toHaveBeenCalledTimes(1);
     expect(api.publish).toHaveBeenCalledTimes(1);
   });
 

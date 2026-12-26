@@ -144,6 +144,14 @@ describe('batchFaults', () => {
     expect(new Set(keys).size).toBe(2);
     expect(withNewEntry([])).toHaveLength(1);
   });
+
+  it('an entry added after the last one was removed → a key the removed one never had', () => {
+    const two = withNewEntry(EMPTY_BATCH);
+    const again = withNewEntry(two.slice(0, 1));
+    const alone = withNewEntry([]);
+    const keys = [...two, ...again.slice(1), ...alone].map((entry) => entry.key);
+    expect(new Set(keys).size).toBe(4);
+  });
 });
 
 describe('what is sent', () => {

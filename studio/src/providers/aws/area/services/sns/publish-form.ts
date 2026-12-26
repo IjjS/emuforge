@@ -43,7 +43,7 @@ export const EMPTY_FORM: PublishForm = { message: '', subject: '', attributes: [
 
 /** One entry of a batch as typed. */
 export interface BatchEntry {
-  /** Tells the form's entries apart while their IDs are typed; never sent. */
+  /** Tells the form's entries apart while their IDs are typed, removed ones included; never sent. */
   key: number;
   id: string;
   form: PublishForm;
@@ -52,9 +52,13 @@ export interface BatchEntry {
 /** The batch as the page opens: one entry. */
 export const EMPTY_BATCH: readonly BatchEntry[] = [{ key: 1, id: '', form: EMPTY_FORM }];
 
-/** `entries` with an empty one after them. */
+/** The last key given to an entry. */
+let lastKey = 1;
+
+/** `entries` with an empty one after them, under a key no entry had before, so it takes nothing over from a removed one. */
 export function withNewEntry(entries: readonly BatchEntry[]): BatchEntry[] {
-  return [...entries, { key: Math.max(0, ...entries.map((entry) => entry.key)) + 1, id: '', form: EMPTY_FORM }];
+  lastKey += 1;
+  return [...entries, { key: lastKey, id: '', form: EMPTY_FORM }];
 }
 
 // ---------------------------------------------------------------------------------------------------------------

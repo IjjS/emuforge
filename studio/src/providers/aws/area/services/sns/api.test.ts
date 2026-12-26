@@ -1035,6 +1035,42 @@ describe('publish by protocol, bytes and batches (issue 546, R3)', () => {
     });
   });
 
+  it('an attribute named "__proto__" → sent as any other name, with its type and value, alone and in a batch', async () => {
+    const attributes = [
+      { name: '__proto__', type: 'String', value: 'text' },
+      { name: 'constructor', type: 'Binary', value: new Uint8Array([0, 255, 16]) },
+    ];
+    const sent = {
+      '1.Name': '__proto__',
+      '1.Value.DataType': 'String',
+      '1.Value.StringValue': 'text',
+      '2.Name': 'constructor',
+      '2.Value.DataType': 'Binary',
+      '2.Value.BinaryValue': 'AP8Q',
+    };
+    await publish(endpoint, { topicArn: TOPIC, message: 'x', attributes }, signal());
+    expect(under(engine.of('Publish')[0]?.params, 'MessageAttributes.entry.')).toEqual(sent);
+
+    await publishBatch(
+      endpoint,
+      {
+        topicArn: TOPIC,
+        entries: [
+          { id: 'a', message: 'x', attributes },
+          { id: 'b', message: 'y', attributes: attributes.slice(0, 1) },
+        ],
+      },
+      signal(),
+    );
+    const params = engine.of('PublishBatch')[0]?.params;
+    expect(under(params, 'PublishBatchRequestEntries.member.1.MessageAttributes.entry.')).toEqual(sent);
+    expect(under(params, 'PublishBatchRequestEntries.member.2.MessageAttributes.entry.')).toEqual({
+      '1.Name': '__proto__',
+      '1.Value.DataType': 'String',
+      '1.Value.StringValue': 'text',
+    });
+  });
+
   it('the outcomes follow the submitted IDs; an entry the answer leaves out has none, one it adds comes last', () => {
     expect(
       entryOutcomes(['a', 'b', 'c'], {

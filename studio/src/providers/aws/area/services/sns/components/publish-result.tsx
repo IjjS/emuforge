@@ -1,4 +1,5 @@
 import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
 import ColumnLayout from '@cloudscape-design/components/column-layout';
 import Container from '@cloudscape-design/components/container';
 import CopyToClipboard from '@cloudscape-design/components/copy-to-clipboard';
@@ -10,13 +11,14 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import type { ReactNode } from 'react';
 
+import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem, CodeAndMessage, readFailureState, ReadFailure } from '../../../components/failure-states';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { EntryOutcome, Published, Subscription } from '../api';
-import { NONE, topicHref } from '../format';
+import { NONE, notImplementedReason, topicHref } from '../format';
 import type { PublishMode, PublishResult } from '../publish-form';
 import { deliveryTargetKey, type PublishSnapshot } from '../queries';
 import { DELIVERY_MIN_WIDTH, DeliveryStatus, deliveryView } from './delivery-status';
@@ -153,6 +155,38 @@ function idItems({ messageId, sequenceNumber }: Published, narrow: boolean): { l
   return items;
 }
 
+/** A failed read of the subscriptions; after a 501 its "Retry" is unavailable, as asking again cannot succeed. */
+function SnapshotFailure({
+  failure,
+  connection,
+  onRetry,
+}: {
+  failure: RequestFailure;
+  connection: AreaConnection;
+  onRetry: () => void;
+}) {
+  const state = readFailureState(failure, connection, 'subscription list');
+  if (failure.kind !== 'not-implemented') {
+    return <ReadFailure state={state} onRetry={onRetry} />;
+  }
+  // `ReadFailure`'s layout, which has no unavailable "Retry".
+  return (
+    <Box textAlign="center" color="inherit">
+      <SpaceBetween size="xxs">
+        <StatusIndicator type={state.type}>{state.first}</StatusIndicator>
+        <Box variant="p" color="inherit">
+          {state.detail}
+        </Box>
+      </SpaceBetween>
+      <Box margin={{ top: 's' }}>
+        <Button disabled disabledReason={notImplementedReason(failure.operation)}>
+          Retry
+        </Button>
+      </Box>
+    </Box>
+  );
+}
+
 /** The subscriptions of the result's own read, drawn as on "Subscriptions" and without its actions. */
 function Snapshot({ snapshot, connection }: { snapshot: PublishSnapshot; connection: AreaConnection }) {
   const narrow = useNarrowSubscriptions();
@@ -217,9 +251,7 @@ function Snapshot({ snapshot, connection }: { snapshot: PublishSnapshot; connect
   if (page.loading) {
     body = <StatusIndicator type="loading">Loading subscriptions</StatusIndicator>;
   } else if (page.failure !== undefined) {
-    body = (
-      <ReadFailure state={readFailureState(page.failure, connection, 'subscription list')} onRetry={page.refresh} />
-    );
+    body = <SnapshotFailure failure={page.failure} connection={connection} onRetry={page.refresh} />;
   } else if (subscriptions.length > 0) {
     body = (
       <Table<Subscription>
