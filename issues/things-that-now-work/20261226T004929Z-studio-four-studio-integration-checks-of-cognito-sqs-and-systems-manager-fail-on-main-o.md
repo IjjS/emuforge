@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: finder
 Issue-Key: studio|main-check-emulator-1.0.1393|bug
-Issue-Check-Ids: studio.cognito-request-update-a-user-pool, studio.sqs-read-fifo-queue-shows-groups, studio.ssm-request-put-parameter-as-the-create-form-sends, studio.ssm-request-put-parameter-as-the-edit-form-sends
+Issue-Check-Ids: studio.cognito-request-update-a-user-pool studio.sqs-read-fifo-queue-shows-groups studio.ssm-request-put-parameter-as-the-create-form-sends studio.ssm-request-put-parameter-as-the-edit-form-sends
 Issue-Commit: b9aae09a3b05db070dc455bb8af918039a850a43
 
 # Four Studio integration checks of Cognito, SQS and Systems Manager fail on main on emulator 1.0.1393
