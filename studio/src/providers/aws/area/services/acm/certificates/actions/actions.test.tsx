@@ -392,7 +392,7 @@ describe('certificate options', () => {
     expect(await choices(METHOD)).toEqual({
       chosen: 'Not set',
       shown: [
-        { label: 'Not set', description: 'Leave the validation method out of the request.' },
+        { label: 'Not set', description: 'Unchanged. Leaves the validation method out of the request.' },
         { label: 'EMAIL', description: 'Send EMAIL as the validation method.' },
         { label: 'DNS', description: 'Send DNS as the validation method.' },
         { label: 'HTTP', description: 'Send HTTP as the validation method.' },

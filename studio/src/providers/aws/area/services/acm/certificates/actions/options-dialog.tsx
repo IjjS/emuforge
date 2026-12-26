@@ -3,6 +3,7 @@ import Box from '@cloudscape-design/components/box';
 import FormField from '@cloudscape-design/components/form-field';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Select from '@cloudscape-design/components/select';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useState } from 'react';
 
 import { NameText } from '../../../../components/name-text';
@@ -33,7 +34,7 @@ function OptionField<T extends string>({
   readOnly,
   onChange,
 }: OptionFieldProps<T>) {
-  const keep = `Leave ${member} out of the request.`;
+  const keep = `Unchanged. Leaves ${member} out of the request.`;
   const options = [
     ...(start !== undefined && values.includes(start)
       ? []
@@ -110,7 +111,7 @@ export function OptionsDialog({ arn, connection, unsupported, onUnsupported, onD
       {certificate === undefined ? (
         notice
       ) : (
-        <>
+        <SpaceBetween size="m">
           <OptionField
             label="Certificate transparency logging"
             member="the transparency logging preference"
@@ -135,7 +136,7 @@ export function OptionsDialog({ arn, connection, unsupported, onUnsupported, onD
           <FormField label="Export" description="Set when the certificate was requested. It cannot be changed.">
             {options?.Export ?? 'Not set'}
           </FormField>
-        </>
+        </SpaceBetween>
       )}
     </WriteDialog>
   );

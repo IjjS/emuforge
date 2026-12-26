@@ -3,6 +3,7 @@ import Box from '@cloudscape-design/components/box';
 import FormField from '@cloudscape-design/components/form-field';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Select from '@cloudscape-design/components/select';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useState } from 'react';
 
 import { ValueText } from '../../../../components/value-text';
@@ -44,7 +45,7 @@ export function RenewDialog({ arn, connection, unsupported, onUnsupported, onDon
       {certificate === undefined ? (
         notice
       ) : (
-        <>
+        <SpaceBetween size="m">
           <Box>Export the private certificate before requesting renewal.</Box>
           <KeyValuePairs
             items={[
@@ -55,7 +56,7 @@ export function RenewDialog({ arn, connection, unsupported, onUnsupported, onDon
               },
             ]}
           />
-        </>
+        </SpaceBetween>
       )}
     </WriteDialog>
   );
@@ -122,7 +123,7 @@ export function RevokeDialog({ arn, connection, unsupported, onUnsupported, onDo
       {certificate === undefined ? (
         notice
       ) : (
-        <>
+        <SpaceBetween size="m">
           <FormField
             label="Revocation reason"
             constraintText={selected?.description}
@@ -139,7 +140,7 @@ export function RevokeDialog({ arn, connection, unsupported, onUnsupported, onDo
           <div>
             Revoke certificate <ValueText kind="address" value={arn} /> in your local emulator? This cannot be undone.
           </div>
-        </>
+        </SpaceBetween>
       )}
     </WriteDialog>
   );

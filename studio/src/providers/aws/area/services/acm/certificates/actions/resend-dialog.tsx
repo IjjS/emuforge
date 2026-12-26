@@ -1,6 +1,7 @@
 import type { DomainValidation } from '@aws-sdk/client-acm';
 import FormField from '@cloudscape-design/components/form-field';
 import Select from '@cloudscape-design/components/select';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useState } from 'react';
 
 import { ValueText } from '../../../../components/value-text';
@@ -81,7 +82,7 @@ export function ResendDialog({ arn, connection, unsupported, onUnsupported, onDo
       {certificate === undefined ? (
         notice
       ) : (
-        <>
+        <SpaceBetween size="m">
           <FormField
             label="Domain name"
             constraintText={selectedName?.description}
@@ -115,7 +116,7 @@ export function ResendDialog({ arn, connection, unsupported, onUnsupported, onDo
               onChange={({ detail }) => setPicked(detail.selectedOption.value)}
             />
           </FormField>
-        </>
+        </SpaceBetween>
       )}
     </WriteDialog>
   );
