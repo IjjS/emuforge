@@ -61,10 +61,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function navigation() {
-  return present(createWrapper().findSideNavigation(), 'side navigation').getElement();
-}
-
 function crumbs() {
   return present(createWrapper().findBreadcrumbGroup(), 'breadcrumbs')
     .findBreadcrumbLinks()
@@ -296,24 +292,29 @@ it('leads from the ACME external account bindings entry to the create page and t
       : new Promise(() => undefined);
   });
   const { router } = renderApp(ACM_PATH);
-  fireEvent.click(within(navigation()).getByRole('link', { name: 'ACME external account bindings' }));
-  expect(await screen.findByText('Choose an endpoint first.')).toBeInTheDocument();
+  const entry = navigationLink(ACME_BINDINGS_PATH);
+  expect(entry).toHaveAccessibleName('ACME external account bindings');
+  fireEvent.click(entry);
+  await findPageTitle('ACME external account bindings');
+  const layout = () => createWrapper().findContentLayout();
+  expect(layout()?.findContent().getElement()).toHaveTextContent('Choose an endpoint first.');
   expect(send).not.toHaveBeenCalled();
 
-  for (const [link, heading, path] of [
-    ['Create external account binding', 'Create external account binding', CREATE_ACME_BINDING_PATH],
-    [first[1], first[1], acmeBindingPath(first[0])],
-    [second[1], second[1], acmeBindingPath(second[0])],
+  const createLink = () => layout()?.findHeader()?.findHeader()?.findActions()?.findButton('a');
+  const rowLink = (row: number) => () => createWrapper().findTable()?.findBodyCell(row, 1)?.findLink();
+  for (const [find, heading, path] of [
+    [createLink, 'Create external account binding', CREATE_ACME_BINDING_PATH],
+    [rowLink(1), first[1], acmeBindingPath(first[0])],
+    [rowLink(2), second[1], acmeBindingPath(second[0])],
   ] as const) {
     await act(() => router.navigate(`${ACME_BINDINGS_PATH}?endpoint=${encodeURIComponent(endpoint)}`));
-    fireEvent.click(await screen.findByRole('link', { name: link }));
-    expect(await screen.findByRole('heading', { name: heading, level: 1 })).toBeInTheDocument();
+    const link = await waitFor(() => present(find(), `link ${heading}`).getElement());
+    expect(link).toHaveAccessibleName(heading);
+    fireEvent.click(link);
+    await findPageTitle(heading);
     expect(router.state.location.pathname).toBe(path);
     expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'ACME external account bindings', heading]);
-    expect(within(navigation()).getByRole('link', { name: 'ACME external account bindings' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
+    expectActiveEntry('ACME external account bindings');
     if (path === CREATE_ACME_BINDING_PATH) continue;
     const { arn } = patternParams(ACME_BINDING_PATH, path) ?? {};
     expect([first[0], second[0]]).toContain(arn);

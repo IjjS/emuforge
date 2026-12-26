@@ -6,6 +6,7 @@ import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
+import { useLayoutEffect, useState } from 'react';
 
 import type { AreaConnection } from '../../../../components/emulator-line';
 import { creationDateText } from '../../../../components/format-date';
@@ -61,9 +62,25 @@ const columns: TableProps.ColumnDefinition<BindingRow>[] = [
   },
 ];
 
-function BindingTable({ endpointArn, connection }: { endpointArn: string; connection: AreaConnection }) {
+interface BindingTableProps {
+  endpointArn: string;
+  connection: AreaConnection;
+  /** Told whether the emulator does not implement the list this table shows. */
+  onUnavailable: (unavailable: boolean) => void;
+}
+
+function BindingTable({ endpointArn, connection, onUnavailable }: BindingTableProps) {
   const listing = useBindingListing(connection.engineOrigin, endpointArn);
   const { failure } = listing;
+  const unavailable = failure?.kind === 'not-implemented';
+
+  // Taken back when the table goes, so it never holds for another endpoint or emulator.
+  useLayoutEffect(() => {
+    if (!unavailable) return;
+    onUnavailable(true);
+    return () => onUnavailable(false);
+  }, [unavailable, onUnavailable]);
+
   return (
     <Table
       ariaLabels={{ tableLabel: ACME_BINDINGS_TITLE }}
@@ -103,6 +120,7 @@ export function AcmeBindingsPage({ connection }: ScreenPageProps) {
   const follow = useFollow();
   const parent = useParentEndpoint(connection.engineOrigin);
   const chosen = parent.state.kind === 'none' ? '' : parent.state.arn;
+  const [unavailable, setUnavailable] = useState(false);
   useScopedReceipt(BINDING_RESULTS, chosen);
 
   return (
@@ -113,7 +131,12 @@ export function AcmeBindingsPage({ connection }: ScreenPageProps) {
           actions={
             <SpaceBetween direction="horizontal" size="xs">
               {/* The endpoint is looked for again first. Its bindings are then read from their first page. */}
-              <Button iconName="refresh" ariaLabel="Refresh" disabled={chosen === ''} onClick={parent.refresh} />
+              <Button
+                iconName="refresh"
+                ariaLabel="Refresh"
+                disabled={chosen === '' || unavailable}
+                onClick={parent.refresh}
+              />
               <Button variant="primary" href={scopedPath(CREATE_ACME_BINDING_PATH, chosen)} onFollow={follow}>
                 {CREATE_ACME_BINDING_TITLE}
               </Button>
@@ -129,7 +152,7 @@ export function AcmeBindingsPage({ connection }: ScreenPageProps) {
           <ParentField parent={parent} connection={connection} />
         </Container>
         <ParentScope parent={parent} connection={connection}>
-          {({ arn }) => <BindingTable endpointArn={arn} connection={connection} />}
+          {({ arn }) => <BindingTable endpointArn={arn} connection={connection} onUnavailable={setUnavailable} />}
         </ParentScope>
       </SpaceBetween>
     </ContentLayout>

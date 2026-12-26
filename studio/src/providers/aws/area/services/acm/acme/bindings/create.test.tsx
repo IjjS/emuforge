@@ -94,13 +94,50 @@ function hold() {
 }
 
 const inputs = (request: typeof list) => request.mock.calls.map(([input]) => input);
-const flash = () => present(createWrapper().findFlashbar()?.findItems()[0], 'flash').getElement();
+const flashes = () => createWrapper().findFlashbar()?.findItems() ?? [];
+const flashItem = () => present(flashes()[0], 'flash');
+const flash = () => flashItem().getElement();
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 const setText = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
 const duration = () => screen.getByRole('textbox', { name: 'Duration' });
-const unit = (name: string) => screen.getByRole('radio', { name });
+const modal = () => present(createWrapper().findModal(), 'dialog');
+const closed = () => waitFor(() => expect(createWrapper().findModal()).toBeNull());
+const dialogButton = (name: string | RegExp) => within(modal().getElement()).getByRole('button', { name });
 const endpointOf = (app: ReturnType<typeof renderApp>) =>
   new URLSearchParams(app.router.state.location.search).get('endpoint');
+
+/** Wait for the open dialog of that heading. */
+async function findDialog(header: string) {
+  await waitFor(() => expect(createWrapper().findModal()?.findHeader().getElement().textContent).toBe(header));
+}
+
+/** Wait for the page of that heading, found as the header of its Cloudscape layout. */
+async function findPageTitle(name: string) {
+  const header = () => createWrapper().findContentLayout()?.findHeader()?.findHeader();
+  await waitFor(() => expect(header()?.findHeadingText().getElement().textContent).toBe(name));
+  expect(header()?.find('h1')?.getElement()).toHaveTextContent(name);
+}
+
+/** Wait for the heading of a refused creation on the page's flash, and return its content. */
+async function findRefusal(title: string) {
+  await waitFor(() => expect(flashItem().findHeader()?.getElement().textContent).toBe(title));
+  return present(flashItem().findContent(), 'refusal').getElement();
+}
+
+/** Wait for the row that `name` heads in the list. */
+async function findRow(name: string) {
+  const table = () => present(createWrapper().findTable(), 'list');
+  const headers = () =>
+    table()
+      .findRows()
+      .map((_, row) =>
+        table()
+          .findBodyCell(row + 1, 1)
+          ?.getElement(),
+      );
+  await waitFor(() => expect(headers().map((header) => header?.textContent)).toContain(name));
+  expect(headers().find((header) => header?.textContent === name)).toHaveRole('rowheader');
+}
 
 function field(label: string) {
   return present(
@@ -114,6 +151,9 @@ function field(label: string) {
 const errorOf = (label: string) => field(label).findError()?.getElement();
 const selectOf = (label: string) => present(field(label).findControl()?.findSelect(), `${label} choice`);
 const optionsOf = (label: string) => selectOf(label).findDropdown().findOptions();
+const outcome = (label: string) => field(label).findConstraint()?.getElement().textContent;
+const dropdown = (label: string) =>
+  present(selectOf(label).findDropdown().findOpenDropdown(), `open ${label} list`).getElement();
 const chosenRole = () => selectOf('Role').findTrigger().getElement();
 
 async function choose(label: string, value: string) {
@@ -122,15 +162,42 @@ async function choose(label: string, value: string) {
   selectOf(label).selectOptionByValue(value);
 }
 
+/** Wait until the chosen endpoint is found among the held ones, which describes it under its field. */
+const endpointHeld = () =>
+  waitFor(() => expect(field('ACME endpoint').findConstraint()?.getElement()).toHaveTextContent('ACTIVE'));
+
 async function chooseEndpoint(arn: string) {
   await choose('ACME endpoint', arn);
-  await screen.findByText(/ACTIVE/);
+  await endpointHeld();
+}
+
+const UNITS = { Omit: '', Minutes: 'MINUTES', Hours: 'HOURS', Days: 'DAYS' } as const;
+
+/** The expiration choice of that name, found by its value. */
+function unit(name: keyof typeof UNITS) {
+  const group = field('Expiration - optional').findControl()?.findRadioGroup();
+  const input = present(group?.findInputByValue(UNITS[name]), `${name} choice`).getElement();
+  expect(input).toHaveAccessibleName(name);
+  return input;
+}
+
+const tagEditor = () => present(createWrapper().findAttributeEditor(), 'tag editor');
+
+/** The input of the row's key or value, by the column it is in. */
+function tagInput(row: number, name: 'Key' | 'Value - optional') {
+  const tagField = tagEditor()
+    .findRow(row)
+    ?.findField(name === 'Key' ? 1 : 2);
+  const input = present(tagField?.findControl()?.findInput(), name).findNativeInput().getElement();
+  expect(input).toHaveAccessibleName(name);
+  return input;
 }
 
 function addTag(key: string, value: string) {
   press('Add tag');
-  setText(present(screen.getAllByRole('textbox', { name: 'Key' }).at(-1), 'key'), key);
-  setText(present(screen.getAllByRole('textbox', { name: 'Value - optional' }).at(-1), 'value'), value);
+  const last = tagEditor().findRows().length;
+  setText(tagInput(last, 'Key'), key);
+  setText(tagInput(last, 'Value - optional'), value);
 }
 
 /** The create page, for the first endpoint unless told otherwise, with a role chosen unless it is left out. */
@@ -138,8 +205,8 @@ async function openCreate({ endpoint = A, roleArn = TRUSTED }: { endpoint?: stri
   const app = renderApp(
     endpoint === '' ? CREATE_ACME_BINDING_PATH : withParentEndpoint(CREATE_ACME_BINDING_PATH, endpoint),
   );
-  await screen.findByRole('heading', { name: 'Create external account binding', level: 1 });
-  if (endpoint !== '') await screen.findByText(/ACTIVE/);
+  await findPageTitle('Create external account binding');
+  if (endpoint !== '') await endpointHeld();
   if (roleArn !== '') await choose('Role', roleArn);
   return app;
 }
@@ -151,7 +218,7 @@ async function payload() {
   const count = create.mock.calls.length;
   create.mockRejectedValueOnce(refusal(400, 'ValidationException', `Kept ${String(count)}`));
   fireEvent.click(submitButton());
-  await screen.findByText(new RegExp(`Kept ${String(count)}`));
+  await waitFor(() => expect(flashItem().findContent()?.getElement()).toHaveTextContent(`Kept ${String(count)}`));
   return inputs(create).at(-1) as Record<string, unknown>;
 }
 
@@ -162,14 +229,16 @@ const created = (rest: object = {}) => ({
   ...rest,
 });
 
-const failures: readonly [string, unknown, readonly RegExp[]][] = [
-  ['a refusal', refusal(400, 'InvalidInput', 'Listing refused'), [/InvalidInput: Listing refused/]],
-  ['a denial', refusal(403, 'AccessDeniedException', 'Not allowed'), [/Access denied.*Not allowed/]],
-  ['a silent engine', new TypeError('network'), [/^Reconnect to the engine, then retry/]],
+/** What the open list says of each failure, and what stands under its field. */
+const failures: readonly [string, unknown, RegExp, string | undefined][] = [
+  ['a refusal', refusal(400, 'InvalidInput', 'Listing refused'), /InvalidInput: Listing refused/, undefined],
+  ['a denial', refusal(403, 'AccessDeniedException', 'Not allowed'), /Access denied.*Not allowed/, undefined],
+  ['a silent engine', new TypeError('network'), /did not answer/, 'Reconnect to the engine, then retry in the list.'],
   [
     'a silent emulator',
     refusal(503, 'EmulatorUnavailable', 'Stopped'),
-    [/The emulator did not answer/, /^Start the local emulator, then retry/],
+    /The emulator did not answer/,
+    'Start the local emulator, then retry in the list.',
   ],
 ];
 
@@ -200,7 +269,9 @@ describe('the form', () => {
       ['Days', 'DAYS'],
     ] as const) {
       expect(unit(name)).toHaveAccessibleDescription(`Send the duration with ${Type} as its unit.`);
-      expect(screen.getByText(`Send the duration with ${Type} as its unit.`)).toBeInTheDocument();
+      expect(field('Expiration - optional').findControl()?.getElement()).toHaveTextContent(
+        `Send the duration with ${Type} as its unit.`,
+      );
       fireEvent.click(unit(name));
       setText(duration(), '7');
       expect(await payload()).toStrictEqual(created({ Expiration: { Value: 7, Type } }));
@@ -234,9 +305,10 @@ describe('the form', () => {
     await openCreate();
     addTag('', 'value');
     fireEvent.click(submitButton());
-    expect(await screen.findByText('Enter a key.')).toBeInTheDocument();
+    const error = () => tagEditor().findRow(1)?.findField(1)?.findError()?.getElement();
+    await waitFor(() => expect(error()).toHaveTextContent('Enter a key.'));
     expect(create).not.toHaveBeenCalled();
-    setText(screen.getByRole('textbox', { name: 'Key' }), 'team');
+    setText(tagInput(1, 'Key'), 'team');
     addTag('alone', '');
     expect(await payload()).toStrictEqual(created({ Tags: [{ Key: 'team', Value: 'value' }, { Key: 'alone' }] }));
   });
@@ -262,12 +334,13 @@ describe('the form', () => {
     ];
     if (order === 'after') answers.reverse();
     for (const answer of answers) await act(() => answer());
-    expect(await screen.findByRole('rowheader', { name: 'first' })).toBeInTheDocument();
-    expect(within(flash()).getByRole('link', { name: ARN })).toHaveAttribute('href', acmeBindingPath(ARN));
-    expect(within(flash()).getByRole('link', { name: 'View external account binding' })).toHaveAttribute(
-      'href',
-      acmeBindingPath(ARN),
-    );
+    await findRow('first');
+    const links = present(flashItem().findContent(), 'receipt').findAllLinks();
+    expect(links).toHaveLength(2);
+    for (const [index, name] of [ARN, 'View external account binding'].entries()) {
+      expect(links[index]?.getElement()).toHaveAccessibleName(name);
+      expect(links[index]?.getElement()).toHaveAttribute('href', acmeBindingPath(ARN));
+    }
     expect(inputs(list)).toStrictEqual([{ AcmeEndpointArn: A, MaxResults: 10 }]);
     expect(inputs(create)).toStrictEqual([
       created({ Expiration: { Value: 30, Type: 'DAYS' }, Tags: [{ Key: 'team', Value: 'acme' }] }),
@@ -297,7 +370,7 @@ describe('the form', () => {
     create.mockResolvedValue({ ExternalAccountBinding: {} });
     const app = await openCreate();
     fireEvent.click(submitButton());
-    expect(await screen.findByText('Could not create external account binding.')).toBeInTheDocument();
+    await findRefusal('Could not create external account binding.');
     expect(app.router.state.location.pathname).toBe(CREATE_ACME_BINDING_PATH);
   });
 
@@ -319,12 +392,13 @@ describe('the form', () => {
   it('asks before discarding, keeps what was entered or leaves without writing', async () => {
     const app = await openCreate();
     press('Cancel');
-    await screen.findByText('Discard what you entered?');
-    press('Keep editing');
-    await waitFor(() => expect(screen.queryByText('Discard what you entered?')).not.toBeInTheDocument());
+    await findDialog('Discard what you entered?');
+    fireEvent.click(dialogButton('Keep editing'));
+    await closed();
     expect(chosenRole()).toHaveTextContent('issuer');
     press('Cancel');
-    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    await findDialog('Discard what you entered?');
+    fireEvent.click(dialogButton('Discard'));
     await waitFor(() => expect(app.router.state.location.pathname).toBe(ACME_BINDINGS_PATH));
     expect(create).not.toHaveBeenCalled();
   });
@@ -346,7 +420,11 @@ describe('the roles', () => {
     await openCreate({ roleArn: '' });
     expect(roles).not.toHaveBeenCalled();
     selectOf('Role').openDropdown();
-    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(optionsOf('Role')).toHaveLength(1));
+    const footer = present(selectOf('Role').findDropdownFooter(), 'end of the list').getElement();
+    const more = present(createWrapper(footer).findButton(), 'Load more').getElement();
+    expect(more).toHaveAccessibleName('Load more');
+    fireEvent.click(more);
     await waitFor(() => expect(optionsOf('Role')).toHaveLength(2));
     expect(
       optionsOf('Role').map((option) => [
@@ -376,11 +454,11 @@ describe('the roles', () => {
     selectOf('Role').closeDropdown();
     roles.mockResolvedValue({ Roles: [], IsTruncated: false });
     selectOf('Role').openDropdown();
-    expect(await screen.findByText('No roles to choose from.')).toBeInTheDocument();
+    await waitFor(() => expect(dropdown('Role')).toHaveTextContent('No roles to choose from.'));
     selectOf('Role').closeDropdown();
     fireEvent.click(submitButton());
     expect(errorOf('Role')).toHaveTextContent('Choose a role.');
-    expect(screen.getByRole('textbox', { name: 'Key' })).toHaveValue('team');
+    expect(tagInput(1, 'Key')).toHaveValue('team');
     expect(create).not.toHaveBeenCalled();
   });
 });
@@ -399,28 +477,28 @@ describe.each([
     again: () => endpoints.mockResolvedValue(heldEndpoints()),
   },
 ])('a failed read of the $label choices', ({ label, request, operation, again }) => {
-  it.each([
+  it.each<(typeof failures)[number]>([
     ...failures,
     [
       'an unsupported listing',
       refusal(501, 'NotImplemented', 'No'),
-      [
-        new RegExp(`501 Not Implemented for ${operation}`),
-        new RegExp(`^${operation} is not implemented by the emulator\\.$`),
-      ],
-    ] as const,
-  ])('tells %s and comes back on Retry', async (_, failure, texts) => {
+      new RegExp(`501 Not Implemented for ${operation}`),
+      `${operation} is not implemented by the emulator.`,
+    ],
+  ])('tells %s and comes back on Retry', async (_, failure, reason, guidance) => {
     await openCreate({ endpoint: '', roleArn: '' });
     addTag('team', 'acme');
     request.mockRejectedValue(failure);
     selectOf(label).openDropdown();
-    for (const text of texts) expect(await screen.findByText(text)).toBeInTheDocument();
+    await waitFor(() => expect(selectOf(label).findStatusIndicator()?.getElement()).toHaveTextContent(reason));
+    await waitFor(() => expect(outcome(label)).toBe(guidance));
     request.mockReset();
     again();
     present(selectOf(label).findErrorRecoveryButton(), 'Retry').click();
     await waitFor(() => expect(optionsOf(label)).toHaveLength(2));
-    for (const text of texts) expect(screen.queryByText(text)).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Key' })).toHaveValue('team');
+    expect(dropdown(label)).not.toHaveTextContent(reason);
+    expect(outcome(label)).toBeUndefined();
+    expect(tagInput(1, 'Key')).toHaveValue('team');
   });
 });
 
@@ -450,7 +528,7 @@ describe('a pending or refused creation', () => {
     fireEvent.click(unit('Omit'));
     await choose('Role', UNTRUSTED);
     kept();
-    expect(createWrapper().findFlashbar()?.findItems() ?? []).toHaveLength(0);
+    expect(flashes()).toHaveLength(0);
     await act(() => answer.resolve(answered()));
     await waitFor(() => expect(flash()).toHaveTextContent(`ACME external account binding ${ARN} created.`));
     expect(create).toHaveBeenCalledTimes(1);
@@ -469,8 +547,8 @@ describe('a pending or refused creation', () => {
     create.mockRejectedValueOnce(failure).mockResolvedValue(answered());
     await fill(UNTRUSTED);
     fireEvent.click(submitButton());
-    await screen.findByText('Could not create external account binding.');
-    for (const text of ['CreateAcmeExternalAccountBinding', ...texts]) expect(document.body).toHaveTextContent(text);
+    const refused = await findRefusal('Could not create external account binding.');
+    for (const text of ['CreateAcmeExternalAccountBinding', ...texts]) expect(refused).toHaveTextContent(text);
     kept('reader');
     fireEvent.click(submitButton());
     await waitFor(() => expect(flash()).toHaveTextContent(`ACME external account binding ${ARN} created.`));
@@ -483,7 +561,9 @@ describe('a pending or refused creation', () => {
     create.mockRejectedValue(refusal(501, 'NotImplemented', 'No'));
     await fill();
     fireEvent.click(submitButton());
-    await screen.findByText('The emulator answered 501 Not Implemented for CreateAcmeExternalAccountBinding.');
+    expect(await findRefusal('Not implemented by the emulator')).toHaveTextContent(
+      'The emulator answered 501 Not Implemented for CreateAcmeExternalAccountBinding.',
+    );
     const reason = 'CreateAcmeExternalAccountBinding is not implemented by the emulator.';
     expect(submitButton()).toHaveAccessibleDescription(reason);
     kept();

@@ -107,24 +107,87 @@ function hold() {
 }
 
 const inputs = (request: typeof list) => request.mock.calls.map(([input]) => input);
-const flash = () => present(createWrapper().findFlashbar()?.findItems()[0], 'flash').getElement();
-const noFlash = () => expect(createWrapper().findFlashbar()?.findItems() ?? []).toHaveLength(0);
+const flashes = () => createWrapper().findFlashbar()?.findItems() ?? [];
+const flash = () => present(flashes()[0], 'flash').getElement();
+const noFlash = () => expect(flashes()).toHaveLength(0);
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
-const section = () => within(screen.getByRole('table', { name: 'ACME accounts' }));
-const rowOf = (url: string) => screen.findByRole('rowheader', { name: url });
-const noRowOf = (url: string) => expect(screen.queryByRole('rowheader', { name: url })).not.toBeInTheDocument();
-const statusOf = async (url: string) =>
-  within(present((await rowOf(url)).closest('tr'), 'row')).getAllByRole('cell')[0]?.textContent;
+
+/** The Cloudscape table of the endpoint's accounts, found by its heading. */
+function table() {
+  const found = createWrapper()
+    .findAllTables()
+    .find(
+      (each) => each.findHeaderSlot()?.findHeader()?.findHeadingText().getElement().textContent === 'ACME accounts',
+    );
+  return present(found, 'accounts table');
+}
+
+const section = () => within(table().getElement());
+const cell = (row: number, column: number) =>
+  present(table().findBodyCell(row, column), `cell ${String(row)}, ${String(column)}`);
+const listedUrls = () =>
+  table()
+    .findRows()
+    .map((_, row) => cell(row + 1, 2).getElement().textContent);
+
+/** Wait for the row the account heads, and return its number. */
+async function rowOf(url: string) {
+  await waitFor(() => expect(listedUrls()).toContain(url));
+  const row = listedUrls().indexOf(url) + 1;
+  expect(cell(row, 2).getElement()).toHaveRole('rowheader');
+  return row;
+}
+const noRowOf = (url: string) => expect(listedUrls()).not.toContain(url);
+const statusOf = async (url: string) => cell(await rowOf(url), 1).getElement().textContent;
+const emptySlot = () => present(table().findEmptySlot(), 'empty slot').getElement();
+
+function turnPage(to: 'Next' | 'Previous') {
+  const pagination = present(table().findPagination(), 'pagination');
+  const button = to === 'Next' ? pagination.findNextPageButton() : pagination.findPreviousPageButton();
+  expect(button.getElement()).toHaveAccessibleName(`${to} page`);
+  button.click();
+}
+
+/** The part of the page that holds the endpoint's own read: its first container. */
+const endpointArea = () => present(createWrapper().findContentLayout()?.findContent().findContainer(), 'endpoint area');
+
+/** Wait for the endpoint's container under the second-level heading "Details". */
+async function findDetails() {
+  const header = () => endpointArea().findHeader()?.findHeader();
+  await waitFor(() => expect(header()?.findHeadingText().getElement().textContent).toBe('Details'));
+}
+
+/** Wait for the state of a read inside `area`, found by its Cloudscape status. */
+const findReadState = (area: () => HTMLElement, first: string) =>
+  waitFor(() => expect(createWrapper(area()).findStatusIndicator()?.getElement()).toHaveTextContent(first));
+
 const viewButton = (url: string) => screen.getByRole('button', { name: `View account ${url}` });
-const dialog = () => screen.getByRole('dialog');
+const modal = () => present(createWrapper().findModal(), 'dialog');
+const dialog = () => modal().getElement();
+const dialogContent = () => modal().findContent().getElement();
 const dialogButton = (name: string | RegExp) => within(dialog()).getByRole('button', { name });
-const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-const word = () => within(dialog()).getByRole('textbox');
+const closed = () => waitFor(() => expect(createWrapper().findModal()).toBeNull());
+const word = () =>
+  present(modal().findContent().findFormField()?.findControl()?.findInput(), 'confirmation')
+    .findNativeInput()
+    .getElement();
 const setText = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
+
+/** Wait for the open dialog of that heading. */
+async function findDialog(header: string) {
+  await waitFor(() => expect(createWrapper().findModal()?.findHeader().getElement().textContent).toBe(header));
+}
+
+/** Wait for the dialog's alert of that heading, and return its content. */
+async function findRefusal(title: string) {
+  const alert = () => createWrapper().findModal()?.findContent().findAlert();
+  await waitFor(() => expect(alert()?.findHeader()?.getElement().textContent).toBe(title));
+  return present(alert(), 'refusal').findContent().getElement();
+}
 
 /** Every pair the open dialog shows, by its label. */
 function account() {
-  const groups = present(createWrapper().findModal(), 'dialog').findContent().findAllKeyValuePairs();
+  const groups = modal().findContent().findAllKeyValuePairs();
   return Object.fromEntries(
     groups
       .flatMap((group) => group.findItems())
@@ -134,7 +197,7 @@ function account() {
 
 async function openEndpoint(arn = A, url = URL_1) {
   const app = renderApp(acmeEndpointPath(arn));
-  await screen.findByRole('heading', { name: 'Details' });
+  await findDetails();
   await rowOf(url);
   return app;
 }
@@ -151,12 +214,12 @@ async function openAccount(url = URL_1) {
 async function readyToRevoke() {
   const app = await openAccount();
   fireEvent.click(dialogButton('Revoke account'));
-  await screen.findByRole('dialog', { name: 'Revoke ACME account' });
+  await findDialog('Revoke ACME account');
   setText(word(), 'revoke');
   return app;
 }
 
-const failures: readonly [string, unknown, readonly string[]][] = [
+const failures: readonly [string, unknown, readonly [string, string]][] = [
   ['a denial', refusal(403, 'AccessDeniedException', 'Denied locally'), ['Access denied', 'Denied locally']],
   ['a refusal', refusal(400, 'ValidationException', 'Refused'), ['Could not load', 'ValidationException: Refused']],
   [
@@ -181,12 +244,12 @@ describe('the accounts of an endpoint', () => {
       ),
     );
     await openEndpoint();
-    press('Next page');
+    turnPage('Next');
     await rowOf(URL_2);
     noRowOf(URL_1);
-    press('Previous page');
+    turnPage('Previous');
     await rowOf(URL_1);
-    press('Next page');
+    turnPage('Next');
     await rowOf(URL_2);
     expect(endpointRequest).toHaveBeenCalledTimes(1);
     press('Refresh');
@@ -202,12 +265,12 @@ describe('the accounts of an endpoint', () => {
   it('say when there are none and show one made outside Studio after Refresh', async () => {
     list.mockResolvedValueOnce({ AcmeAccounts: [] });
     renderApp(acmeEndpointPath(A));
-    expect(await screen.findByText('No ACME accounts for this endpoint.')).toBeInTheDocument();
+    await waitFor(() => expect(emptySlot().textContent).toBe('No ACME accounts for this endpoint.'));
     press('Refresh');
     expect(await statusOf(URL_1)).toBe('VALID');
     list.mockResolvedValue({ AcmeAccounts: [{ AccountUrl: URL_1, Status: 'DEACTIVATED' }, {}] });
     press('Refresh');
-    expect(await screen.findByText('DEACTIVATED')).toBeInTheDocument();
+    await waitFor(() => expect(cell(1, 1).getElement().textContent).toBe('DEACTIVATED'));
     expect(section().getAllByRole('button')).toHaveLength(1);
   });
 
@@ -220,36 +283,37 @@ describe('the accounts of an endpoint', () => {
     list.mockResolvedValue({ AcmeAccounts: [{ AccountUrl: URL_1, Status }] });
     describeRequest.mockResolvedValue(described({ Status }));
     await openEndpoint();
-    const cell = present((await rowOf(URL_1)).closest('tr'), 'row');
-    expect(createWrapper(cell).findStatusIndicator(`[class*="status-${type}"]`)?.getElement()).toHaveTextContent(
-      Status,
-    );
+    const listedStatus = present(cell(await rowOf(URL_1), 1).findStatusIndicator(), 'listed status').getElement();
+    expect(listedStatus).toHaveTextContent(Status);
+    expect(listedStatus.className).toContain(`status-${type}`);
     fireEvent.click(viewButton(URL_1));
     await waitFor(() => expect(account().Status).toBe(Status));
-    expect(createWrapper(dialog()).findStatusIndicator(`[class*="status-${type}"]`)?.getElement()).toHaveTextContent(
-      Status,
-    );
+    const openStatus = present(modal().findContent().findStatusIndicator(), 'status in the dialog').getElement();
+    expect(openStatus).toHaveTextContent(Status);
+    expect(openStatus.className).toContain(`status-${type}`);
   });
 
   it('show the status ahead of the URL, away from the pinned actions', async () => {
     await openEndpoint();
-    const headers = section().getAllByRole('columnheader');
-    expect(headers.map((header) => header.textContent)).toEqual(['Status', 'Account URL', 'Actions']);
+    expect(table().find('table')?.getElement()).toHaveAccessibleName('ACME accounts');
+    const headers = table().findColumnHeaders();
+    expect(headers.map((header) => header.getElement().textContent)).toEqual(['Status', 'Account URL', 'Actions']);
   });
 
   it('show their URL as text alone', async () => {
     await openEndpoint();
     expect(section().queryByRole('link')).not.toBeInTheDocument();
-    expect((await rowOf(URL_1)).querySelector('b')).toBeNull();
+    expect(cell(await rowOf(URL_1), 2).find('b')).toBeNull();
   });
 
   it.each(failures)('show %s in their own section and come back on Retry', async (_, failure, texts) => {
     list.mockRejectedValueOnce(failure);
     renderApp(acmeEndpointPath(A));
-    const alert = await screen.findByRole('alert');
+    await findReadState(emptySlot, texts[0]);
+    const alert = within(emptySlot()).getByRole('alert');
     for (const text of texts) expect(alert).toHaveTextContent(text);
-    expect(await screen.findByRole('heading', { name: 'Details' })).toBeInTheDocument();
-    expect(screen.queryByText(/^No ACME accounts/)).not.toBeInTheDocument();
+    await findDetails();
+    expect(document.body).not.toHaveTextContent('No ACME accounts');
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
     await rowOf(URL_1);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -259,16 +323,18 @@ describe('the accounts of an endpoint', () => {
   it('name an operation the emulator does not implement', async () => {
     list.mockRejectedValue(refusal(501, 'NotImplemented', 'No'));
     renderApp(acmeEndpointPath(A));
-    expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
-    expect(document.body).toHaveTextContent('501 Not Implemented for ListAcmeAccounts');
-    expect(await screen.findByRole('heading', { name: 'Details' })).toBeInTheDocument();
+    await findReadState(emptySlot, 'Not implemented by the emulator');
+    expect(emptySlot()).toHaveTextContent('501 Not Implemented for ListAcmeAccounts');
+    await findDetails();
   });
 
   it('stay when the endpoint itself cannot be read', async () => {
     endpointRequest.mockRejectedValue(refusal(400, 'ValidationException', 'Refused'));
     renderApp(acmeEndpointPath(A));
-    expect(await rowOf(URL_1)).toBeInTheDocument();
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load ACME endpoint.');
+    expect(await rowOf(URL_1)).toBe(1);
+    const area = () => endpointArea().getElement();
+    await findReadState(area, 'Could not load ACME endpoint.');
+    expect(within(area()).getByRole('alert')).toBeInTheDocument();
   });
 
   it('never show late rows or the open account of an endpoint that was left', async () => {
@@ -276,7 +342,7 @@ describe('the accounts of an endpoint', () => {
     const { router } = await openEndpoint();
     describeRequest.mockReturnValue(lateAccount.promise);
     fireEvent.click(viewButton(URL_1));
-    await screen.findByText('Loading ACME account…');
+    await findReadState(dialogContent, 'Loading ACME account…');
     list.mockReturnValueOnce(lateRows.promise);
     press('Refresh');
     await act(() => router.navigate(acmeEndpointPath(B)));
@@ -285,8 +351,8 @@ describe('the accounts of an endpoint', () => {
     await act(() => lateRows.resolve(listed(URL_2)));
     await act(() => lateAccount.resolve(described()));
     noRowOf(URL_2);
-    expect(await rowOf(URL_B)).toBeInTheDocument();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(await rowOf(URL_B)).toBe(1);
+    expect(createWrapper().findModal()).toBeNull();
     expect(document.body).not.toHaveTextContent('thumb_print-1');
   });
 });
@@ -303,7 +369,7 @@ describe('one account', () => {
       'External account binding': `${BINDING}View external account binding`,
     });
     expect(inputs(describeRequest)).toStrictEqual([{ AcmeEndpointArn: A, AccountUrl: URL_1 }]);
-    expect(dialog().querySelector('b')).toBeNull();
+    expect(modal().find('b')).toBeNull();
     const links = within(dialog()).getAllByRole('link');
     expect(links.map((link) => link.getAttribute('href'))).toEqual([acmeBindingPath(BINDING)]);
     for (const [name, value] of [
@@ -338,7 +404,9 @@ describe('one account', () => {
     describeRequest.mockRejectedValueOnce(failure);
     await openEndpoint();
     fireEvent.click(viewButton(URL_1));
-    const alert = await within(await screen.findByRole('dialog')).findByRole('alert');
+    await findDialog('ACME account');
+    await findReadState(dialogContent, texts[0]);
+    const alert = within(dialogContent()).getByRole('alert');
     for (const text of texts) expect(alert).toHaveTextContent(text);
     expect(dialogButton('Revoke account')).toBeDisabled();
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
@@ -352,7 +420,8 @@ describe('one account', () => {
     describeRequest.mockRejectedValue(failure);
     await openEndpoint();
     fireEvent.click(viewButton(URL_1));
-    expect(await within(await screen.findByRole('dialog')).findByText(text)).toBeInTheDocument();
+    await findDialog('ACME account');
+    await waitFor(() => expect(dialogContent()).toHaveTextContent(text));
     expect(dialogButton('Revoke account')).toBeDisabled();
   });
 });
@@ -360,8 +429,8 @@ describe('one account', () => {
 describe('revoking an account', () => {
   it('names the exact account and the effect, and waits for the word', async () => {
     await readyToRevoke();
-    expect(dialog()).toHaveTextContent(`Revoke ACME account ${URL_1} in your local emulator?`);
-    expect(dialog()).toHaveTextContent('This sets the status of the account to revoked. This cannot be undone.');
+    expect(dialogContent()).toHaveTextContent(`Revoke ACME account ${URL_1} in your local emulator?`);
+    expect(dialogContent()).toHaveTextContent('This sets the status of the account to revoked. This cannot be undone.');
     for (const typed of ['', 'Revoke', 'revoke ']) {
       setText(word(), typed);
       expect(dialogButton('Revoke')).toBeDisabled();
@@ -388,7 +457,7 @@ describe('revoking an account', () => {
     button.focus();
     fireEvent.click(button);
     fireEvent.click(button);
-    fireEvent.submit(present(dialog().querySelector('form'), 'form'));
+    fireEvent.submit(present(modal().find('form'), 'form').getElement());
     await waitFor(() => expect(revoke).toHaveBeenCalledTimes(1));
     expect(button).toHaveFocus();
     expect(await statusOf(URL_1)).toBe('VALID');
@@ -405,7 +474,7 @@ describe('revoking an account', () => {
     list.mockReturnValueOnce(rows.promise);
     describeRequest.mockReturnValueOnce(reread.promise);
     fireEvent.click(dialogButton('Revoke'));
-    await screen.findByRole('dialog', { name: 'ACME account' });
+    await findDialog('ACME account');
     const answers = [
       () => rows.resolve({ AcmeAccounts: [{ AccountUrl: URL_1, Status: 'REVOKED' }] }),
       () => reread.resolve(described({ Status: 'REVOKED' })),
@@ -414,12 +483,13 @@ describe('revoking an account', () => {
     for (const answer of answers) {
       await act(() => answer());
       expect(flash()).toHaveTextContent(REVOKED_RECEIPT);
-      expect(within(dialog()).getByText('ACME account revoked.')).toBeInTheDocument();
+      const result = modal().findContent().findStatusIndicator();
+      expect(result?.getElement()).toHaveTextContent('ACME account revoked.');
     }
     expect(account().Status).toBe('REVOKED');
     expect(dialogButton(/^Revoke account/)).toHaveAccessibleDescription('This ACME account is already revoked.');
     fireEvent.click(dialogButton(/^Revoke account/));
-    expect(screen.queryByRole('dialog', { name: 'Revoke ACME account' })).not.toBeInTheDocument();
+    expect(modal().findHeader().getElement().textContent).toBe('ACME account');
     expect(await statusOf(URL_1)).toBe('REVOKED');
     fireEvent.click(dialogButton('Close'));
     await closed();
@@ -433,7 +503,7 @@ describe('revoking an account', () => {
     const rows = hold();
     list.mockReturnValueOnce(rows.promise);
     fireEvent.click(dialogButton('Revoke'));
-    await screen.findByRole('dialog', { name: 'ACME account' });
+    await findDialog('ACME account');
     fireEvent.click(dialogButton('Close'));
     await closed();
     await act(() => rows.resolve(listed(URL_2, URL_1)));
@@ -449,8 +519,8 @@ describe('revoking an account', () => {
     revoke.mockRejectedValueOnce(failure).mockResolvedValue({});
     await readyToRevoke();
     fireEvent.click(dialogButton('Revoke'));
-    await screen.findByText('Could not revoke ACME account.');
-    for (const text of ['RevokeAcmeAccount', ...texts]) expect(dialog()).toHaveTextContent(text);
+    const refused = await findRefusal('Could not revoke ACME account.');
+    for (const text of ['RevokeAcmeAccount', ...texts]) expect(refused).toHaveTextContent(text);
     expect(word()).toHaveValue('revoke');
     fireEvent.click(dialogButton('Revoke'));
     await waitFor(() => expect(flash()).toHaveTextContent(REVOKED_RECEIPT));
@@ -460,7 +530,9 @@ describe('revoking an account', () => {
     revoke.mockRejectedValue(refusal(501, 'NotImplemented', 'No'));
     await readyToRevoke();
     fireEvent.click(dialogButton('Revoke'));
-    await screen.findByText('The emulator answered 501 Not Implemented for RevokeAcmeAccount.');
+    expect(await findRefusal('Not implemented by the emulator')).toHaveTextContent(
+      'The emulator answered 501 Not Implemented for RevokeAcmeAccount.',
+    );
     fireEvent.click(dialogButton('Cancel'));
     await closed();
     fireEvent.click(viewButton(URL_1));

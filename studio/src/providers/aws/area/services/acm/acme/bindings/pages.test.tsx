@@ -1,6 +1,6 @@
 import { ACMClient } from '@aws-sdk/client-acm';
 import { IAMClient } from '@aws-sdk/client-iam';
-import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import createWrapper, { FlashbarWrapper } from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect, useState } from 'react';
@@ -183,22 +183,118 @@ function open(path: string) {
 }
 
 const inputs = (request: typeof list) => request.mock.calls.map(([input]) => input);
-const flash = () => present(createWrapper().findFlashbar()?.findItems()[0], 'flash').getElement();
-const noFlash = () => expect(createWrapper().findFlashbar()?.findItems() ?? []).toHaveLength(0);
+const flashes = () => createWrapper().findFlashbar()?.findItems() ?? [];
+const flashItem = () => present(flashes()[0], 'flash');
+const flash = () => flashItem().getElement();
+const noFlash = () => expect(flashes()).toHaveLength(0);
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 const idOf = (arn: string) => present(arn.split('/acme-external-account-binding/')[1], 'ID');
-const rowOf = (arn: string) => screen.findByRole('rowheader', { name: idOf(arn) });
-const noRowOf = (arn: string) => expect(screen.queryByRole('rowheader', { name: idOf(arn) })).not.toBeInTheDocument();
-const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-const dialogButton = (name: string | RegExp) => within(screen.getByRole('dialog')).getByRole('button', { name });
+const modal = () => present(createWrapper().findModal(), 'dialog');
+const closed = () => waitFor(() => expect(createWrapper().findModal()).toBeNull());
+const dialogButton = (name: string | RegExp) => within(modal().getElement()).getByRole('button', { name });
 const setText = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
 
-function selectOf(label: string) {
+/** Wait for the open dialog of that heading. */
+async function findDialog(header: string) {
+  await waitFor(() => expect(createWrapper().findModal()?.findHeader().getElement().textContent).toBe(header));
+}
+
+/** Wait for the dialog's alert of that heading, and return its content. */
+async function findRefusal(title: string) {
+  const alert = () => createWrapper().findModal()?.findContent().findAlert();
+  await waitFor(() => expect(alert()?.findHeader()?.getElement().textContent).toBe(title));
+  return present(alert(), 'refusal').findContent().getElement();
+}
+
+const pageLayout = () => present(createWrapper().findContentLayout(), 'page');
+const pageContent = () => pageLayout().findContent();
+
+/** Wait for the page of that heading, found as the header of its Cloudscape layout. */
+async function findPageTitle(name: string) {
+  const header = () => createWrapper().findContentLayout()?.findHeader()?.findHeader();
+  await waitFor(() => expect(header()?.findHeadingText().getElement().textContent).toBe(name));
+  expect(header()?.find('h1')?.getElement()).toHaveTextContent(name);
+}
+
+const LIST = 'External account bindings';
+type TableTitle = typeof LIST | 'Tags';
+
+/** The Cloudscape table under the heading `title`. */
+function tableOf(title: TableTitle) {
+  const found = createWrapper()
+    .findAllTables()
+    .find((each) => each.findHeaderSlot()?.findHeader()?.findHeadingText().getElement().textContent === title);
+  return present(found, `${title} table`);
+}
+
+const cell = (title: TableTitle, row: number, column: number) =>
+  present(tableOf(title).findBodyCell(row, column), `cell ${String(row)}, ${String(column)} of ${title}`);
+
+/** The texts of the first `columns` cells of each row the table shows. */
+const rowsOf = (title: TableTitle, columns: number) =>
+  tableOf(title)
+    .findRows()
+    .map((_, row) =>
+      Array.from({ length: columns }, (_each, column) => cell(title, row + 1, column + 1).getElement().textContent),
+    );
+const listedIds = () => rowsOf(LIST, 1).flat();
+
+/** Wait for the row that `name` heads in the table, and return its number. */
+async function findRow(title: TableTitle, name: string) {
+  const names = () => rowsOf(title, 1).flat();
+  await waitFor(() => expect(names()).toContain(name));
+  const row = names().indexOf(name) + 1;
+  expect(cell(title, row, 1).getElement()).toHaveRole('rowheader');
+  return row;
+}
+const rowOf = (arn: string) => findRow(LIST, idOf(arn));
+const noRowOf = (arn: string) => expect(listedIds()).not.toContain(idOf(arn));
+
+const emptySlot = (title: TableTitle) => present(tableOf(title).findEmptySlot(), `empty slot of ${title}`).getElement();
+const waitForEmpty = (title: TableTitle, text: string) =>
+  waitFor(() => expect(emptySlot(title).textContent).toBe(text));
+const waitForLoading = () =>
+  waitFor(() =>
+    expect(tableOf(LIST).findLoadingText()?.getElement()).toHaveTextContent('Loading ACME external account bindings…'),
+  );
+
+function turnPage(to: 'Next' | 'Previous') {
+  const pagination = present(tableOf(LIST).findPagination(), 'pagination');
+  const button = to === 'Next' ? pagination.findNextPageButton() : pagination.findPreviousPageButton();
+  expect(button.getElement()).toHaveAccessibleName(`${to} page`);
+  button.click();
+}
+
+/** The Cloudscape container under the second-level heading `title`. */
+function container(title: string) {
+  const found = createWrapper()
+    .findAllContainers()
+    .find((each) => each.findHeader()?.findHeader()?.findHeadingText().getElement().textContent === title);
+  return present(found, `${title} container`);
+}
+
+/** The part of the detail page that holds the binding's own read: its first container. */
+const bindingArea = () => present(pageContent().findContainer(), 'binding area').getElement();
+const credentialsArea = () => container('Binding credentials').findContent().getElement();
+const MISSING = 'The local emulator could not find this ACME external account binding.';
+const waitForMissing = () => waitFor(() => expect(bindingArea()).toHaveTextContent(MISSING));
+const findDetails = () => waitFor(() => container('Details'));
+
+/** Wait for the state of a read inside `area`, found by its Cloudscape status. */
+const findReadState = (area: () => HTMLElement, first: string) =>
+  waitFor(() => expect(createWrapper(area()).findStatusIndicator()?.getElement()).toHaveTextContent(first));
+
+function fieldOf(label: string) {
   const field = createWrapper()
     .findAllFormFields()
     .find((each) => each.findLabel()?.getElement().textContent === label);
-  return present(field?.findControl()?.findSelect(), `${label} choice`);
+  return present(field, `${label} field`);
 }
+
+const selectOf = (label: string) => present(fieldOf(label).findControl()?.findSelect(), `${label} choice`);
+/** Wait until the chosen endpoint is found among the held ones, which describes it under its field. */
+const endpointHeld = () =>
+  waitFor(() => expect(fieldOf('ACME endpoint').findConstraint()?.getElement()).toHaveTextContent('ACTIVE'));
 
 async function pick(arn: string, label = 'ACME endpoint') {
   selectOf(label).openDropdown();
@@ -218,7 +314,7 @@ function details() {
 
 async function openDetail() {
   const app = open(acmeBindingPath(ARN));
-  await screen.findByRole('heading', { name: 'Details' });
+  await findDetails();
   return app;
 }
 
@@ -226,10 +322,13 @@ async function openAction(name: string) {
   const opener = screen.getByRole('button', { name });
   opener.focus();
   fireEvent.click(opener);
-  return screen.findByRole('dialog');
+  await findDialog(name);
 }
 
-const word = () => within(screen.getByRole('dialog')).getByRole('textbox');
+const word = () =>
+  present(modal().findContent().findFormField()?.findControl()?.findInput(), 'confirmation')
+    .findNativeInput()
+    .getElement();
 
 /** Fill the confirmation, so only the press is left. */
 async function ready(verb: 'Delete' | 'Revoke') {
@@ -238,7 +337,7 @@ async function ready(verb: 'Delete' | 'Revoke') {
 }
 
 const showCredentials = () => press('Show binding credentials');
-const secretShown = () => screen.findByText(SECRET.MacKey);
+const secretShown = () => waitFor(() => expect(details()['MAC key']).toBe(SECRET.MacKey));
 function noSecret() {
   for (const value of Object.values(SECRET)) expect(document.body).not.toHaveTextContent(value);
 }
@@ -251,18 +350,19 @@ describe('the list', () => {
       return Promise.resolve(NextToken === undefined ? { ...listed(ARN), NextToken: ' more+/= ' } : listed(OTHER));
     });
     const { address } = open(ACME_BINDINGS_PATH);
-    expect(await screen.findByText('Choose an endpoint first.')).toBeInTheDocument();
+    await findPageTitle('ACME external account bindings');
+    expect(pageContent().getElement()).toHaveTextContent('Choose an endpoint first.');
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeDisabled();
     expect(list).not.toHaveBeenCalled();
     await pick(A);
     await rowOf(ARN);
     expect(address()).toBe(LIST_A);
-    press('Next page');
+    turnPage('Next');
     await rowOf(OTHER);
     noRowOf(ARN);
-    press('Previous page');
+    turnPage('Previous');
     await rowOf(ARN);
-    press('Next page');
+    turnPage('Next');
     await rowOf(OTHER);
     await pick(B);
     await rowOf(OF_B);
@@ -282,15 +382,16 @@ describe('the list', () => {
     });
     const { address } = open(acmeEndpointPath(A));
     fireEvent.click(await screen.findByRole('link', { name: 'View external account bindings' }));
-    const first = present((await rowOf(ARN)).closest('tr'), 'first row');
+    expect(await rowOf(ARN)).toBe(1);
     expect(address()).toBe(LIST_A);
-    expect(within(first).getByRole('link')).toHaveAttribute('href', acmeBindingPath(ARN));
-    const cells = (row: HTMLElement) =>
-      within(row)
-        .getAllByRole('cell')
-        .map(({ textContent }) => textContent);
-    expect(cells(first)).toEqual([ROLE, creationDateText(EXPIRES), '-']);
-    expect(cells(present((await rowOf(OTHER)).closest('tr'), 'second row'))).toEqual(['-', '-', '-']);
+    const first = present(tableOf(LIST).findRows()[0], 'first row').getElement();
+    expect(within(first).getAllByRole('link')).toHaveLength(1);
+    expect(cell(LIST, 1, 1).findLink()?.getElement()).toHaveAttribute('href', acmeBindingPath(ARN));
+    expect(await rowOf(OTHER)).toBe(2);
+    expect(rowsOf(LIST, 4)).toEqual([
+      [idOf(ARN), ROLE, creationDateText(EXPIRES), '-'],
+      [idOf(OTHER), '-', '-', '-'],
+    ]);
     expect(screen.getByRole('link', { name: 'Create external account binding' })).toHaveAttribute(
       'href',
       withParentEndpoint(CREATE_ACME_BINDING_PATH, A),
@@ -300,30 +401,65 @@ describe('the list', () => {
   it('says when an endpoint has none and shows one made outside Studio after Refresh', async () => {
     list.mockResolvedValueOnce({ ExternalAccountBindings: [] });
     open(LIST_A);
-    expect(await screen.findByText('No ACME external account bindings for this endpoint.')).toBeInTheDocument();
+    await waitForEmpty(LIST, 'No ACME external account bindings for this endpoint.');
     press('Refresh');
     await rowOf(ARN);
     list.mockResolvedValue({
       ExternalAccountBindings: [{ ...listed(ARN).ExternalAccountBindings[0], RevokedAt: REVOKED }],
     });
     press('Refresh');
-    await waitFor(() =>
-      expect(screen.getByRole('table', { name: 'ACME external account bindings' })).toHaveTextContent(
-        creationDateText(REVOKED),
-      ),
-    );
+    await waitFor(() => expect(cell(LIST, 1, 4).getElement().textContent).toBe(creationDateText(REVOKED)));
+    expect(tableOf(LIST).find('table')?.getElement()).toHaveAccessibleName('ACME external account bindings');
   });
 
   it('never replaces the rows of one endpoint with the late ones of another', async () => {
     const late = hold();
     list.mockImplementation((input) => (parentOf(input) === A ? late.promise : Promise.resolve(listed(OF_B))));
     const { router } = open(LIST_A);
-    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    await waitForLoading();
+    expect(list).toHaveBeenCalledTimes(1);
     await act(() => router.navigate(LIST_B));
     await rowOf(OF_B);
     await act(() => late.resolve(listed(ARN)));
     noRowOf(ARN);
-    expect(await rowOf(OF_B)).toBeInTheDocument();
+    expect(await rowOf(OF_B)).toBe(1);
+  });
+
+  it('keeps Refresh shown but unavailable after a 501, for that endpoint and emulator alone', async () => {
+    const unsupported = refusal(501, 'NotImplemented', 'No');
+    list.mockImplementation((input) =>
+      parentOf(input) === A ? Promise.reject(unsupported) : Promise.resolve(listed(OF_B)),
+    );
+    const { router, changeTarget } = open(LIST_A);
+    const refresh = () => screen.getByRole('button', { name: 'Refresh' });
+    const findUnavailable = async () => {
+      await findReadState(() => emptySlot(LIST), 'Not implemented by the emulator');
+      expect(refresh()).toBeVisible();
+      expect(refresh()).toBeDisabled();
+    };
+    await findUnavailable();
+    const reads = endpoints.mock.calls.length;
+    press('Refresh');
+    await act(() => Promise.resolve());
+    await findUnavailable();
+    expect(endpoints).toHaveBeenCalledTimes(reads);
+    expect(inputs(list).map(parentOf)).toEqual([A]);
+
+    await act(() => router.navigate(LIST_B));
+    await rowOf(OF_B);
+    expect(refresh()).toBeEnabled();
+    press('Refresh');
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+    await rowOf(OF_B);
+    expect(inputs(list).map(parentOf)).toEqual([A, B, B]);
+
+    await act(() => router.navigate(LIST_A));
+    await findUnavailable();
+    list.mockResolvedValue(listed(ARN));
+    await changeTarget();
+    await rowOf(ARN);
+    expect(refresh()).toBeEnabled();
+    expect(inputs(list).map(parentOf)).toEqual([A, B, B, A, A]);
   });
 });
 
@@ -341,7 +477,8 @@ describe('the detail page', () => {
       Created: creationDateText(CREATED),
       Updated: creationDateText(UPDATED),
     });
-    expect(await screen.findByRole('row', { name: /^team binding/ })).toBeInTheDocument();
+    await findRow('Tags', 'team');
+    expect(rowsOf('Tags', 2)).toEqual([['team', 'binding']]);
     expect(screen.getByRole('link', { name: 'View ACME endpoint' })).toHaveAttribute('href', acmeEndpointPath(A));
     for (const [name, value] of [
       ['Copy ARN', ARN],
@@ -366,12 +503,13 @@ describe('the detail page', () => {
     requests.UntagResource.mockResolvedValue({});
     await openDetail();
     press('Edit tags');
+    await findDialog('Edit tags');
     setText(await screen.findByRole('textbox', { name: 'Value of team' }), 'changed');
     fireEvent.click(dialogButton('Save tags'));
-    await screen.findByText('Tags updated.');
+    await waitFor(() => expect(flashItem().findContent()?.getElement()).toHaveTextContent('Tags updated.'));
     await closed();
     fireEvent.click(await screen.findByRole('button', { name: 'Remove tag team' }));
-    await screen.findByRole('dialog');
+    await findDialog('Remove tag');
     fireEvent.click(dialogButton('Remove tag'));
     await closed();
     expect(inputs(tags)).toContainEqual({ ResourceArn: ARN });
@@ -387,7 +525,7 @@ describe('the detail page', () => {
     tags.mockResolvedValue({ Tags: [] });
     press('Refresh');
     await waitFor(() => expect(details()['Role ARN']).toBe(`${ROLE}-changed`));
-    expect(await screen.findByText('No tags for this ACME external account binding.')).toBeInTheDocument();
+    await waitForEmpty('Tags', 'No tags for this ACME external account binding.');
   });
 
   it.each([
@@ -398,12 +536,11 @@ describe('the detail page', () => {
     describeRequest.mockRejectedValue(gone());
     if (when === 'refreshed') press('Refresh');
     else open(acmeBindingPath(ARN));
-    expect(
-      await screen.findByText('The local emulator could not find this ACME external account binding.'),
-    ).toBeVisible();
+    await waitForMissing();
+    expect(bindingArea()).toBeVisible();
     expect(screen.getByRole('link', { name: 'Go to ACME external account bindings' })).toHaveAttribute('href', back);
     expect(screen.queryByRole('button', { name: /external account binding$|credentials$/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(createWrapper().findTable()).toBeNull();
   });
 });
 
@@ -418,7 +555,7 @@ it.each([
   ['a detail', acmeBindingPath(ARN), ['ACME external account bindings', 'first/%2F one'], 'first/%2F one'],
 ])('places %s under its own entry with its notice', async (_, path, trail, heading) => {
   open(path);
-  expect(await screen.findByRole('heading', { name: heading, level: 1 })).toBeInTheDocument();
+  await findPageTitle(heading);
   const crumbs = present(createWrapper().findBreadcrumbGroup(), 'breadcrumbs');
   expect(crumbs.findBreadcrumbLinks().map((each) => each.getElement().textContent)).toEqual([
     'EmuForge',
@@ -429,13 +566,18 @@ it.each([
   if (trail.length > 1) {
     expect(crumbs.findBreadcrumbLink(4)?.getElement()).toHaveAttribute('href', ACME_BINDINGS_PATH);
   }
-  const navigation = within(present(createWrapper().findSideNavigation(), 'side navigation').getElement());
-  const current = navigation.getAllByRole('link').filter((link) => link.getAttribute('aria-current') === 'page');
-  expect(current.map((link) => link.getAttribute('href'))).toEqual([ACME_BINDINGS_PATH]);
-  expect(screen.getByText('These ACME external account bindings are in your local emulator')).toBeInTheDocument();
+  const navigation = present(createWrapper().findSideNavigation(), 'side navigation');
+  const links = within(navigation.getElement()).getAllByRole('link');
+  expect(links.filter((link) => link.getAttribute('aria-current') === 'page')).toEqual([
+    navigation.findActiveLink()?.getElement(),
+  ]);
+  expect(navigation.findActiveLink()?.getElement()).toHaveAttribute('href', ACME_BINDINGS_PATH);
+  expect(createWrapper().findAlert()?.findHeader()?.getElement().textContent).toBe(
+    'These ACME external account bindings are in your local emulator',
+  );
 });
 
-const failures: readonly [string, unknown, readonly string[]][] = [
+const failures: readonly [string, unknown, readonly [string, string]][] = [
   ['a denial', refusal(403, 'AccessDeniedException', 'Denied locally'), ['Access denied', 'Denied locally']],
   ['a refusal', refusal(400, 'ValidationException', 'Refused'), ['Could not load', 'ValidationException: Refused']],
   [
@@ -451,20 +593,16 @@ const failures: readonly [string, unknown, readonly string[]][] = [
 ];
 
 describe.each([
-  ['list', LIST_A, 'ListAcmeExternalAccountBindings', () => rowOf(ARN)],
-  [
-    'detail',
-    acmeBindingPath(ARN),
-    'DescribeAcmeExternalAccountBinding',
-    () => screen.findByRole('heading', { name: 'Details' }),
-  ],
-] as const)('a failed read of the %s', (_, path, operation, loaded) => {
+  ['list', LIST_A, 'ListAcmeExternalAccountBindings', () => emptySlot(LIST), () => rowOf(ARN)],
+  ['detail', acmeBindingPath(ARN), 'DescribeAcmeExternalAccountBinding', bindingArea, findDetails],
+] as const)('a failed read of the %s', (_, path, operation, area, loaded) => {
   it.each(failures)('shows %s and recovers on Retry', async (_name, failure, texts) => {
     requests[operation].mockRejectedValueOnce(failure);
     open(path);
-    const alert = await screen.findByRole('alert');
+    await findReadState(area, texts[0]);
+    const alert = within(area()).getByRole('alert');
     for (const text of texts) expect(alert).toHaveTextContent(text);
-    expect(screen.queryByText(/^No ACME external account bindings/)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('No ACME external account bindings');
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
     await loaded();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -473,8 +611,8 @@ describe.each([
   it('names an operation the emulator does not implement', async () => {
     requests[operation].mockRejectedValue(refusal(501, 'NotImplemented', 'No'));
     open(path);
-    expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
-    expect(document.body).toHaveTextContent(`501 Not Implemented for ${operation}`);
+    await findReadState(area, 'Not implemented by the emulator');
+    expect(area()).toHaveTextContent(`501 Not Implemented for ${operation}`);
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
 });
@@ -487,7 +625,7 @@ describe('the credentials', () => {
   it('are read for the exact binding by the press alone, never by opening or Refresh', async () => {
     await openDetail();
     press('Refresh');
-    await screen.findByRole('heading', { name: 'Details' });
+    await findDetails();
     expect(credentials).not.toHaveBeenCalled();
     showCredentials();
     await secretShown();
@@ -502,7 +640,7 @@ describe('the credentials', () => {
     }
     press('Refresh');
     noSecret();
-    await screen.findByRole('heading', { name: 'Details' });
+    await findDetails();
     noSecret();
     expect(credentials).toHaveBeenCalledTimes(1);
   });
@@ -542,7 +680,7 @@ describe('the credentials', () => {
       revoke.mockResolvedValue({});
       const { router, changeTarget } = await openDetail();
       showCredentials();
-      await screen.findByText('Loading binding credentials…');
+      await findReadState(credentialsArea, 'Loading binding credentials…');
       if (way === 'Hide') press('Hide credentials');
       if (way === 'Refresh') press('Refresh');
       if (way === 'another binding') await act(() => router.navigate(acmeBindingPath(OTHER)));
@@ -553,7 +691,7 @@ describe('the credentials', () => {
         fireEvent.click(dialogButton('Revoke'));
         await closed();
       }
-      await screen.findByRole('heading', { name: 'Details' });
+      await findDetails();
       expect(credentials.mock.calls[0]?.[1].aborted).toBe(true);
       await act(() => late.resolve(SECRET));
       noSecret();
@@ -568,7 +706,7 @@ describe('the credentials', () => {
     if (way === 'another binding') await act(() => router.navigate(acmeBindingPath(OTHER)));
     else await changeTarget();
     noSecret();
-    await screen.findByRole('heading', { name: 'Details' });
+    await findDetails();
     noSecret();
     expect(credentials).toHaveBeenCalledTimes(1);
   });
@@ -588,7 +726,8 @@ describe('the credentials', () => {
     credentials.mockRejectedValueOnce(failure);
     await openDetail();
     showCredentials();
-    const alert = await screen.findByRole('alert');
+    await findReadState(credentialsArea, texts[0]);
+    const alert = within(credentialsArea()).getByRole('alert');
     for (const text of texts) expect(alert).toHaveTextContent(text);
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
     await secretShown();
@@ -599,10 +738,10 @@ describe('the credentials', () => {
     credentials.mockRejectedValue(refusal(501, 'NotImplemented', 'No'));
     await openDetail();
     showCredentials();
-    expect(await screen.findByText('Not implemented by the emulator')).toBeInTheDocument();
-    expect(document.body).toHaveTextContent('501 Not Implemented for GetAcmeExternalAccountBindingCredentials');
+    await findReadState(credentialsArea, 'Not implemented by the emulator');
+    expect(credentialsArea()).toHaveTextContent('501 Not Implemented for GetAcmeExternalAccountBindingCredentials');
     press('Refresh');
-    await screen.findByRole('heading', { name: 'Details' });
+    await findDetails();
     const button = screen.getByRole('button', { name: /^Show binding credentials/ });
     expect(button).toHaveAccessibleDescription(
       'GetAcmeExternalAccountBindingCredentials is not implemented by the emulator.',
@@ -638,7 +777,8 @@ describe.each([
 
   it('names the exact binding and the effect, and waits for the word', async () => {
     await openDetail();
-    const dialog = await openAction(name);
+    await openAction(name);
+    const dialog = modal().findContent().getElement();
     expect(dialog).toHaveTextContent(question);
     expect(dialog).toHaveTextContent(effect);
     for (const typed of ['', verb, `${verb.toLowerCase()} `]) {
@@ -671,7 +811,7 @@ describe.each([
     button.focus();
     fireEvent.click(button);
     fireEvent.click(button);
-    fireEvent.submit(present(screen.getByRole('dialog').querySelector('form'), 'form'));
+    fireEvent.submit(present(modal().find('form'), 'form').getElement());
     await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
     expect(button).toHaveFocus();
     expect(address()).toBe(acmeBindingPath(ARN));
@@ -693,8 +833,8 @@ describe.each([
     await openDetail();
     await ready(verb);
     fireEvent.click(dialogButton(verb));
-    await screen.findByText(failed);
-    for (const text of [operation, ...texts]) expect(screen.getByRole('dialog')).toHaveTextContent(text);
+    const refused = await findRefusal(failed);
+    for (const text of [operation, ...texts]) expect(refused).toHaveTextContent(text);
     expect(word()).toHaveValue(verb.toLowerCase());
     fireEvent.click(dialogButton(verb));
     await waitFor(() => expect(flash()).toHaveTextContent(receipt));
@@ -705,13 +845,15 @@ describe.each([
     await openDetail();
     await ready(verb);
     fireEvent.click(dialogButton(verb));
-    await screen.findByText(`The emulator answered 501 Not Implemented for ${operation}.`);
+    expect(await findRefusal('Not implemented by the emulator')).toHaveTextContent(
+      `The emulator answered 501 Not Implemented for ${operation}.`,
+    );
     fireEvent.click(dialogButton('Cancel'));
     await closed();
     const opener = screen.getByRole('button', { name: new RegExp(`^${name}`) });
     expect(opener).toHaveAccessibleDescription(`${operation} is not implemented by the emulator.`);
     fireEvent.click(opener);
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(createWrapper().findModal()).toBeNull();
     expect(request).toHaveBeenCalledTimes(1);
   });
 });
@@ -741,7 +883,7 @@ it.each(['the binding', 'the tags'])(
       noSecret();
       expect(flash()).toHaveTextContent(`ACME external account binding ${ARN} revoked.`);
     }
-    expect(await screen.findByRole('rowheader', { name: 'reread' })).toBeInTheDocument();
+    await findRow('Tags', 'reread');
     expect(details().Revoked).toBe(creationDateText(REVOKED));
     expect(screen.getByRole('button', { name: /^Show binding credentials/ })).toHaveAccessibleDescription(
       'This external account binding is revoked.',
@@ -763,7 +905,7 @@ it.each(['the list', 'the missing binding'])(
     fireEvent.click(dialogButton('Delete'));
     if (first === 'the missing binding') {
       await act(() => reread.reject(gone()));
-      await screen.findByText('The local emulator could not find this ACME external account binding.');
+      await waitForMissing();
     }
     await act(() => removal.resolve({}));
     await waitFor(() => expect(address()).toBe(LIST_A));
@@ -784,7 +926,7 @@ const writes = [
     receipt: `ACME external account binding ${OTHER} created.`,
     fill: async () => {
       const app = open(withParentEndpoint(CREATE_ACME_BINDING_PATH, A));
-      await screen.findByText(/ACTIVE/);
+      await endpointHeld();
       await pick(ROLE, 'Role');
       return app;
     },
@@ -828,10 +970,11 @@ describe.each(writes)('the receipt of a $name', ({ name, request, answer, receip
     const put = new Set<string>();
     const observer = new MutationObserver((records) => {
       for (const node of records.flatMap(({ addedNodes }) => [...addedNodes])) {
-        if (!(node instanceof Element)) continue;
-        for (const item of [node, ...node.querySelectorAll('[data-itemid]')]) {
-          const id = item.getAttribute('data-itemid');
-          if (id !== null && item.querySelector('[data-flash-text]') !== null) put.add(id);
+        const added = document.createElement('div');
+        added.append(node.cloneNode(true));
+        for (const item of new FlashbarWrapper(added).findItems()) {
+          const id = item.find('[data-itemid]')?.getElement().getAttribute('data-itemid');
+          if (id != null && item.findContent() !== null) put.add(id);
         }
       }
     });
@@ -849,10 +992,12 @@ describe.each(writes)('the receipt of a $name', ({ name, request, answer, receip
     await rowOf(OTHER);
     expect(flash()).toHaveTextContent(receipt);
     if (name === 'deletion') {
-      expect(within(flash()).queryByRole('link')).not.toBeInTheDocument();
+      expect(present(flashItem().findContent(), 'receipt').findLink()).toBeNull();
       return;
     }
-    fireEvent.click(within(flash()).getByRole('link', { name: OTHER }));
+    const link = present(flashItem().findContent()?.findLink(), 'link of the receipt').getElement();
+    expect(link).toHaveAccessibleName(OTHER);
+    fireEvent.click(link);
     await waitFor(() => expect(address()).toBe(acmeBindingPath(OTHER)));
     await waitFor(() => expect(inputs(describeRequest)).toContainEqual({ AcmeExternalAccountBindingArn: OTHER }));
     noFlash();
@@ -940,7 +1085,7 @@ it.each([
   await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
   for (const arn of visited) {
     await act(() => router.navigate(withParentEndpoint(CREATE_ACME_BINDING_PATH, arn)));
-    await screen.findByText(/ACTIVE/);
+    await endpointHeld();
   }
   const last = present(visited.at(-1), 'endpoint');
   await act(() => held.resolve(creation.answer));
