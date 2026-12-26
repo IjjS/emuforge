@@ -666,8 +666,9 @@ describe('"Edit trust policy"', () => {
 // Test criteria, "Unit s3 — providers/aws/area/services/iam/components/edit-trust-policy-dialog.test.tsx" (issue 852).
 describe('the JSON error of "Edit trust policy"', () => {
   const MALFORMED = '{\n  "Statement": [],\n  }';
+  const SHIFTED = '{\n  "Statement": [],\n }';
   const CORRECTED = '{\n  "Statement": []\n  }';
-  const MALFORMED_ERROR = 'Enter the policy as one JSON value. Line 3, column 3.';
+  const SENTENCE = 'Enter the policy as one JSON value.';
 
   function expectError(dialog: HTMLElement, message: string) {
     expect(fieldError(dialog)).toBe(message);
@@ -679,23 +680,36 @@ describe('the JSON error of "Edit trust policy"', () => {
     expect(field(dialog)).not.toHaveAttribute('aria-invalid', 'true');
   }
 
-  it('comes with the first "Save changes", then follows the text; the corrected text is sent as typed', async () => {
+  it('says where on "Save changes" and "Format JSON" alone, and follows the text between; the corrected text is sent as typed', async () => {
     const { dialog } = await openDialog(ROLE);
     type(dialog, MALFORMED);
     expectNoError(dialog);
 
     save(dialog);
-    expectError(dialog, MALFORMED_ERROR);
+    expectError(dialog, `${SENTENCE} Line 3, column 3.`);
     expect(field(dialog)).toHaveValue(MALFORMED);
+
+    type(dialog, SHIFTED);
+    expectError(dialog, SENTENCE);
+    type(dialog, MALFORMED);
+    expectError(dialog, SENTENCE);
+
+    type(dialog, SHIFTED);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Format JSON' }));
+    expect(field(dialog)).toHaveValue(SHIFTED);
+    expectError(dialog, `${SENTENCE} Line 3, column 2.`);
+    type(dialog, MALFORMED);
+    expectError(dialog, SENTENCE);
+    save(dialog);
+    expectError(dialog, `${SENTENCE} Line 3, column 3.`);
 
     type(dialog, CORRECTED);
     expectNoError(dialog);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Format JSON' }));
     expect(field(dialog)).toHaveValue('{\n  "Statement": []\n}');
     expectNoError(dialog);
-
     type(dialog, MALFORMED);
-    expectError(dialog, MALFORMED_ERROR);
+    expectError(dialog, SENTENCE);
     expect(updates()).toEqual([]);
 
     const corrected = `${CORRECTED} \n`;
@@ -716,7 +730,7 @@ describe('the JSON error of "Edit trust policy"', () => {
     expectNoError(dialog);
 
     type(dialog, MALFORMED);
-    expectError(dialog, MALFORMED_ERROR);
+    expectError(dialog, SENTENCE);
     expect(updates()).toHaveLength(1);
   });
 });

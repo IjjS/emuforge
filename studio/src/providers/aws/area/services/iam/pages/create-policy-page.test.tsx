@@ -216,25 +216,86 @@ describe('"Create policy"', () => {
   });
 
   // Test criteria, "Unit s3 — …/create-policy-page.test.tsx" (issue 852).
-  it('says where the document goes wrong, with the focus on it, and clears it when the text is corrected', async () => {
-    open();
-    await opened();
+  describe('the JSON error', () => {
+    const MALFORMED = '{\n  "Statement": [],\n  }';
+    const SHIFTED = '{\n  "Statement": [],\n }';
+    const CORRECTED = '{\n  "Statement": []\n  }';
+    const SENTENCE = 'Enter the policy as one JSON value.';
+
     const errors = () =>
       createWrapper(document.body)
         .findAllFormFields()
         .flatMap((field) => field.findError()?.getElement().textContent ?? []);
-    const malformed = '{\n  "Statement": [],\n  }';
-    type(nameField(), 'p-new');
-    type(documentField(), malformed);
-    submit();
 
-    expect(errors()).toEqual(['Enter the policy as one JSON value. Line 3, column 3.']);
-    expect(documentField()).toHaveFocus();
-    expect(documentField()).toHaveValue(malformed);
+    function expectError(message: string) {
+      expect(errors()).toEqual([message]);
+      expect(documentField()).toHaveAttribute('aria-invalid', 'true');
+    }
 
-    type(documentField(), '{\n  "Statement": []\n  }');
-    expect(errors()).toEqual([]);
-    expect(createPolicy).not.toHaveBeenCalled();
+    function expectNoError() {
+      expect(errors()).toEqual([]);
+      expect(documentField()).not.toHaveAttribute('aria-invalid', 'true');
+    }
+
+    it('says where on "Create policy", with the focus on the document, and "Format JSON" alone, and follows the text between', async () => {
+      open();
+      await opened();
+      type(nameField(), 'p-new');
+      type(documentField(), MALFORMED);
+      expectNoError();
+      nameField().focus();
+      submit();
+      expectError(`${SENTENCE} Line 3, column 3.`);
+      expect(documentField()).toHaveFocus();
+      expect(documentField()).toHaveValue(MALFORMED);
+
+      type(documentField(), SHIFTED);
+      expectError(SENTENCE);
+      type(documentField(), MALFORMED);
+      expectError(SENTENCE);
+
+      type(documentField(), SHIFTED);
+      fireEvent.click(screen.getByRole('button', { name: 'Format JSON' }));
+      expect(documentField()).toHaveValue(SHIFTED);
+      expectError(`${SENTENCE} Line 3, column 2.`);
+      type(documentField(), MALFORMED);
+      expectError(SENTENCE);
+      nameField().focus();
+      submit();
+      expectError(`${SENTENCE} Line 3, column 3.`);
+      expect(documentField()).toHaveFocus();
+
+      type(documentField(), CORRECTED);
+      expectNoError();
+      fireEvent.click(screen.getByRole('button', { name: 'Format JSON' }));
+      expect(documentField()).toHaveValue('{\n  "Statement": []\n}');
+      expectNoError();
+      type(documentField(), MALFORMED);
+      expectError(SENTENCE);
+      expect(createPolicy).not.toHaveBeenCalled();
+    });
+
+    it('follows the text after a first submit the service refused, before another submit', async () => {
+      createPolicy.mockRejectedValue(
+        new api.IamError({
+          kind: 'other',
+          operation: 'CreatePolicy',
+          code: 'MalformedPolicyDocument',
+          message: 'Syntax errors in policy.',
+        }),
+      );
+      open();
+      await opened();
+      type(nameField(), 'p-new');
+      type(documentField(), DOC_A);
+      submit();
+      expect(await screen.findByText(/Syntax errors in policy\./)).toBeInTheDocument();
+      expectNoError();
+
+      type(documentField(), MALFORMED);
+      expectError(SENTENCE);
+      expect(createPolicy).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('shows each field its message when several are wrong at once', async () => {

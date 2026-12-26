@@ -117,7 +117,8 @@ export function CreatePolicyPage({ connection }: ScreenPageProps) {
 
   const [values, setValues] = useState<Values>(START);
   // Once "Create policy" was pressed, every field shows its message and follows what is typed.
-  const [checked, setChecked] = useState(false);
+  const [submits, setSubmits] = useState(0);
+  const checked = submits > 0;
   const messages = checked ? messagesOf(values) : {};
   const tagValidation = checked ? checkIamTags(values.tags) : undefined;
   const [failure, setFailure] = useState<FlashItem>();
@@ -143,7 +144,7 @@ export function CreatePolicyPage({ connection }: ScreenPageProps) {
     if (pending || submitting.current) {
       return;
     }
-    setChecked(true);
+    setSubmits((count) => count + 1);
     const found = messagesOf(values);
     if (found.name !== undefined) {
       nameRef.current?.focus();
@@ -290,7 +291,7 @@ export function CreatePolicyPage({ connection }: ScreenPageProps) {
               <DocumentEditor
                 ref={documentRef}
                 label="Policy document"
-                errorText={messages.document}
+                submits={submits}
                 value={values.document}
                 disabled={pending}
                 onChange={(document) => {
