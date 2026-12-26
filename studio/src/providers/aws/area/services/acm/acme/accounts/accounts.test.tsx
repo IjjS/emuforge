@@ -231,6 +231,12 @@ describe('the accounts of an endpoint', () => {
     );
   });
 
+  it('show the status ahead of the URL, away from the pinned actions', async () => {
+    await openEndpoint();
+    const headers = section().getAllByRole('columnheader');
+    expect(headers.map((header) => header.textContent)).toEqual(['Status', 'Account URL', 'Actions']);
+  });
+
   it('show their URL as text alone', async () => {
     await openEndpoint();
     expect(section().queryByRole('link')).not.toBeInTheDocument();
