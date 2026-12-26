@@ -223,6 +223,21 @@ describe('the list', () => {
     expect(inputs(list)).toStrictEqual([{ MaxResults: 10 }]);
   });
 
+  it.each([
+    ['ACTIVE', 'success'],
+    ['CREATING', 'in-progress'],
+    ['DELETING', 'in-progress'],
+    ['FAILED', 'error'],
+    ['SOMETHING_NEW', 'info'],
+  ] as const)('draws the returned status %s as %s', async (status, type) => {
+    list.mockResolvedValue({ AcmeEndpoints: [{ AcmeEndpointArn: ARN, Status: status }] });
+    await openList();
+    const shown = present((await row(ARN)).closest('tr'), 'row');
+    const indicator = present(createWrapper(shown).findStatusIndicator(), 'status').getElement();
+    expect(indicator).toHaveTextContent(status);
+    expect(indicator.className).toContain(`status-${type}_`);
+  });
+
   it('follows the tokens both ways and starts again from the first page on Refresh', async () => {
     list.mockImplementation((input) => {
       const { NextToken: token } = input as { NextToken?: string };
@@ -476,6 +491,7 @@ describe('creating', () => {
     await row(ARN);
     expect(flash()).toHaveTextContent(`ACME endpoint ${ARN} created.`);
     expect(within(flash()).getByRole('link', { name: ARN })).toHaveAttribute('href', acmeEndpointPath(ARN));
+    expect(within(flash()).getByRole('link', { name: ARN })).toHaveTextContent(ARN, { normalizeWhitespace: false });
     expect(inputs(create)).toStrictEqual([
       {
         ...FIXED,

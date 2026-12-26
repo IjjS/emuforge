@@ -3,6 +3,7 @@ import Button from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
+import StatusIndicator, { type StatusIndicatorProps } from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 
 import { creationDateText } from '../../../../components/format-date';
@@ -32,9 +33,27 @@ function EndpointLink({ arn }: { arn: string | undefined }) {
   );
 }
 
+const STATUS_TYPES: ReadonlyMap<string, StatusIndicatorProps.Type> = new Map([
+  ['ACTIVE', 'success'],
+  ['CREATING', 'in-progress'],
+  ['DELETING', 'in-progress'],
+  ['FAILED', 'error'],
+]);
+
+/** The status as returned. One this page does not know claims neither success nor failure. */
+function EndpointStatus({ status }: { status: string | undefined }) {
+  return status ? (
+    <StatusIndicator type={STATUS_TYPES.get(status) ?? 'info'}>
+      <ValueText kind="fixed" value={status} />
+    </StatusIndicator>
+  ) : (
+    '-'
+  );
+}
+
 const columns: TableProps.ColumnDefinition<EndpointRow>[] = [
   { id: 'arn', header: 'ARN', isRowHeader: true, minWidth: '40ch', cell: ({ arn }) => <EndpointLink arn={arn} /> },
-  { id: 'status', header: 'Status', cell: ({ status }) => <ValueText kind="fixed" value={status} none="-" /> },
+  { id: 'status', header: 'Status', minWidth: '18ch', cell: ({ status }) => <EndpointStatus status={status} /> },
   {
     id: 'url',
     header: 'Endpoint URL',
