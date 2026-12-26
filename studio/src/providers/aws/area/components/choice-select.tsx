@@ -187,6 +187,17 @@ export function useChoiceField<T>(
     observer.observe(trigger, { attributes: true, attributeOldValue: true, attributeFilter: ['aria-expanded'] });
     return () => observer.disconnect();
   }, []);
+
+  // "Load more" leaves the list while its page is read. Focus moves as it is pressed, never when the page arrives, to
+  // where Cloudscape puts it after "Retry": the filter, or the list of a field without one. Both stand before "Retry".
+  const handleLoadMore = () => {
+    const field = fieldRef.current;
+    const target =
+      field?.querySelector<HTMLElement>('input[role="combobox"]') ??
+      field?.querySelector<HTMLElement>('[role="listbox"]');
+    target?.focus({ preventScroll: true });
+    choices.loadMore();
+  };
   const items = choices.choices ?? [];
   const suppliedOptions = [...(fixedOption === undefined ? [] : [fixedOption]), ...items.map(source.optionOf)];
   // The local filter sees the original label so it can find a pasted name without displaying it twice.
@@ -257,7 +268,7 @@ export function useChoiceField<T>(
             {syncText && <LocalFilterText text={filterText} onChange={setText} />}
             {more && (
               <Box padding={{ vertical: 'xs', horizontal: 's' }}>
-                <Button variant="inline-link" formAction="none" onClick={choices.loadMore}>
+                <Button variant="inline-link" formAction="none" onClick={handleLoadMore}>
                   Load more
                 </Button>
               </Box>

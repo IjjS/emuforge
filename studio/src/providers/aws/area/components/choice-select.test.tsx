@@ -1,6 +1,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useIsFetching } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -83,10 +84,20 @@ function Field({ filtering = 'sent', readAgainOnOpen, ...options }: FieldOptions
   );
 }
 
+/** How many reads are in flight, for a case that must know a read has ended while the closed field shows nothing of it. */
+function ReadsInFlight() {
+  return <span data-testid="reads-in-flight">{useIsFetching()}</span>;
+}
+
 function open(options: FieldOptions = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(<Field {...options} />, {
-    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>
+        {children}
+        <ReadsInFlight />
+      </QueryClientProvider>
+    ),
   });
   return (changes: Partial<FieldOptions>) => view.rerender(<Field {...options} {...changes} />);
 }
@@ -645,5 +656,113 @@ describe('openings', () => {
     select().openDropdown();
     await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(2));
     expect(read).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('"Load more" by keyboard', () => {
+  // Cloudscape reads a key by its code number, which user-event does not send.
+  const ENTER = 13;
+  const ESCAPE = 27;
+
+  function loadMoreButton() {
+    const footer = select().findDropdownFooter()?.getElement();
+    return footer === undefined ? null : createWrapper(footer).findButton();
+  }
+
+  /** What holds the focus while the list is open: the filter, or the list of a field that takes no typed text. */
+  function listFocus(filtering: ChoiceFiltering): HTMLElement {
+    const target =
+      filtering === 'none'
+        ? select().findDropdown().findOptionsContainer()?.getElement()
+        : select().findFilteringInput()?.findNativeInput().getElement();
+    if (target === undefined) throw new Error('nothing in the list takes focus');
+    return target;
+  }
+
+  /** Opens the field on a first page of one choice and presses "Load more" with Enter; the next page waits. */
+  async function pressLoadMore(filtering: ChoiceFiltering) {
+    let answer: (page: TokenPage<Thing>) => void = () => undefined;
+    let refuse: (error: Error) => void = () => undefined;
+    read.mockResolvedValueOnce({ items: [thing('a')], next: 'tok-1' }).mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          answer = resolve;
+          refuse = reject;
+        }),
+    );
+    const user = userEvent.setup();
+    open({ filtering });
+    select().openDropdown();
+    await waitFor(() => expectOptions({ a: 'a' }));
+    expect(listFocus(filtering)).toHaveFocus();
+    await user.tab();
+    expect(loadMoreButton()?.getElement()).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(statusText()).toBe('Loading things'));
+    expect(loadMoreButton()).toBeNull();
+    return {
+      user,
+      answer: (page: TokenPage<Thing>) => act(() => answer(page)),
+      refuse: () => act(() => refuse(new RequestError({ kind: 'other', operation: 'ListThings', code: 'Broken' }))),
+    };
+  }
+
+  it.each<ChoiceFiltering>(['sent', 'local', 'none'])(
+    'filter "%s": focus stays in the open list while the page is read and once it is added',
+    async (filtering) => {
+      const { user, answer } = await pressLoadMore(filtering);
+      expect(listFocus(filtering)).toHaveFocus();
+
+      answer({ items: [thing('b')], next: 'tok-2' });
+      await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+      expect(select().findDropdown().findOpenDropdown()).not.toBeNull();
+      expect(listFocus(filtering)).toHaveFocus();
+      await user.tab();
+      expect(loadMoreButton()?.getElement()).toHaveFocus();
+      expect(read.mock.calls).toEqual([
+        ['', undefined],
+        ['', 'tok-1'],
+      ]);
+    },
+  );
+
+  it.each<ChoiceFiltering>(['sent', 'local', 'none'])(
+    'filter "%s": after a failed page Tab goes on to "Retry", which reads that page again',
+    async (filtering) => {
+      const { user, refuse } = await pressLoadMore(filtering);
+      refuse();
+      await waitFor(() => expect(select().findErrorRecoveryButton()).not.toBeNull());
+      expect(listFocus(filtering)).toHaveFocus();
+      await user.tab();
+      const retry = select().findErrorRecoveryButton();
+      expect(retry?.getElement()).toHaveFocus();
+
+      read.mockResolvedValueOnce({ items: [thing('b')] });
+      retry?.keydown(ENTER);
+      await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+      expect(listFocus(filtering)).toHaveFocus();
+      expect(read).toHaveBeenLastCalledWith('', 'tok-1');
+    },
+  );
+
+  it.each(['answers', 'fails'])('closed while the page is read → focus is not taken back when it %s', async (end) => {
+    const { answer, refuse } = await pressLoadMore('sent');
+    select().findFilteringInput()?.findNativeInput().keydown(ESCAPE);
+    const trigger = select().findTrigger().getElement();
+    expect(select().findDropdown().findOpenDropdown()).toBeNull();
+    expect(trigger).toHaveFocus();
+
+    expect(screen.getByTestId('reads-in-flight')).toHaveTextContent('1');
+    if (end === 'answers') answer({ items: [thing('b')] });
+    else refuse();
+    await waitFor(() => expect(screen.getByTestId('reads-in-flight')).toHaveTextContent('0'));
+    expect(trigger).toHaveFocus();
+    expect(select().findDropdown().findOpenDropdown()).toBeNull();
+    // Read at once, without a wait: the field had already taken the end of the read when the focus was checked.
+    select().openDropdown();
+    expect(shown()).toEqual(end === 'answers' ? ['a', 'b'] : ['a']);
+    expect(text(select().findDropdown().findFooterRegion()?.getElement())).toBe(
+      end === 'answers' ? '' : 'The things could not be loaded: Broken Retry',
+    );
   });
 });
