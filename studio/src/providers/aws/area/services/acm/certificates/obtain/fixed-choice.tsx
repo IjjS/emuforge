@@ -24,12 +24,13 @@ export function FixedChoice<T extends string>({
     { value: '', label: 'Omit', description: `Leave ${member} out of the request.` },
     ...values.map((each) => ({ value: each, label: each, description: `Send ${each} as ${member}.` })),
   ];
+  const selected = options.find((option) => option.value === (value ?? '')) ?? null;
   return (
-    <FormField label={`${label} - optional`} description={description}>
+    // The closed select cuts a long description, so the sentence of the choice made stands under it.
+    <FormField label={`${label} - optional`} description={description} constraintText={selected?.description}>
       <Select
-        triggerVariant="option"
         options={options}
-        selectedOption={options.find((option) => option.value === (value ?? '')) ?? null}
+        selectedOption={selected}
         onChange={({ detail }) => onChange(values.find((each) => each === detail.selectedOption.value))}
       />
     </FormField>

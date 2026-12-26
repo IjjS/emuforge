@@ -61,6 +61,11 @@ export function authorityOf({
   ];
 }
 
+/** The returned values that tell an authority apart, without the name and ARN. */
+export function authorityFacts({ type, status, keyAlgorithm }: Authority): string {
+  return [type, status, keyAlgorithm].filter(Boolean).join(' · ');
+}
+
 export function authorityChoices(endpoint: string | undefined): ChoiceSource<Authority> {
   return {
     key: [...ACM_KEY, LIST_AUTHORITIES],
@@ -78,10 +83,10 @@ export function authorityChoices(endpoint: string | undefined): ChoiceSource<Aut
         ...(answer.NextToken ? { next: answer.NextToken } : {}),
       };
     },
-    optionOf: ({ arn, commonName, type, status, keyAlgorithm }) => ({
-      value: arn,
-      label: commonName || arn,
-      description: [commonName && arn, type, status, keyAlgorithm].filter(Boolean).join(' · '),
+    optionOf: (authority) => ({
+      value: authority.arn,
+      label: authority.commonName || authority.arn,
+      description: [authority.commonName && authority.arn, authorityFacts(authority)].filter(Boolean).join(' · '),
     }),
   };
 }

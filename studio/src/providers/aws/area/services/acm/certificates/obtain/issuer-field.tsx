@@ -9,7 +9,8 @@ import { RequestError, type RequestFailure } from '../../../../../../../lib/aws/
 import { ChoiceSelect } from '../../../../components/choice-select';
 import type { AreaConnection } from '../../../../components/emulator-line';
 import type { ChoiceSource } from '../../../../components/use-paged-choices';
-import { authorityChoices, LIST_AUTHORITIES, type Authority } from './authorities';
+import { ValueText } from '../../../../components/value-text';
+import { authorityChoices, authorityFacts, LIST_AUTHORITIES, type Authority } from './authorities';
 import type { RequestSectionProps } from './names-and-validation';
 
 function guidance(failure: RequestFailure | undefined): string | undefined {
@@ -47,6 +48,15 @@ function useAuthorities(endpoint: string | undefined): [ChoiceSource<Authority>,
   ];
 }
 
+/** The chosen authority in full, which the closed select cuts. */
+function ChosenAuthority({ authority }: { authority: Authority }) {
+  return (
+    <>
+      Send <ValueText kind="address" value={authority.arn} />. {authorityFacts(authority)}
+    </>
+  );
+}
+
 export function IssuerField({
   draft,
   connection,
@@ -78,7 +88,7 @@ export function IssuerField({
           <FormField
             label="Certificate authority"
             description="Transparency logging and export options are left out of a private request."
-            constraintText={recovery}
+            constraintText={recovery ?? (draft.authority && <ChosenAuthority authority={draft.authority} />)}
             errorText={error}
           >
             <ChoiceSelect
@@ -87,7 +97,6 @@ export function IssuerField({
               things="private certificate authorities"
               placeholder="Choose a private certificate authority"
               none="No private certificate authorities to choose from. Choose Public to request without one."
-              triggerVariant="option"
               value={draft.authority}
               onChange={(authority) => onChange({ authority })}
             />

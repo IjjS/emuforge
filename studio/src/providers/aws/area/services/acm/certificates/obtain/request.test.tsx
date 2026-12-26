@@ -139,6 +139,16 @@ function optionValues(select: ReturnType<typeof selectOf>) {
   return values;
 }
 
+function optionDescriptions(select: ReturnType<typeof selectOf>) {
+  select.openDropdown();
+  const descriptions = select
+    .findDropdown()
+    .findOptions()
+    .map((option) => option.findDescription()?.getElement().textContent);
+  select.closeDropdown();
+  return descriptions;
+}
+
 function addName(text: string) {
   press('Add name');
   const names = screen.getAllByRole('textbox', { name: /^Additional name \d+$/ });
@@ -247,7 +257,7 @@ it.each(fixedChoices)(
   async (label, member, values, read) => {
     await open('example.test');
     const omission = `Leave ${member} out of the request.`;
-    expect(selectOf(label).findTrigger().getElement()).toHaveTextContent(omission);
+    expect(field(label).findConstraint()?.getElement()).toHaveTextContent(omission);
     const select = selectOf(label);
     select.openDropdown();
     const options = select.findDropdown().findOptions();
@@ -259,7 +269,7 @@ it.each(fixedChoices)(
 
     for (const value of values) {
       choose(selectOf(label), value);
-      expect(selectOf(label).findTrigger().getElement()).toHaveTextContent(`Send ${value} as ${member}.`);
+      expect(field(label).findConstraint()?.getElement()).toHaveTextContent(`Send ${value} as ${member}.`);
       const input = await payload();
       expect(read(input)).toBe(value);
       expect(Object.keys(input)).toHaveLength(3);
@@ -281,13 +291,22 @@ it('offers the current names, and their suffixes without a wildcard or single la
   expect(optionValues(pair(1, 1))).toEqual(['*.a.example.test', 'localhost', 'b.test']);
 
   choose(pair(1, 1), '*.a.example.test');
-  expect(pair(1, 1).findTrigger().getElement()).toHaveTextContent('The primary domain name');
+  expect(optionDescriptions(pair(1, 1))).toEqual([
+    'The primary domain name',
+    'An additional name',
+    'An additional name',
+  ]);
   expect(optionValues(pair(1, 2))).toEqual(['a.example.test', 'example.test']);
+  expect(optionDescriptions(pair(1, 2))).toEqual([
+    '*.a.example.test without *.',
+    'A parent domain of *.a.example.test',
+  ]);
   choose(pair(1, 2), 'a.example.test');
-  expect(pair(1, 2).findTrigger().getElement()).toHaveTextContent('*.a.example.test without *.');
+  expect(editor('Validation domains - optional').findRow(1)?.getElement()).toHaveTextContent(
+    'Send a.example.test as the validation domain for *.a.example.test.',
+  );
 
   choose(pair(1, 1), 'localhost');
-  expect(pair(1, 1).findTrigger().getElement()).toHaveTextContent('An additional name');
   expect(optionValues(pair(1, 2))).toEqual([]);
   expect(pairError(1, 2)).toContain('localhost has no validation domain to choose.');
 });
@@ -376,6 +395,9 @@ describe('a private certificate authority', () => {
       { MaxResults: 10, NextToken: ' more+/= ' },
     ]);
     select.selectOptionByValue(OTHER_CA);
+    expect(field('Certificate authority').findConstraint()?.getElement()).toHaveTextContent(
+      `Send ${OTHER_CA}. ROOT · ACTIVE · RSA_2048`,
+    );
 
     for (const algorithm of ALGORITHMS) {
       choose(selectOf('Key algorithm - optional'), algorithm);

@@ -6,6 +6,7 @@ import Input from '@cloudscape-design/components/input';
 import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 
+import { ValueText } from '../../../../components/value-text';
 import { FixedChoice } from './fixed-choice';
 import {
   requestedNames,
@@ -104,7 +105,6 @@ function NameSelect({
   return (
     <Select
       ariaLabel={`Domain name to validate ${String(number)}`}
-      triggerVariant="option"
       placeholder="Choose a domain name"
       empty="Enter a domain name first."
       options={options}
@@ -134,7 +134,6 @@ function DestinationSelect({
   return (
     <Select
       ariaLabel={`Validation domain ${String(number)}`}
-      triggerVariant="option"
       placeholder={name === '' ? 'Choose a domain name first' : 'Choose a validation domain'}
       empty="No validation domains to choose from."
       disabled={name === ''}
@@ -198,6 +197,16 @@ export function Validation({ draft, tried, onChange }: RequestSectionProps) {
               {
                 label: 'Validation domain',
                 errorText: (_, index) => states[index]?.destinationError,
+                constraintText: (_, index) => {
+                  const state = states[index];
+                  // The closed selects cut long names, so both stand here in full.
+                  return state?.destination ? (
+                    <>
+                      Send <ValueText kind="name" value={state.destination} /> as the validation domain for{' '}
+                      <ValueText kind="name" value={state.name} />.
+                    </>
+                  ) : undefined;
+                },
                 control: (_, index) => {
                   const state = states[index];
                   return (
