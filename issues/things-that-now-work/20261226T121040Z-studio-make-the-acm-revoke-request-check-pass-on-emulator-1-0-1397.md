@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: finder
 Issue-Key: studio|acm.revoke-certificate|ci-failure
-Issue-Check-Ids: studio.acm-request-detail studio.acm-request-revoke
+Issue-Check-Ids: studio.acm-request-detail studio.acm-request-revoke studio.acm-list-certificates
 Issue-Commit: 078004634f528a473e9a02da3d19ac6c3ddaed73
 
 # Make the ACM revoke request check pass on emulator 1.0.1397

@@ -1,3 +1,4 @@
+import type { DomainValidationSummary } from '@aws-sdk/client-acm';
 import { expect, startStack, test } from './support';
 import { modalDialog } from './support/service-screens';
 import { openSelect, formField } from './support/form-choices';
@@ -26,19 +27,48 @@ test('studio.acm-list-certificates', async ({ ctx, page }) => {
   const CertificateArn = await g.request(g.domain(), { ValidationMethod: 'DNS' });
   await page.goto(list);
   for (const arn of imports) await expect((await item(page, arn)).row).toContainText(name);
-  await inspect(page, CertificateArn);
-  const d = await g.detail(CertificateArn),
-    v = d.DomainValidationOptions![0]!;
-  const validations = page.getByRole('table', { name: 'Domain validations' });
-  const row = validations
-    .getByRole('row')
-    .filter({ has: page.getByRole('rowheader', { name: v.DomainName!, exact: true }) });
-  const cells = row.getByRole('cell');
-  await expect(cells.nth(2)).toHaveAccessibleName(v.ValidationMethod!);
-  const record = v.ResourceRecord!;
-  await expect(cells.nth(3)).toHaveText(
-    'Record name' + record.Name + 'Record type' + record.Type + 'Record value' + record.Value,
-  );
+  // The list can omit a DNS record already present in DescribeCertificate.
+  const [response] = await Promise.all([
+    page.waitForResponse((answer) => {
+      const request = answer.request();
+      return (
+        request.headers()['x-amz-target'] === 'CertificateManager.ListCertificateDomainValidations' &&
+        request.postDataJSON().CertificateArn === CertificateArn
+      );
+    }),
+    inspect(page, CertificateArn),
+  ]);
+  expect(response.ok()).toBe(true);
+  const { DomainValidationSummaryList: domains }: { DomainValidationSummaryList: DomainValidationSummary[] } =
+    await response.json();
+  expect(domains).toHaveLength(1);
+  const { DomainName, RequestedValidationConfiguration: requested, ActiveValidationConfiguration: active } = domains[0]!;
+  const v = (await g.detail(CertificateArn)).DomainValidationOptions![0]!;
+  expect(DomainName).toBe(v.DomainName);
+  expect(requested).toBeDefined();
+  const configurations = [{ label: 'Requested', configuration: requested! }];
+  if (active) configurations.unshift({ label: 'Active', configuration: active });
+  const rows = page.getByRole('table', { name: 'Domain validations' }).getByRole('row').filter({
+    has: page.getByRole('rowheader'),
+  });
+  await expect(rows).toHaveCount(configurations.length);
+  for (const [index, { label, configuration }] of configurations.entries()) {
+    const row = rows.nth(index);
+    await expect(row.getByRole('rowheader')).toHaveText(v.DomainName!);
+    const cells = row.getByRole('cell');
+    await expect(cells.nth(0)).toHaveText('Configuration' + label);
+    expect(configuration.ValidationMethod).toBe('DNS');
+    await expect(cells.nth(2)).toHaveAccessibleName('DNS');
+    const record = configuration.ValidationChallenge?.DnsValidationChallenge?.ResourceRecord;
+    if (record) {
+      expect(record).toEqual(v.ResourceRecord);
+      await expect(cells.nth(3)).toHaveText(
+        'Record name' + record.Name + 'Record type' + record.Type + 'Record value' + record.Value,
+      );
+    } else {
+      await expect(cells.nth(3)).toHaveText('Validation details-');
+    }
+  }
   await g.acm.addTagsToCertificate({ CertificateArn, Tags: [{ Key: 'team', Value: g.name() }] });
   const changed = (await g.certTags(CertificateArn))[0]!;
   await button(page, 'Refresh').click();
