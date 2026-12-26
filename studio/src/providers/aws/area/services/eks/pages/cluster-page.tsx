@@ -16,6 +16,7 @@ import { useFollow } from '../../../components/use-follow';
 import type { ScreenPageProps } from '../../../screens';
 import { RecordState } from '../activity/parts';
 import { ActivitySection } from '../activity/section';
+import { useKeptUnavailable } from '../activity/use-activity';
 import { CLUSTERS_PATH, EDIT_CLUSTER_TITLE, editClusterPath, type ClusterSectionProps } from '../contracts';
 import { Configuration } from '../detail/configuration';
 import { ManagedOverview, RegistrationOverview } from '../detail/overview';
@@ -42,7 +43,9 @@ const ACTIVITY = 'activity';
 function ClusterVisit({ connection, name }: { connection: AreaConnection; name: string }) {
   const follow = useFollow();
   const flash = usePageFlash();
-  const read = useCluster(connection.engineOrigin, name);
+  // Once DescribeCluster answers 501, no refresh, section or write of this visit asks for it again.
+  const record = useKeptUnavailable();
+  const read = record.kept(useCluster(record.unavailable ? undefined : connection.engineOrigin, name));
   const [refreshes, setRefreshes] = useState(0);
   const [receipt, clearReceipt] = useRegistrationReceipt();
   const handedOver = useSubmittedUpdateId();
@@ -167,21 +170,26 @@ function ClusterVisit({ connection, name }: { connection: AreaConnection; name: 
                   id: CONFIGURATION,
                   label: 'Configuration',
                   contentRenderStrategy: 'lazy',
-                  content:
-                    current === undefined ? (
-                      <Box color="text-body-secondary">The configuration shows once the cluster is read again.</Box>
-                    ) : (
-                      <SpaceBetween size="l">
+                  content: (
+                    <SpaceBetween size="l">
+                      {current === undefined ? (
+                        <Box color="text-body-secondary">The configuration shows once the cluster is read again.</Box>
+                      ) : (
                         <Configuration cluster={current} />
+                      )}
+                      {/* Hidden and not removed while the record cannot be read, since its open dialog, shown outside
+                          this element, holds the chosen key and the answer still to come. */}
+                      <div key="encryption" hidden={current === undefined}>
                         <ClusterEncryptionSection
                           {...shared}
-                          cluster={current}
+                          cluster={known}
                           onUpdateSubmitted={(id) => {
                             if (lasting.current) setSubmittedUpdateId(id);
                           }}
                         />
-                      </SpaceBetween>
-                    ),
+                      </div>
+                    </SpaceBetween>
+                  ),
                 },
                 {
                   id: ACTIVITY,
