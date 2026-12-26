@@ -1,0 +1,236 @@
+import Alert from '@cloudscape-design/components/alert';
+import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
+import FormField from '@cloudscape-design/components/form-field';
+import Input from '@cloudscape-design/components/input';
+import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
+import Link from '@cloudscape-design/components/link';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import { useId, useState, type FormEvent } from 'react';
+
+import { AreaModal } from '../../../components/area-modal';
+import { DialogRefusal } from '../../../components/dialog-refusal';
+import type { AreaConnection } from '../../../components/emulator-line';
+import { readFailureState } from '../../../components/failure-states';
+import type { FlashItem } from '../../../components/page-flash';
+import { useFollow } from '../../../components/use-follow';
+import { ValueText } from '../../../components/value-text';
+import { groupChoices } from '../choices-queries';
+import { GROUP_OPERATIONS, type RuleReplacement, type SecurityGroup, type StoredRulePeer } from '../group-api';
+import { FIRST_PORT_RULE, RULE_DESCRIPTION_RULE } from '../group-form';
+import { directionText, protocolText } from '../group-format';
+import { prefixListChoices } from '../rule-choices';
+import {
+  boundsKind,
+  EDIT_LAST_PORT_RULE,
+  fieldMessages,
+  fieldsOf,
+  ICMP_RULE,
+  MISSING_DETAILS,
+  replacementOf,
+  type EditableRule,
+  type RuleFields,
+} from '../rule-form';
+import { RulePeerSelect } from './rule-peer-select';
+
+// "Edit rule" of S6 (issue 868, requirement R3): one rule of the group, replaced in place. It holds only what the
+// developer changed, over the rule as last read, so a reading made while it is open keeps both.
+
+export const EDIT_RULE_TITLE = 'Edit rule';
+
+const SAVING = 'Saving changes';
+
+const PEER_KINDS: Record<StoredRulePeer['kind'], string> = {
+  ipv4: 'IPv4 CIDR',
+  ipv6: 'IPv6 CIDR',
+  group: 'Security group',
+  'prefix-list': 'Prefix list',
+};
+
+export interface RuleEditorProps {
+  group: Pick<SecurityGroup, 'id' | 'vpcId'>;
+  /** The rule as last read with everything an edit needs. */
+  rule: EditableRule;
+  /** The latest reading of the rule lacks something an edit needs. */
+  incomplete: boolean;
+  connection: AreaConnection;
+  pending: boolean;
+  refusal: FlashItem | undefined;
+  onSave: (replacement: RuleReplacement) => void;
+  onCancel: () => void;
+}
+
+export function RuleEditor({
+  group,
+  rule,
+  incomplete,
+  connection,
+  pending,
+  refusal,
+  onSave,
+  onCancel,
+}: RuleEditorProps) {
+  const formId = useId();
+  const handleFollow = useFollow();
+  const [changes, setChanges] = useState<Partial<RuleFields>>({});
+  const fields = { ...fieldsOf(rule), ...changes };
+  const messages = fieldMessages(rule, fields);
+  const replacement = Object.keys(messages).length > 0 ? undefined : replacementOf(rule, fields);
+  const down = connection.result !== undefined && connection.result.kind !== 'connected';
+  const canSave = replacement !== undefined && !incomplete && !down && connection.engineOrigin !== undefined;
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (canSave && !pending) onSave(replacement);
+  };
+  const handleCancel = () => {
+    if (!pending) onCancel();
+  };
+
+  const side = rule.egress ? 'destination' : 'source';
+  const sideLabel = rule.egress ? 'Destination' : 'Source';
+  const { kind } = rule.peer;
+  const bounds = boundsKind(rule.protocol);
+
+  const input = (name: keyof RuleFields, numeric = false) => (
+    <Input
+      value={fields[name]}
+      disabled={pending}
+      invalid={messages[name] !== undefined}
+      autoComplete={false}
+      spellcheck={name === 'description'}
+      {...(numeric ? { inputMode: 'numeric' as const } : {})}
+      onChange={({ detail }) => setChanges((current) => ({ ...current, [name]: detail.value }))}
+    />
+  );
+  const choice = {
+    connection,
+    current: rule.peer.value,
+    value: fields.peer,
+    held: pending ? SAVING : undefined,
+    onChange: (peer: string) => setChanges((current) => ({ ...current, peer })),
+  };
+
+  return (
+    <AreaModal
+      visible
+      header={EDIT_RULE_TITLE}
+      closeAriaLabel="Close"
+      onDismiss={handleCancel}
+      footer={
+        <Box float="right">
+          <SpaceBetween direction="horizontal" size="xs">
+            <Button variant="link" disabled={pending} onClick={handleCancel}>
+              Cancel
+            </Button>
+            <Button variant="primary" form={formId} loading={pending} loadingText={SAVING} disabled={!canSave}>
+              Save changes
+            </Button>
+          </SpaceBetween>
+        </Box>
+      }
+    >
+      <form id={formId} noValidate onSubmit={handleSubmit}>
+        <SpaceBetween size="m">
+          {refusal !== undefined && (
+            <DialogRefusal occurrence={refusal}>
+              <Alert type="error" header={refusal.header} statusIconAriaLabel="Error">
+                {refusal.content}
+              </Alert>
+            </DialogRefusal>
+          )}
+          {/* Always there, so what appears in it is announced. */}
+          <div aria-live="polite">
+            {down && (
+              <Alert
+                type="warning"
+                statusIconAriaLabel="Warning"
+                header={
+                  readFailureState(
+                    { kind: 'engine-did-not-answer', operation: GROUP_OPERATIONS.modifySecurityGroupRules },
+                    connection,
+                    'rule',
+                  ).first
+                }
+              >
+                Connect to the emulator to save changes.{' '}
+                <Link href="/" onFollow={handleFollow}>
+                  Connection status
+                </Link>
+              </Alert>
+            )}
+            {incomplete && !down && (
+              <Alert type="warning" statusIconAriaLabel="Warning">
+                {MISSING_DETAILS}
+              </Alert>
+            )}
+          </div>
+          <KeyValuePairs
+            columns={2}
+            ariaLabel="Rule"
+            items={[
+              { label: 'Group ID', value: <ValueText kind="name" value={group.id} /> },
+              { label: 'Rule ID', value: <ValueText kind="name" value={rule.id} /> },
+              { label: 'Direction', value: <ValueText kind="fixed" value={directionText(rule)} /> },
+              { label: 'Protocol', value: <ValueText kind="fixed" value={protocolText(rule.protocol)} /> },
+              { label: `${sideLabel} type`, value: <ValueText kind="fixed" value={PEER_KINDS[kind]} /> },
+            ]}
+          />
+          {bounds === 'ports' && (
+            <>
+              <FormField label="First port" constraintText={FIRST_PORT_RULE} errorText={messages.first}>
+                {input('first', true)}
+              </FormField>
+              <FormField label="Last port" constraintText={EDIT_LAST_PORT_RULE} errorText={messages.last}>
+                {input('last', true)}
+              </FormField>
+            </>
+          )}
+          {bounds === 'icmp' && (
+            <>
+              {/* No numeric keyboard: a phone's may have no minus sign. */}
+              <FormField label="Type" constraintText={ICMP_RULE} errorText={messages.first}>
+                {input('first')}
+              </FormField>
+              <FormField label="Code" constraintText={ICMP_RULE} errorText={messages.last}>
+                {input('last')}
+              </FormField>
+            </>
+          )}
+          <FormField
+            label={kind === 'ipv4' || kind === 'ipv6' ? PEER_KINDS[kind] : sideLabel}
+            description={`You can change the ${side} within its current type.`}
+            errorText={messages.peer}
+          >
+            {kind === 'group' ? (
+              <RulePeerSelect
+                {...choice}
+                source={groupChoices(connection.engineOrigin, group.vpcId)}
+                things="security groups"
+                placeholder="Choose a security group"
+                none="No matching security groups"
+              />
+            ) : kind === 'prefix-list' ? (
+              <RulePeerSelect
+                {...choice}
+                source={prefixListChoices(connection.engineOrigin)}
+                things="prefix lists"
+                placeholder="Choose a prefix list"
+                none="No prefix lists"
+              />
+            ) : (
+              input('peer')
+            )}
+          </FormField>
+          <FormField
+            label="Description - optional"
+            constraintText={RULE_DESCRIPTION_RULE}
+            errorText={messages.description}
+          >
+            {input('description')}
+          </FormField>
+        </SpaceBetween>
+      </form>
+    </AreaModal>
+  );
+}

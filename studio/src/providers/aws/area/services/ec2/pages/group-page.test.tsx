@@ -9,7 +9,10 @@ import { RequestError, type RequestFailure } from '../../../../../../lib/aws/req
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import type { AreaConnection } from '../../../components/emulator-line';
 import AwsArea from '../../../index';
+import { listGroupChoices, type GroupChoice } from '../choices-api';
 import * as api from '../group-api';
+import { MISSING_DETAILS } from '../rule-form';
+import { listManagedPrefixListChoices, type PrefixListChoice } from '../rule-choices-api';
 
 // S6 rendered inside the area's layout, with the calls of `group-api.ts` answered by the case (`group-api.test.ts`
 // proves the calls against a fake engine).
@@ -23,8 +26,19 @@ vi.mock('../group-api', async (importOriginal) => {
     listSecurityGroupRules: vi.fn(),
     deleteSecurityGroup: vi.fn(),
     deleteSecurityGroupRule: vi.fn(),
+    modifySecurityGroupRule: vi.fn(),
   };
 });
+
+vi.mock('../choices-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../choices-api')>()),
+  listGroupChoices: vi.fn(),
+}));
+
+vi.mock('../rule-choices-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../rule-choices-api')>()),
+  listManagedPrefixListChoices: vi.fn(),
+}));
 
 // TanStack Query hands its notifications to React on a 0 ms timer; here it notifies in a microtask, as
 // `src/test/home-test-kit.tsx` does, so `settled()` below comes after every notification by order alone.
@@ -45,6 +59,18 @@ class Connection {
   };
 
   readonly get = () => this.value;
+
+  /** Studio's count of changes of target. */
+  generation = 0;
+
+  /** Hands the area another answer of the connection check, of another target when `generation` says so. */
+  change(result: CheckResult, generation = this.generation) {
+    act(() => {
+      this.generation = generation;
+      this.value = { ...this.value, result };
+      for (const listener of this.listeners) listener();
+    });
+  }
 }
 
 const EMULATOR = { port: 9309, endpoint: 'https://127.0.0.1:9309' };
@@ -76,6 +102,7 @@ function AreaWithStudioProps() {
       onContentTarget={() => undefined}
       routeChanges={changes}
       connection={current}
+      targetGeneration={connection.generation}
     />
   );
 }
@@ -358,12 +385,38 @@ describe("a security group's page", () => {
     expect(await screen.findByText('Loading security group')).toBeInTheDocument();
   });
 
+  it('a read answered with 501 → the operation named, and neither "Retry" nor "Refresh" asks for it again', async () => {
+    vi.mocked(api.getSecurityGroup).mockRejectedValue(
+      new RequestError({ kind: 'not-implemented', operation: 'DescribeSecurityGroups' }),
+    );
+    rulesAre({});
+    open(PATH);
+    await waitFor(() => {
+      expect(text(document.body)).toMatch(/Not implemented by the emulator.*DescribeSecurityGroups/);
+    });
+    for (const name of ['Retry', 'Refresh']) {
+      const button = screen.getByRole('button', { name });
+      expect(isDisabled(button)).toBe(true);
+      expect(reasonOf(button)).toContain('501 Not Implemented for DescribeSecurityGroups');
+    }
+  });
+
+  it('rules answered with 501 → the operation named; "Refresh" reads the group alone', async () => {
+    groupIs({ found: true, group: GROUP });
+    vi.mocked(api.listSecurityGroupRules).mockRejectedValue(
+      new RequestError({ kind: 'not-implemented', operation: 'DescribeSecurityGroupRules' }),
+    );
+    open(PATH);
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(isDisabled(retry)).toBe(true);
+    expect(text(table().getElement())).toMatch(/501 Not Implemented for DescribeSecurityGroupRules/);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(api.getSecurityGroup).toHaveBeenCalledTimes(2));
+    await settled();
+    expect(api.listSecurityGroupRules).toHaveBeenCalledOnce();
+  });
+
   const failures: [string, RequestFailure, RegExp, boolean?][] = [
-    [
-      'not implemented',
-      { kind: 'not-implemented', operation: 'DescribeSecurityGroups' },
-      /Not implemented by the emulator.*DescribeSecurityGroups/,
-    ],
     ['access denied', { kind: 'access-denied', operation: 'DescribeSecurityGroups', message: 'no' }, /Access denied/],
     [
       'the emulator not answering',
@@ -585,4 +638,761 @@ describe("a security group's page", () => {
     expect(screen.getByText('Newest')).toBeInTheDocument();
     expect(screen.queryByText('Oldest')).toBeNull();
   });
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+
+describe('"Edit rule" on a security group', () => {
+  const MODIFY = 'ModifySecurityGroupRules';
+  const DESCRIBED: api.SecurityGroupRule = { ...IN_RANGE, description: 'api' };
+  const PLAIN: api.SecurityGroupRule = {
+    id: 'sgr-1',
+    egress: false,
+    protocol: 'tcp',
+    fromPort: 8000,
+    toPort: 8100,
+    peer: { kind: 'ipv4', value: '10.1.0.0/16' },
+  };
+  const other = (code: string, message: string, operation = MODIFY) =>
+    new RequestError({ kind: 'other', operation, code, message });
+  const unreachableResult = (): CheckResult => ({
+    kind: 'emulator-unreachable',
+    checkedAt: Date.now(),
+    emulator: EMULATOR,
+    reason: 'refused',
+    message: '',
+  });
+
+  function without(rule: api.SecurityGroupRule, ...names: (keyof api.SecurityGroupRule)[]) {
+    return Object.fromEntries(
+      Object.entries(rule).filter(([name]) => !names.includes(name as keyof api.SecurityGroupRule)),
+    ) as unknown as api.SecurityGroupRule;
+  }
+
+  interface Held<T> {
+    resolve: (value: T) => void;
+    reject: (error: unknown) => void;
+    signal: AbortSignal | undefined;
+  }
+
+  /** `fn`, each of its calls waiting until the case settles it. */
+  function hold<T>(fn: (...args: never[]) => Promise<T>): Held<T>[] {
+    const calls: Held<T>[] = [];
+    vi.mocked(fn as (...args: unknown[]) => Promise<T>).mockImplementation(
+      (...args) =>
+        new Promise<T>((resolve, reject) => {
+          calls.push({ resolve, reject, signal: args.find((each) => each instanceof AbortSignal) });
+        }),
+    );
+    return calls;
+  }
+
+  async function answer(settle: () => void) {
+    await act(async () => {
+      settle();
+      await Promise.resolve();
+    });
+  }
+
+  function dialog() {
+    const found = PAGE.findModal();
+    if (found === null) throw new Error('Missing the editor');
+    return found;
+  }
+
+  const inDialog = () => within(dialog().getElement());
+  const field = (label: string) => inDialog().getByLabelText<HTMLInputElement>(label);
+  const type = (label: string, value: string) => fireEvent.change(field(label), { target: { value } });
+  const save = () => inDialog().getByRole('button', { name: 'Save changes' });
+  const canSave = () => !isDisabled(save());
+  const closed = () => waitFor(() => expect(PAGE.findModal()).toBeNull());
+  const choiceField = () => {
+    const found = dialog().findContent().findSelect();
+    if (found === null) throw new Error('Missing the selector');
+    return found;
+  };
+
+  function pairs() {
+    const items = dialog().findContent().findKeyValuePairs()?.findItems() ?? [];
+    return Object.fromEntries(
+      items.map((item) => [
+        text(item.findLabel()?.getElement() as HTMLElement),
+        text(item.findValue()?.getElement() as HTMLElement),
+      ]),
+    );
+  }
+
+  /** The page of a group that holds `rules`, with the editor of the first open. */
+  async function edit(rule: api.SecurityGroupRule, ...siblings: api.SecurityGroupRule[]) {
+    groupIs({ found: true, group: GROUP });
+    rulesAre({ 'sg-a|': { rules: [rule, ...siblings] } });
+    const router = open(PATH);
+    await openEditor(rule.id);
+    return router;
+  }
+
+  async function openEditor(id: string) {
+    fireEvent.click(await screen.findByRole('radio', { name: id }));
+    fireEvent.click(action('Edit rule'));
+    await waitFor(() => expect(dialog().findHeader().getElement()).toHaveTextContent('Edit rule'));
+    await waitFor(() => expect(PAGE.findModal()?.findContent().findKeyValuePairs()).not.toBeNull());
+  }
+
+  /** What the last save was sent, after the endpoint. */
+  const sent = () => vi.mocked(api.modifySecurityGroupRule).mock.calls.map((call) => call.slice(1, 4));
+
+  async function saveAs(replacement: api.RuleReplacement) {
+    vi.mocked(api.modifySecurityGroupRule).mockResolvedValue(undefined);
+    expect(canSave()).toBe(true);
+    fireEvent.click(save());
+    await closed();
+    expect(sent()).toEqual([['sg-a', 'sgr-1', replacement]]);
+    expect(api.deleteSecurityGroupRule).not.toHaveBeenCalled();
+  }
+
+  beforeEach(() => {
+    vi.mocked(api.modifySecurityGroupRule).mockReset();
+    vi.mocked(listGroupChoices).mockReset();
+    vi.mocked(listManagedPrefixListChoices).mockReset();
+  });
+
+  it('a rule of a later page → its group, ID, direction, protocol, prefix list and values; "Cancel" writes nothing', async () => {
+    const rule: api.SecurityGroupRule = {
+      id: 'sgr-9',
+      egress: true,
+      protocol: 'udp',
+      fromPort: 0,
+      toPort: 53,
+      peer: { kind: 'prefix-list', value: 'pl-1' },
+      description: 'dns',
+    };
+    groupIs({ found: true, group: GROUP });
+    rulesAre({ 'sg-a|': { rules: [IN_RANGE], nextToken: 'r-2' }, 'sg-a|r-2': { rules: [rule] } });
+    open(PATH);
+    await expectRows([ROW_RANGE]);
+    expect(isDisabled(action('Edit rule'))).toBe(true);
+    expect(reasonOf(action('Edit rule'))).toBe('Select one rule.');
+    fireEvent.click(table().findPagination()?.findNextPageButton().getElement() as HTMLElement);
+    await expectRows([['Outbound', 'UDP', '0 - 53', 'pl-1', 'dns', 'sgr-9']]);
+    await openEditor('sgr-9');
+    expect(pairs()).toEqual({
+      'Group ID': 'sg-a',
+      'Rule ID': 'sgr-9',
+      Direction: 'Outbound',
+      Protocol: 'UDP',
+      'Destination type': 'Prefix list',
+    });
+    expect([field('First port').value, field('Last port').value]).toEqual(['0', '53']);
+    expect(field('Description - optional').value).toBe('dns');
+    expect(choiceField().findTrigger().getElement()).toHaveTextContent('pl-1');
+    expect(inDialog().getByText('You can change the destination within its current type.')).toBeInTheDocument();
+    expect(inDialog().queryByRole('radio')).toBeNull();
+    type('First port', '1');
+    fireEvent.click(inDialog().getByRole('button', { name: 'Cancel' }));
+    await closed();
+    expect(api.modifySecurityGroupRule).not.toHaveBeenCalled();
+    // Opened again it starts from the rule, not from what was typed.
+    await openEditor('sgr-9');
+    expect(field('First port').value).toBe('0');
+  });
+
+  it('an inbound rule says "Source"; unchanged and reverted values cannot be saved', async () => {
+    await edit(DESCRIBED);
+    expect(pairs()).toMatchObject({ Direction: 'Inbound', 'Source type': 'IPv4 CIDR' });
+    expect(inDialog().getByText('You can change the source within its current type.')).toBeInTheDocument();
+    expect(canSave()).toBe(false);
+    type('IPv4 CIDR', '10.2.0.0/16');
+    expect(canSave()).toBe(true);
+    type('IPv4 CIDR', '10.1.0.0/16');
+    expect(canSave()).toBe(false);
+  });
+
+  const missing: [string, api.SecurityGroupRule][] = [
+    ['ID', { ...PLAIN, id: '' }],
+    ['direction', without(PLAIN, 'egress')],
+    ['protocol', { ...PLAIN, protocol: '' }],
+    ['peer', without(PLAIN, 'peer')],
+    [
+      'single peer',
+      {
+        ...without(PLAIN, 'peer'),
+        ambiguousPeers: [
+          { kind: 'ipv4', value: '10.1.0.0/16' },
+          { kind: 'group', value: 'sg-b' },
+        ],
+      },
+    ],
+    ...['tcp', 'udp', 'icmp'].flatMap((protocol): [string, api.SecurityGroupRule][] => [
+      [`first bound (${protocol})`, without({ ...PLAIN, protocol }, 'fromPort')],
+      [`last bound (${protocol})`, without({ ...PLAIN, protocol }, 'toPort')],
+    ]),
+  ];
+  it.each(missing)('a rule without its %s → the missing details named and no edit', async (_, rule) => {
+    groupIs({ found: true, group: GROUP });
+    rulesAre({ 'sg-a|': { rules: [rule] } });
+    open(PATH);
+    fireEvent.click(await screen.findByRole('radio', { name: rule.id === '' ? 'Rule without an ID' : rule.id }));
+    const button = action('Edit rule');
+    expect(isDisabled(button)).toBe(true);
+    expect(reasonOf(button)).toBe('This rule is missing details needed to edit it.');
+    fireEvent.click(button);
+    expect(PAGE.findModal()).toBeNull();
+    // A revoke needs the ID and the direction too, and is never sent with a guessed one.
+    expect(isDisabled(ruleDelete())).toBe(rule.id === '' || rule.egress === undefined);
+  });
+
+  it('details that disappear while the editor is open → no save, until they are back', async () => {
+    await edit(PLAIN);
+    type('First port', '8001');
+    rulesAre({ 'sg-a|': { rules: [without(PLAIN, 'egress')] } });
+    connection.change(notStartedResult());
+    connection.change(connectedResult());
+    await waitFor(() => expect(inDialog().getByText(MISSING_DETAILS)).toBeInTheDocument());
+    expect(canSave()).toBe(false);
+    rulesAre({ 'sg-a|': { rules: [{ ...PLAIN, toPort: 9000 }] } });
+    connection.change(notStartedResult());
+    connection.change(connectedResult());
+    await waitFor(() => expect(field('Last port').value).toBe('9000'));
+    expect(inDialog().queryByText(MISSING_DETAILS)).toBeNull();
+    expect(field('First port').value).toBe('8001');
+    expect(canSave()).toBe(true);
+  });
+
+  it.each(['tcp', 'udp'])(
+    '%s ports: the rules shown first, what is refused, and a cleared last port',
+    async (protocol) => {
+      await edit({ ...DESCRIBED, protocol });
+      expect(inDialog().getByText('0 to 65535.')).toBeInTheDocument();
+      expect(inDialog().getByText(/Leave the last port blank for a single port\./)).toBeInTheDocument();
+      for (const [first, last] of [
+        ['', '8100'],
+        ['80.5', '8100'],
+        ['http', '8100'],
+        ['-1', '8100'],
+        ['8000', '65536'],
+        ['8000', '7999'],
+      ] as const) {
+        type('First port', first);
+        type('Last port', last);
+        expect(canSave()).toBe(false);
+      }
+      expect(inDialog().getByText('The last port cannot be below the first.')).toBeInTheDocument();
+      type('First port', '0');
+      type('Last port', '65535');
+      expect(canSave()).toBe(true);
+      type('First port', '443');
+      type('Last port', '');
+      await saveAs({
+        protocol,
+        fromPort: 443,
+        toPort: 443,
+        peer: { kind: 'ipv4', value: '10.1.0.0/16' },
+        description: 'api',
+      });
+    },
+  );
+
+  it.each([
+    ['-1', '-1'],
+    ['8', '0'],
+    ['8', '-1'],
+    ['255', '255'],
+  ])('ICMP type %s and code %s are sent as entered', async (first, last) => {
+    await edit({ ...PLAIN, protocol: 'icmp', fromPort: 3, toPort: 4 });
+    expect(inDialog().getAllByText(/Use -1 for all types or codes\. All types requires all codes\./)).toHaveLength(2);
+    for (const [badType, badCode] of [
+      ['', '0'],
+      ['8', ''],
+      ['1.5', '0'],
+      ['256', '0'],
+      ['8', '-2'],
+      ['-1', '0'],
+    ] as const) {
+      type('Type', badType);
+      type('Code', badCode);
+      expect(canSave()).toBe(false);
+    }
+    type('Type', first);
+    type('Code', last);
+    await saveAs({
+      protocol: 'icmp',
+      fromPort: Number(first),
+      toPort: Number(last),
+      peer: { kind: 'ipv4', value: '10.1.0.0/16' },
+    });
+  });
+
+  it.each([
+    ['all traffic', { ...PLAIN, protocol: '-1', fromPort: -1, toPort: -1 }, { fromPort: -1, toPort: -1 }],
+    ['a numbered protocol without bounds', { ...without(PLAIN, 'fromPort', 'toPort'), protocol: '50' }, {}],
+  ])('%s: no ports to change; a description alone keeps the rest', async (_, rule, bounds) => {
+    await edit(rule);
+    for (const label of ['First port', 'Last port', 'Type', 'Code']) {
+      expect(inDialog().queryByLabelText(label)).toBeNull();
+    }
+    type('Description - optional', 'x'.repeat(255));
+    await saveAs({
+      protocol: rule.protocol,
+      ...bounds,
+      peer: { kind: 'ipv4', value: '10.1.0.0/16' },
+      description: 'x'.repeat(255),
+    });
+  });
+
+  it('a description: its rule, what is refused, and an empty one that clears it', async () => {
+    await edit(DESCRIBED);
+    expect(inDialog().getByText(/^Up to 255 characters: letters, digits, spaces and/)).toBeInTheDocument();
+    type('Description - optional', 'x'.repeat(256));
+    expect(canSave()).toBe(false);
+    expect(inDialog().getByText('A description can have up to 255 characters.')).toBeInTheDocument();
+    type('Description - optional', 'a|b');
+    expect(canSave()).toBe(false);
+    expect(inDialog().getByText(/^A description can hold letters/)).toBeInTheDocument();
+    type('Description - optional', '');
+    await saveAs({
+      protocol: 'tcp',
+      fromPort: 8000,
+      toPort: 8100,
+      peer: { kind: 'ipv4', value: '10.1.0.0/16' },
+      description: '',
+    });
+  });
+
+  it.each([
+    ['ipv4', 'IPv4 CIDR', '10.1.0.0/16', '10.2.3.4/16', '10.2.0.0/16'],
+    ['ipv6', 'IPv6 CIDR', '::/0', '2001:db8::1/32', '2001:db8::/32'],
+  ] as const)('an %s range is needed, sent as typed and shown as read again', async (kind, label, from, to, stored) => {
+    const rule = { ...PLAIN, peer: { kind, value: from } };
+    await edit(rule);
+    type(label, '');
+    expect(canSave()).toBe(false);
+    expect(inDialog().getByText('Enter a CIDR block.')).toBeInTheDocument();
+    type(label, to);
+    rulesAre({ 'sg-a|': { rules: [{ ...rule, peer: { kind, value: stored } }] } });
+    await saveAs({ protocol: 'tcp', fromPort: 8000, toPort: 8100, peer: { kind, value: to } });
+    await expectRows([['Inbound', 'TCP', '8000 - 8100', stored, '-', 'sgr-1']]);
+  });
+
+  describe('the two selectors', () => {
+    const GROUPS: GroupChoice[] = [
+      { id: 'sg-b', name: 'db', description: 'Databases' },
+      { id: 'sg-a', name: 'web' },
+      { id: 'sg-c', name: 'made-outside', description: 'By a script' },
+    ];
+    const LISTS: PrefixListChoice[] = [
+      { id: 'pl-b', name: 'office', family: 'IPv4', owner: '000000000000' },
+      { id: 'pl-a', name: 'com.amazonaws.dynamodb', family: 'IPv6', owner: 'AWS' },
+      { id: 'pl-c' },
+    ];
+    const selectors = [
+      {
+        kind: 'group' as const,
+        start: 'sg-b',
+        next: 'sg-a',
+        things: 'security groups',
+        empty: 'No matching security groups',
+        operation: 'DescribeSecurityGroups',
+        choices: GROUPS,
+        words: ['db sg-b · Databases', 'web sg-a', 'made-outside sg-c · By a script'],
+        read: vi.mocked(listGroupChoices),
+        tokens: () => vi.mocked(listGroupChoices).mock.calls.map((call) => call[2]),
+      },
+      {
+        kind: 'prefix-list' as const,
+        start: 'pl-b',
+        next: 'pl-a',
+        things: 'prefix lists',
+        empty: 'No prefix lists',
+        operation: 'DescribeManagedPrefixLists',
+        choices: LISTS,
+        words: [
+          'office pl-b · IPv4 · Owner 000000000000',
+          'com.amazonaws.dynamodb pl-a · IPv6 · Owner AWS',
+          'pl-c pl-c',
+        ],
+        read: vi.mocked(listManagedPrefixListChoices),
+        tokens: () => vi.mocked(listManagedPrefixListChoices).mock.calls.map((call) => call[1]),
+      },
+    ];
+    type Selector = (typeof selectors)[number];
+
+    const ruleOf = ({ kind, start }: Selector): api.SecurityGroupRule => ({ ...PLAIN, peer: { kind, value: start } });
+    const answers = (selector: Selector, page: { choices: { id: string }[]; nextToken?: string }) =>
+      (selector.read as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(page);
+    const openList = () => act(() => choiceField().openDropdown());
+    const closeList = () =>
+      act(async () => {
+        choiceField().closeDropdown();
+        await Promise.resolve();
+      });
+    const listText = () => text(choiceField().findDropdown().getElement());
+    const optionShown = (id: string) =>
+      waitFor(() => expect(choiceField().findDropdown().findOptionByValue(id)).not.toBeNull());
+    const trigger = () => text(choiceField().findTrigger().getElement());
+    const choose = (id: string) =>
+      act(async () => {
+        choiceField().selectOptionByValue(id);
+        await Promise.resolve();
+      });
+
+    it.each(selectors)(
+      '$things: read afresh on each opening, then by token; another ID is sent alone',
+      async (selector) => {
+        const [first, second, third] = selector.choices as [{ id: string }, { id: string }, { id: string }];
+        answers(selector, { choices: [first, second], nextToken: 'c-2' });
+        await edit(ruleOf(selector));
+        openList();
+        await optionShown(second.id);
+        await closeList();
+        openList();
+        await optionShown(second.id);
+        answers(selector, { choices: [third] });
+        act(() => choiceField().findDropdownFooter()?.findButton()?.click());
+        await optionShown(third.id);
+        expect(selector.tokens()).toEqual([undefined, undefined, 'c-2']);
+        if (selector.kind === 'group') {
+          expect(vi.mocked(listGroupChoices).mock.calls.map((call) => call[1])).toEqual(
+            Array.from({ length: 3 }, () => ({ vpcId: 'vpc-1' })),
+          );
+        }
+        expect(
+          selector.choices.map(({ id }) => {
+            const option = optionOf(id);
+            return [option?.findLabel()?.getElement(), option?.findDescription()?.getElement()]
+              .map((part) => (part === undefined ? '' : text(part)))
+              .join(' ');
+          }),
+        ).toEqual(selector.words);
+        await choose(selector.next);
+        await saveAs({
+          protocol: 'tcp',
+          fromPort: 8000,
+          toPort: 8100,
+          peer: { kind: selector.kind, value: selector.next },
+        });
+      },
+    );
+
+    const optionOf = (id: string) => choiceField().findDropdown().findOptionByValue(id);
+
+    it.each(selectors)(
+      '$things: a starting ID outside the list stays, said to be so, until replaced',
+      async (selector) => {
+        answers(selector, { choices: selector.choices.filter(({ id }) => id !== selector.start) });
+        await edit(ruleOf(selector));
+        openList();
+        await optionShown(selector.next);
+        await waitFor(() => expect(trigger()).toContain("Not in the emulator's list"));
+        expect(trigger()).toContain(selector.start);
+        expect(canSave()).toBe(false);
+        await closeList();
+        expect(trigger()).toContain("Not in the emulator's list");
+        openList();
+        await optionShown(selector.next);
+        await choose(selector.next);
+        expect(trigger()).not.toContain("Not in the emulator's list");
+        expect(canSave()).toBe(true);
+      },
+    );
+
+    it.each(selectors)(
+      '$things: a page that is not the last does not call the starting ID unlisted',
+      async (selector) => {
+        answers(selector, { choices: selector.choices.filter(({ id }) => id !== selector.start), nextToken: 'c-2' });
+        await edit(ruleOf(selector));
+        openList();
+        await optionShown(selector.next);
+        expect(trigger()).not.toContain("Not in the emulator's list");
+        answers(selector, { choices: selector.choices.filter(({ id }) => id === selector.start) });
+        act(() => choiceField().findDropdownFooter()?.findButton()?.click());
+        await optionShown(selector.start);
+        expect(trigger()).not.toContain("Not in the emulator's list");
+      },
+    );
+
+    it.each(selectors)(
+      '$things: a failure says why and "Retry" recovers; an empty answer has its own words',
+      async (selector) => {
+        selector.read.mockRejectedValueOnce(other('InternalError', 'broke', selector.operation));
+        answers(selector, { choices: [] });
+        await edit(ruleOf(selector));
+        type('First port', '8001');
+        openList();
+        await waitFor(() => expect(listText()).toContain('InternalError: broke'));
+        expect(listText()).not.toContain(selector.empty);
+        act(() => choiceField().findErrorRecoveryButton()?.click());
+        await waitFor(() => expect(listText()).toContain(selector.empty));
+        expect(field('First port').value).toBe('8001');
+        expect(trigger()).toContain(selector.start);
+      },
+    );
+
+    it.each(selectors)('$things: a 501 names the operation and nothing asks again', async (selector) => {
+      selector.read.mockRejectedValue(new RequestError({ kind: 'not-implemented', operation: selector.operation }));
+      await edit(ruleOf(selector));
+      openList();
+      await waitFor(() => expect(inDialog().getAllByText('Not implemented by the emulator').length).toBeGreaterThan(0));
+      expect(text(dialog().getElement())).toContain(`501 Not Implemented for ${selector.operation}`);
+      expect(retryButton()).toBeNull();
+      await closeList();
+      openList();
+      await settled();
+      expect(selector.read).toHaveBeenCalledOnce();
+      type('Description - optional', 'still editable');
+      expect(canSave()).toBe(true);
+    });
+
+    const retryButton = () => choiceField().findErrorRecoveryButton();
+
+    it.each(selectors)(
+      '$things: an open list is read again when the connection is back, a late answer dropped',
+      async (selector) => {
+        const calls = hold(selector.read as unknown as () => Promise<{ choices: { id: string }[] }>);
+        await edit(ruleOf(selector));
+        openList();
+        await waitFor(() => expect(calls).toHaveLength(1));
+        connection.change(notStartedResult());
+        await waitFor(() => expect(calls).toHaveLength(2));
+        await answer(() =>
+          calls[1]?.reject(
+            new RequestError({ kind: 'emulator-did-not-answer', operation: selector.operation, message: '' }),
+          ),
+        );
+        await waitFor(() => expect(listText()).toContain('Not started on port 9309'));
+        connection.change(connectedResult());
+        await waitFor(() => expect(calls).toHaveLength(3));
+        await answer(() => calls[2]?.resolve({ choices: [{ id: selector.next }] }));
+        await optionShown(selector.next);
+        await answer(() => calls[0]?.resolve({ choices: [{ id: 'late' }] }));
+        expect(optionOf('late')).toBeNull();
+      },
+    );
+  });
+
+  it.each([
+    [
+      'a malformed range',
+      other('InvalidParameterValue', 'CIDR block nonsense is malformed'),
+      /InvalidParameterValue.*nonsense/,
+    ],
+    [
+      'a denial',
+      new RequestError({ kind: 'access-denied', operation: MODIFY, message: 'no identity-based policy allows it' }),
+      /Access denied.*no identity-based policy allows it/,
+    ],
+  ])('%s refused → one request, the reason, the row as it was and the input kept', async (_, error, reason) => {
+    const calls = hold(api.modifySecurityGroupRule);
+    await edit(PLAIN);
+    type('IPv4 CIDR', 'nonsense');
+    fireEvent.click(save());
+    await waitFor(() => expect(calls).toHaveLength(1));
+    fireEvent.click(save());
+    fireEvent.submit(dialog().findContent().find('form')?.getElement() as HTMLElement);
+    expect(isDisabled(inDialog().getByRole('button', { name: 'Cancel' }))).toBe(true);
+    await answer(() => calls[0]?.reject(error));
+    await waitFor(() => expect(text(dialog().getElement())).toMatch(reason));
+    expect(text(PAGE.findFlashbar()?.getElement() as HTMLElement)).toMatch(reason);
+    expect(calls).toHaveLength(1);
+    expect(rows()).toEqual([['Inbound', 'TCP', '8000 - 8100', '10.1.0.0/16', '-', 'sgr-1']]);
+    expect(field('IPv4 CIDR').value).toBe('nonsense');
+    type('IPv4 CIDR', '10.9.0.0/16');
+    fireEvent.click(save());
+    await waitFor(() => expect(calls).toHaveLength(2));
+    await answer(() => calls[1]?.resolve(undefined));
+    await closed();
+  });
+
+  it('a save answered with 501 → the operation named and "Edit rule" unavailable, until a lost connection is back', async () => {
+    vi.mocked(api.modifySecurityGroupRule).mockRejectedValue(
+      new RequestError({ kind: 'not-implemented', operation: MODIFY }),
+    );
+    await edit(PLAIN);
+    type('First port', '8001');
+    fireEvent.click(save());
+    await closed();
+    expect(await screen.findByText(`The emulator answered 501 Not Implemented for ${MODIFY}.`)).toBeInTheDocument();
+    expect(isDisabled(action('Edit rule'))).toBe(true);
+    expect(reasonOf(action('Edit rule'))).toBe(`Not implemented by the emulator (${MODIFY}).`);
+    connection.change(notStartedResult());
+    connection.change(connectedResult());
+    fireEvent.click(await screen.findByRole('radio', { name: 'sgr-1' }));
+    expect(isDisabled(action('Edit rule'))).toBe(false);
+  });
+
+  it('the rule removed meanwhile → the reason, and a fresh reading without it', async () => {
+    await edit(PLAIN, OUT_ALL);
+    type('First port', '8001');
+    rulesAre({ 'sg-a|': { rules: [OUT_ALL] } });
+    vi.mocked(api.modifySecurityGroupRule).mockRejectedValue(
+      other('InvalidSecurityGroupRuleId.NotFound', "The security group rule ID 'sgr-1' does not exist"),
+    );
+    fireEvent.click(save());
+    await closed();
+    expect(text(PAGE.findFlashbar()?.getElement() as HTMLElement)).toContain(
+      "InvalidSecurityGroupRuleId.NotFound: The security group rule ID 'sgr-1' does not exist",
+    );
+    await expectRows([ROW_OUT]);
+  });
+
+  describe('after a save, the group and the rules are read again', () => {
+    const STORED = { ...PLAIN, fromPort: 8001 };
+    const ROW_STORED = ['Inbound', 'TCP', '8001 - 8100', '10.1.0.0/16', '-', 'sgr-1'];
+    const SAVED = 'Rule sgr-1 updated.';
+
+    async function saved() {
+      vi.mocked(api.modifySecurityGroupRule).mockResolvedValue(undefined);
+      await edit(PLAIN);
+      type('First port', '8001');
+      const groupReads = hold(api.getSecurityGroup);
+      const ruleReads = hold(api.listSecurityGroupRules);
+      fireEvent.click(save());
+      expect(await screen.findByText(SAVED)).toBeInTheDocument();
+      await waitFor(() => expect([groupReads.length, ruleReads.length]).toEqual([1, 1]));
+      return {
+        group: () => answer(() => groupReads[0]?.resolve({ found: true, group: { ...GROUP, description: 'Newest' } })),
+        rules: () => answer(() => ruleReads[0]?.resolve({ rules: [STORED] })),
+        failGroup: () =>
+          answer(() => groupReads[0]?.reject(other('InternalError', 'group broke', 'DescribeSecurityGroups'))),
+        failRules: () =>
+          answer(() => ruleReads[0]?.reject(other('InternalError', 'rules broke', 'DescribeSecurityGroupRules'))),
+      };
+    }
+
+    it.each([
+      ['group', 'rules'],
+      ['rules', 'group'],
+    ] as const)('%s first, then %s → both current, the result still shown', async (first, second) => {
+      const reads = await saved();
+      await reads[first]();
+      await reads[second]();
+      await expectRows([ROW_STORED]);
+      expect(screen.getByText('Newest')).toBeInTheDocument();
+      expect(screen.getByText(SAVED)).toBeInTheDocument();
+    });
+
+    it.each([
+      ['failGroup', 'rules'],
+      ['rules', 'failGroup'],
+    ] as const)(
+      '%s, then %s → the rows, the group’s failure and the result; "Retry" recovers',
+      async (first, second) => {
+        const reads = await saved();
+        await reads[first]();
+        await reads[second]();
+        await waitFor(() => expect(text(document.body)).toContain('group broke'));
+        await expectRows([ROW_STORED]);
+        expect(screen.getByText(SAVED)).toBeInTheDocument();
+        groupIs({ found: true, group: GROUP });
+        rulesAre({ 'sg-a|': { rules: [STORED] } });
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+        expect(await screen.findByText('Security group details')).toBeInTheDocument();
+        await expectRows([ROW_STORED]);
+        expect(screen.getByText(SAVED)).toBeInTheDocument();
+      },
+    );
+
+    it.each([
+      ['failRules', 'group'],
+      ['group', 'failRules'],
+    ] as const)(
+      '%s, then %s → the rules’ failure, the group and the result; "Retry" recovers',
+      async (first, second) => {
+        const reads = await saved();
+        await reads[first]();
+        await reads[second]();
+        await waitFor(() => expect(text(table().getElement())).toContain('rules broke'));
+        expect(rows()).not.toContainEqual(ROW_STORED);
+        expect(screen.getByText('Newest')).toBeInTheDocument();
+        expect(screen.getByText(SAVED)).toBeInTheDocument();
+        rulesAre({ 'sg-a|': { rules: [STORED] } });
+        fireEvent.click(within(table().getElement()).getByRole('button', { name: 'Retry' }));
+        await expectRows([ROW_STORED]);
+        expect(screen.getByText(SAVED)).toBeInTheDocument();
+      },
+    );
+  });
+
+  it.each<[string, () => CheckResult, RequestFailure['kind'], string]>([
+    ['the emulator stopped', notStartedResult, 'emulator-did-not-answer', 'Not started on port 9309'],
+    ['the emulator silent', unreachableResult, 'emulator-did-not-answer', `Not answering at ${EMULATOR.endpoint}`],
+    [
+      'the engine gone',
+      () => ({ kind: 'engine-unreachable', checkedAt: Date.now() }) as CheckResult,
+      'engine-did-not-answer',
+      `The EmuForge engine at ${ENGINE} is not answering`,
+    ],
+  ])(
+    '%s → its reason with "Connection status", on the page and in the editor; back → read again, the input kept',
+    async (_, result, kind, reason) => {
+      await edit(PLAIN);
+      type('First port', '8001');
+      const lost = (operation: string) =>
+        new RequestError(
+          kind === 'emulator-did-not-answer'
+            ? { kind, operation, message: '' }
+            : { kind: 'engine-did-not-answer', operation },
+        );
+      vi.mocked(api.getSecurityGroup).mockRejectedValue(lost('DescribeSecurityGroups'));
+      vi.mocked(api.listSecurityGroupRules).mockRejectedValue(lost('DescribeSecurityGroupRules'));
+      connection.change(result());
+      const content = () => text(PAGE.findContentLayout()?.findContent()?.getElement() as HTMLElement);
+      await waitFor(() => expect(content()).toContain(reason));
+      expect(content()).toContain('Connection status');
+      expect(content()).not.toMatch(/Loading|No rules|not found/);
+      expect(PAGE.findContentLayout()?.findContent()?.findTable()).toBeNull();
+      expect(text(dialog().getElement())).toContain(`${reason}Connect to the emulator to save changes.`);
+      expect(inDialog().getByRole('link', { name: 'Connection status' })).toHaveAttribute('href', '/');
+      expect(canSave()).toBe(false);
+      groupIs({ found: true, group: GROUP });
+      rulesAre({ 'sg-a|': { rules: [{ ...PLAIN, description: 'read again' }] } });
+      connection.change(connectedResult());
+      await waitFor(() => expect(field('Description - optional').value).toBe('read again'));
+      expect(field('First port').value).toBe('8001');
+      expect(canSave()).toBe(true);
+      expect(text(dialog().getElement())).not.toContain('Connect to the emulator');
+    },
+  );
+
+  it('another rule → its own values, nothing of the last one', async () => {
+    await edit(PLAIN, { ...DESCRIBED, id: 'sgr-5', fromPort: 1, toPort: 2 });
+    type('First port', '8001');
+    fireEvent.click(inDialog().getByRole('button', { name: 'Cancel' }));
+    await closed();
+    await openEditor('sgr-5');
+    expect(pairs()).toMatchObject({ 'Rule ID': 'sgr-5' });
+    expect([field('First port').value, field('Last port').value]).toEqual(['1', '2']);
+    expect(field('Description - optional').value).toBe('api');
+  });
+
+  it.each(['group', 'target'])(
+    'another %s while a save and reads are in flight → nothing of them is shown',
+    async (subject) => {
+      const writes = hold(api.modifySecurityGroupRule);
+      const router = await edit(PLAIN);
+      type('First port', '8001');
+      fireEvent.click(save());
+      await waitFor(() => expect(writes).toHaveLength(1));
+      const groupReads = hold(api.getSecurityGroup);
+      const ruleReads = hold(api.listSecurityGroupRules);
+      if (subject === 'group') {
+        await act(() => router.navigate('/aws/ec2/security-groups/group/sg-z'));
+      } else {
+        connection.change(connectedResult(), 1);
+      }
+      await closed();
+      expect(writes[0]?.signal?.aborted).toBe(true);
+      await waitFor(() => expect([groupReads.length, ruleReads.length]).toEqual([1, 1]));
+      await answer(() => writes[0]?.resolve(undefined));
+      await answer(() => {
+        groupReads[0]?.resolve({ found: true, group: { id: 'sg-z', name: 'fresh' } });
+        ruleReads[0]?.resolve({ rules: [OUT_ALL] });
+      });
+      expect(await screen.findByRole('heading', { level: 1, name: 'fresh' })).toBeInTheDocument();
+      await expectRows([ROW_OUT]);
+      expect(screen.queryByText('Rule sgr-1 updated.')).toBeNull();
+      // The late answer asked for no further reading.
+      expect([groupReads.length, ruleReads.length]).toEqual([1, 1]);
+      expect(PAGE.findModal()).toBeNull();
+    },
+  );
 });
