@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|ec2.snapshots|not-built
-Issue-Check-Ids:
+Issue-Check-Ids: studio.ec2-manage-own-snapshot studio.ec2-request-snapshot-volumes-next studio.ec2-request-snapshot-list studio.ec2-request-snapshot-list-next studio.ec2-request-create-snapshot studio.ec2-request-create-snapshot-description studio.ec2-request-create-snapshot-tags studio.ec2-request-create-snapshot-details studio.ec2-request-delete-snapshot
 Issue-Commit: 9bb0a6c407d4ad2dac9aaa256bd8789cb6fa5ee5
 
 # Build EC2's snapshot screens: create one of a volume, delete it
