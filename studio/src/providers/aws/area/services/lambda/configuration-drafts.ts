@@ -1,5 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
+import {
+  AwsMutationInterrupted,
+  bindAwsMutationAuthorization,
+  requestFailure,
+  type RequestFailure,
+} from '../../../../../lib/aws/request';
 import type { CheckResult } from '../../../../../lib/engine/engine-client';
 import type { FunctionRead, LambdaFailure, LambdaFunction } from './api';
 
@@ -79,6 +85,54 @@ export function useOutageCheck(result: CheckResult | undefined): () => () => boo
     const known = lastUnanswered.current;
     return () => lastUnanswered.current !== known;
   }, []);
+}
+
+/** Why a submission of an editor failed. */
+export interface WriteRefusal {
+  failure: RequestFailure;
+  /** An outage ended the submission before its write was sent, so no operation is to be named as failed. */
+  unsent: boolean;
+}
+
+/**
+ * Binds the one write of a submission to the browser's connection and to the engine answering. The check is made
+ * right before each attempt leaves the browser, however long it waited for the engine's session or for a retry, so
+ * nothing submitted before an outage is sent after it. While the engine answers, attempts are repeated as usual.
+ * `mayStart` replaces the check of the first attempt alone.
+ */
+export function guardWrite(controller: AbortController, hadOutage: () => boolean, mayStart = () => !hadOutage()) {
+  const { signal } = controller;
+  let started = false;
+  let sent = false;
+  const dispose = bindAwsMutationAuthorization(controller, {
+    cancelInFlight: true,
+    isEmulatorCurrent: () => {
+      if (!started) return true;
+      if (sent ? hadOutage() : !mayStart()) return false;
+      sent = true;
+      return true;
+    },
+  });
+  return {
+    dispose,
+    send(write: (signal: AbortSignal) => Promise<void>): Promise<void> {
+      const written = write(signal);
+      // The call has made its own check on entry. Every later one is at the dispatch of an attempt.
+      started = true;
+      return written;
+    },
+    /** What to show for `error`; `undefined` when the browser went offline, the dialog went or nothing failed. */
+    refusal(operation: string, error: unknown): WriteRefusal | undefined {
+      if (signal.aborted) {
+        // Only the check above aborts with the emulator's reason.
+        const heldBack = signal.reason instanceof AwsMutationInterrupted && signal.reason.connection === 'emulator';
+        if (!heldBack || (!sent && !hadOutage())) return undefined;
+        return { failure: { kind: 'engine-did-not-answer', operation }, unsent: !sent };
+      }
+      const failure = requestFailure(operation, error);
+      return { failure, unsent: started && !sent && failure.kind === 'engine-did-not-answer' && hadOutage() };
+    },
+  };
 }
 
 /** Tells the page while a section's editor is open, until it closes or its section goes. */

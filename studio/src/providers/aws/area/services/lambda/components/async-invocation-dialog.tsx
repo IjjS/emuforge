@@ -6,7 +6,7 @@ import Select from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useLayoutEffect, useRef, useState } from 'react';
 
-import { bindAwsMutationAuthorization, requestFailure, type RequestFailure } from '../../../../../../lib/aws/request';
+import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import { AreaModal } from '../../../components/area-modal';
 import {
   PUT_FUNCTION_EVENT_INVOKE_CONFIG,
@@ -22,7 +22,9 @@ import {
   RETRY_OPTIONS,
   UNSET_RETRIES,
 } from '../async-invocation-form';
+import { guardWrite, useOutageCheck, type WriteRefusal } from '../configuration-drafts';
 import { AsyncInvocationFailure } from './async-invocation-failure';
+import { UnsentRefusal } from './unsent-refusal';
 
 const RETRY_RULE = 'Choose 0, 1 or 2 retries.';
 const AGE_RULE = 'Enter a whole number from 60 to 21600 seconds.';
@@ -34,6 +36,8 @@ interface AsyncInvocationDialogProps {
   available: boolean;
   /** Why the action is unavailable while not `available`. */
   unavailableReason: string | undefined;
+  /** The latest health check, which tells an engine outage during a submission. */
+  result: CheckResult | undefined;
   onClose: () => void;
   onSaved: () => void;
   onUnavailable: () => void;
@@ -45,6 +49,7 @@ export function AsyncInvocationDialog({
   endpoint,
   available,
   unavailableReason,
+  result,
   onClose,
   onSaved,
   onUnavailable,
@@ -55,9 +60,10 @@ export function AsyncInvocationDialog({
   const [retries, setRetries] = useState(initialRetry);
   const [age, setAge] = useState(initialAge?.toString() ?? '');
   const [invalidAge, setInvalidAge] = useState(false);
-  const [refusal, setRefusal] = useState<{ failure: RequestFailure }>();
+  const [refusal, setRefusal] = useState<WriteRefusal>();
   const [pending, setPending] = useState(false);
   const request = useRef<AbortController>(null);
+  const checkOutage = useOutageCheck(result);
   const ageInput = useRef<InputProps.Ref>(null);
   useLayoutEffect(
     () => () => {
@@ -91,22 +97,22 @@ export function AsyncInvocationDialog({
 
     const controller = new AbortController();
     const { signal } = controller;
-    const dispose = bindAwsMutationAuthorization(controller, { cancelInFlight: true });
+    const write = guardWrite(controller, checkOutage());
     request.current = controller;
     setPending(true);
     setRefusal(undefined);
     try {
       const save = creating ? putAsyncInvocation : updateAsyncInvocation;
-      await save(endpoint, name, changes, signal);
+      await write.send((signal) => save(endpoint, name, changes, signal));
       if (!signal.aborted) onSaved();
     } catch (error) {
-      if (signal.aborted) return;
       const operation = creating ? PUT_FUNCTION_EVENT_INVOKE_CONFIG : UPDATE_FUNCTION_EVENT_INVOKE_CONFIG;
-      const refused = requestFailure(operation, error);
-      setRefusal({ failure: refused });
-      if (refused.kind === 'not-implemented') onUnavailable();
+      const refused = write.refusal(operation, error);
+      if (refused === undefined) return;
+      setRefusal(refused);
+      if (refused.failure.kind === 'not-implemented') onUnavailable();
     } finally {
-      dispose();
+      write.dispose();
       if (request.current === controller) {
         request.current = null;
         setPending(false);
@@ -143,9 +149,12 @@ export function AsyncInvocationDialog({
       }
     >
       <SpaceBetween size="m">
-        {refusal !== undefined && (
-          <AsyncInvocationFailure endpoint={endpoint} failure={refusal.failure} occurrence={refusal} />
-        )}
+        {refusal !== undefined &&
+          (refusal.unsent ? (
+            <UnsentRefusal endpoint={endpoint} refusal={refusal} />
+          ) : (
+            <AsyncInvocationFailure endpoint={endpoint} failure={refusal.failure} occurrence={refusal} />
+          ))}
         <FormField label={MAXIMUM_RETRY_ATTEMPTS} constraintText={RETRY_RULE}>
           <Select
             options={initialRetry === undefined ? [UNSET_RETRIES, ...RETRY_OPTIONS] : RETRY_OPTIONS}

@@ -7,6 +7,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
+import { engineSession } from '../../../../../../lib/aws/engine-session';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import type { AreaConnection } from '../../../components/emulator-line';
 import AwsArea from '../../../index';
@@ -30,6 +31,9 @@ const functionPath = (name = 'orders', tab = 'configuration') =>
 const detailPath = (name = 'orders') => `/2015-03-31/functions/${name}`;
 const concurrencyPath = (method: string, name = 'orders') =>
   `/${method === 'GET' ? '2019-09-30' : '2017-10-31'}/functions/${name}/concurrency`;
+
+const SESSION_PATH = '/__emuforge/session';
+const SESSION_TOKEN = 'lambda-concurrency-test';
 
 type Answer = Response | Promise<Response>;
 
@@ -81,6 +85,8 @@ class FakeEngine {
       },
     });
   detail: (name: string) => Answer = this.detailAnswer;
+  sessionAnswer = () => Response.json({ token: SESSION_TOKEN });
+  session: () => Answer = this.sessionAnswer;
 
   count(method: string, path: string) {
     return this.requests.filter((request) => request.method === method && request.path === path).length;
@@ -93,7 +99,7 @@ class FakeEngine {
     const { method } = request;
     this.requests.push({ method, path });
     if (this.down) throw new TypeError('Failed to fetch');
-    if (path === '/__emuforge/session') return Response.json({ token: 'lambda-concurrency-test' });
+    if (path === SESSION_PATH) return this.session();
 
     const concurrency = /^\/(?:2019-09-30|2017-10-31)\/functions\/([^/]+)\/concurrency$/.exec(path);
     const name = concurrency?.[1];
@@ -1019,5 +1025,159 @@ describe('Reserved concurrency through an engine outage', () => {
     await checkValue('7');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(engine.writes).toHaveLength(sent);
+  });
+});
+
+describe.each([
+  { title: SET, held: null, draft: '7', action: 'Save', operation: PUT, saved: 'Reserved concurrency set to 7.' },
+  { title: EDIT, held: 7, draft: '8', action: 'Save', operation: PUT, saved: 'Reserved concurrency set to 8.' },
+  { title: REMOVE, held: 7, draft: undefined, action: REMOVE, operation: DELETE, saved: 'Reservation removed.' },
+])('$title held back by an engine outage', ({ title, held, draft, action, operation, saved }) => {
+  const written =
+    draft === undefined
+      ? { method: 'DELETE', path: concurrencyPath('DELETE'), body: null }
+      : { method: 'PUT', path: concurrencyPath('PUT'), body: { ReservedConcurrentExecutions: Number(draft) } };
+  const sessions = () => engine.count('GET', SESSION_PATH);
+  const detailReads = () => engine.count('GET', detailPath());
+  const submitOf = (dialog: HTMLElement) => within(dialog).getByRole('button', { name: action });
+  const unsent = () => `Error The EmuForge engine at ${engineEndpoint(port)} did not answer`;
+
+  async function prepare() {
+    if (held !== null) engine.reservations.set('orders', held);
+    open();
+    const { dialog } = await openDialog(title);
+    if (draft !== undefined) enter(dialog, draft);
+    const expectDraft = () => {
+      if (draft === undefined) expect(dialog).toHaveTextContent('Remove the reservation for orders?');
+      else expect(reservationField(dialog)).toHaveValue(draft);
+    };
+    return { dialog, expectDraft };
+  }
+
+  /** Holds the function's fresh detail while a health check finds the engine again. */
+  function holdVerification() {
+    const detail = hold();
+    engine.detail = () => detail.promise;
+    reportConnected();
+    return async () => {
+      engine.detail = engine.detailAnswer;
+      await act(async () => detail.resolve(engine.detailAnswer('orders')));
+    };
+  }
+
+  /** A new submission is the only thing that writes, once. */
+  async function submitExplicitly(dialog: HTMLElement, expectDraft: () => void, sent: number) {
+    await expectAvailable(submitOf(dialog));
+    expectDraft();
+    expect(engine.writes).toHaveLength(sent);
+    fireEvent.click(submitOf(dialog));
+    await waitFor(() => expect(flashTexts()).toEqual([saved]));
+    expect(dialog).not.toBeInTheDocument();
+    expect(engine.writes).toHaveLength(sent + 1);
+    expect(engine.writes.at(-1)).toMatchObject(written);
+  }
+
+  it.each([
+    'comes while the engine is unreachable',
+    'comes while the function is verified again',
+    'fails while the engine is unreachable',
+  ])('sends no write that waited for a session when the session %s', async (moment) => {
+    const { dialog, expectDraft } = await prepare();
+    const announced = recordRefusals(new RegExp(`^The EmuForge engine at ${engineEndpoint(port)} did not answer$`));
+    const session = hold();
+    const asked = sessions();
+    // As another command does when the engine refuses the token they share.
+    engineSession(engineEndpoint(port)).forget(SESSION_TOKEN);
+    engine.session = () => session.promise;
+    fireEvent.click(submitOf(dialog));
+    await waitFor(() => expect(sessions()).toBe(asked + 1));
+    const releaseSession = async () => {
+      engine.session = engine.sessionAnswer;
+      await act(async () => {
+        if (moment.startsWith('fails')) session.reject(new TypeError('Failed to fetch'));
+        else session.resolve(engine.sessionAnswer());
+      });
+    };
+    const expectHeld = async (reason: string) => {
+      await waitFor(() => expect(within(dialog).getByRole('group', { name: unsent() })).toHaveFocus());
+      await waitFor(() => expectHeldBack(submitOf(dialog), reason));
+      expect(dialog).not.toHaveTextContent(/failed/);
+      expect(announced()).toEqual(['focus']);
+      expectDraft();
+      fireEvent.click(submitOf(dialog));
+      expect(engine.writes).toEqual([]);
+    };
+
+    reportUnreachable();
+    expect(announced()).toEqual([]);
+    const verifying = moment.endsWith('verified again');
+    if (!verifying) {
+      await releaseSession();
+      await expectHeld(engineSilent());
+    }
+    const reads = detailReads();
+    const verify = holdVerification();
+    if (verifying) await releaseSession();
+    // The reading that verifies the function is sent on the new session, and the write is not.
+    await waitFor(() => expect(detailReads()).toBe(reads + 1));
+    await expectHeld(WAIT_FOR_DETAILS);
+    await verify();
+    await submitExplicitly(dialog, expectDraft, 0);
+  });
+
+  it.each([
+    'refused for its session',
+    'unanswered, while the engine is unreachable',
+    'unanswered, after a new verification',
+  ])('sends no second attempt after an outage when the first was %s', async (first) => {
+    const { dialog, expectDraft } = await prepare();
+    const announced = recordRefusals(new RegExp(`did not answer.*${operation}`));
+    const [attempt, session] = [hold(), hold()];
+    const write = engine.write;
+    engine.write = () => attempt.promise;
+    const asked = sessions();
+    fireEvent.click(submitOf(dialog));
+    await waitFor(() => expect(engine.writes).toHaveLength(1));
+    // A further attempt would be answered.
+    engine.write = write;
+    const waiting = first === 'refused for its session';
+    if (waiting) {
+      engine.session = () => session.promise;
+      await act(async () => attempt.resolve(refusal(401, 'SessionInvalid', 'Unknown session.')));
+      await waitFor(() => expect(sessions()).toBe(asked + 1));
+    }
+    reportUnreachable();
+    if (first === 'unanswered, after a new verification') {
+      reportConnected();
+      await waitFor(() => expect(button(title)).toBeEnabled());
+    }
+    expect(announced()).toEqual([]);
+    engine.session = engine.sessionAnswer;
+    await act(async () => {
+      if (waiting) session.resolve(engine.sessionAnswer());
+      else attempt.reject(new TypeError('Failed to fetch'));
+    });
+    const refused = await within(dialog).findByRole('group', {
+      name: new RegExp(`did not answer.*${operation} failed`),
+    });
+    expect(refused).toHaveFocus();
+    expect(engine.writes).toHaveLength(1);
+    reportConnected();
+    await submitExplicitly(dialog, expectDraft, 1);
+    expect(announced()).toEqual(['focus']);
+  });
+
+  it('repeats an unanswered attempt as usual while the engine stays connected', async () => {
+    const { dialog } = await prepare();
+    const write = engine.write;
+    engine.write = () => {
+      engine.write = write;
+      return Promise.reject(new TypeError('Failed to fetch'));
+    };
+    fireEvent.click(submitOf(dialog));
+    await waitFor(() => expect(flashTexts()).toEqual([saved]));
+    expect(dialog).not.toBeInTheDocument();
+    expect(engine.writes).toHaveLength(2);
+    expect(engine.writes[1]).toEqual(engine.writes[0]);
   });
 });

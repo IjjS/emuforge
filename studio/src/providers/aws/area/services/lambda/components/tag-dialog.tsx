@@ -6,14 +6,7 @@ import Input, { type InputProps } from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useLayoutEffect, useRef, useState } from 'react';
 
-import {
-  AwsMutationInterrupted,
-  bindAwsMutationAuthorization,
-  reportedNotImplementedMessage,
-  reportedServiceCode,
-  type RequestFailure,
-  requestFailure,
-} from '../../../../../../lib/aws/request';
+import { reportedNotImplementedMessage, reportedServiceCode } from '../../../../../../lib/aws/request';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import { AreaModal } from '../../../components/area-modal';
 import { DialogRefusal } from '../../../components/dialog-refusal';
@@ -22,7 +15,7 @@ import type { FlashItem } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
 import type { TagRow } from '../../../lib/tag-rows';
 import { LIST_TAGS, listFunctionTags, TAG_RESOURCE, tagFunction, UNTAG_RESOURCE, untagFunction } from '../api';
-import { useOutageCheck, useSubmissionCheck } from '../configuration-drafts';
+import { guardWrite, useOutageCheck, useSubmissionCheck } from '../configuration-drafts';
 import { checkFunctionTag, TAG_LENGTHS } from '../tag-form';
 
 export type TagAction = { kind: 'add' } | { kind: 'remove'; key: string };
@@ -97,25 +90,11 @@ export function TagDialog({
     const hadOutage = checkOutage();
     const controller = new AbortController();
     const { signal } = controller;
-    // Called right before each attempt of the write leaves the browser, however long it waited for the engine's
-    // session. An outage ends the submission; a tag reading that starts later does not stop a write already sent.
-    let dispatching = false;
-    let sent = false;
-    const mayDispatch = () => {
-      if (!dispatching) return true;
-      if (sent ? hadOutage() : !isCurrent()) return false;
-      sent = true;
-      return true;
-    };
-    const dispose = bindAwsMutationAuthorization(controller, {
-      cancelInFlight: true,
-      isEmulatorCurrent: mayDispatch,
-    });
+    // A tag reading that starts later holds back an added tag not yet sent, and does not stop one already sent.
+    const write = guardWrite(controller, hadOutage, adding ? isCurrent : undefined);
     // No write was sent, so the refusal names the engine and no failed operation.
     const refuseUnsent = () => {
-      if (hadOutage()) {
-        setFailure(actionFailureItem({ kind: 'engine-did-not-answer', operation }, operation, endpoint));
-      }
+      setFailure(actionFailureItem({ kind: 'engine-did-not-answer', operation }, operation, endpoint));
     };
     request.current = controller;
     setPending(true);
@@ -126,34 +105,25 @@ export function TagDialog({
         // The engine can go and come back while the tags are read. Only a new submission may write then.
         if (signal.aborted) return;
         if (!isCurrent()) {
-          refuseUnsent();
+          if (hadOutage()) refuseUnsent();
           return;
         }
         if (!validate(current)) return;
         operation = TAG_RESOURCE;
-        const written = tagFunction(endpoint, arn, tag, signal);
-        // The call has made its own check on entry. Every later one is at the dispatch of an attempt.
-        dispatching = true;
-        await written;
+        await write.send((signal) => tagFunction(endpoint, arn, tag, signal));
         if (!signal.aborted) onSaved(`Tag ${tag.key} added.`);
       } else {
-        await untagFunction(endpoint, arn, action.key, signal);
+        await write.send((signal) => untagFunction(endpoint, arn, action.key, signal));
         if (!signal.aborted) onSaved(`Tag ${action.key} removed.`);
       }
     } catch (error) {
-      if (signal.aborted) {
-        // Only `mayDispatch` aborts with the emulator's reason. Going offline or leaving the dialog says nothing here.
-        const heldBack = signal.reason instanceof AwsMutationInterrupted && signal.reason.connection === 'emulator';
-        if (!heldBack) return;
-        if (!sent) {
-          refuseUnsent();
-          return;
-        }
+      const refusal = write.refusal(operation, error);
+      if (refusal === undefined) return;
+      if (refusal.unsent) {
+        refuseUnsent();
+        return;
       }
-      // An outage that holds back a further attempt leaves the attempt already sent as the failed operation.
-      const refused: RequestFailure = signal.aborted
-        ? { kind: 'engine-did-not-answer', operation }
-        : requestFailure(operation, error);
+      const refused = refusal.failure;
       const summary = actionFailureItem(refused, refused.operation, endpoint);
       const code = reportedServiceCode(refused);
       const unreachable = refused.kind === 'engine-did-not-answer' || refused.kind === 'emulator-did-not-answer';
@@ -179,7 +149,7 @@ export function TagDialog({
         ),
       });
     } finally {
-      dispose();
+      write.dispose();
       if (request.current === controller) {
         request.current = null;
         setPending(false);
