@@ -26,11 +26,22 @@ interface FunctionConcurrencyProps {
   name: string;
   connection: AreaConnection;
   ready: boolean;
+  /** Why the function cannot be changed while not `ready`. */
+  unavailableReason?: string | undefined;
   reading: ReturnType<typeof useFunctionConcurrency>;
   onEditorChange?: ((open: boolean) => void) | undefined;
 }
 
-export function FunctionConcurrency({ name, connection, ready, reading, onEditorChange }: FunctionConcurrencyProps) {
+const LOADING = 'Loading reserved concurrency…';
+
+export function FunctionConcurrency({
+  name,
+  connection,
+  ready,
+  unavailableReason,
+  reading,
+  onEditorChange,
+}: FunctionConcurrencyProps) {
   const { reservation, loading, failure, refresh } = reading;
   const endpoint = connection.engineOrigin;
   const available =
@@ -38,6 +49,13 @@ export function FunctionConcurrency({ name, connection, ready, reading, onEditor
   const [action, setAction] = useState<ConcurrencyAction>();
   useReportEditor(action !== undefined, onEditorChange);
   const [unavailable, setUnavailable] = useState<Partial<Record<ConcurrencyAction['kind'], true>>>({});
+  const sectionReason = loading
+    ? LOADING
+    : failure === undefined
+      ? undefined
+      : failure.kind === 'not-implemented'
+        ? CONCURRENCY_UNAVAILABLE
+        : 'Could not load reserved concurrency.';
   const flash = usePageFlash();
   const reread = useReadAgain(endpoint, name, true);
 
@@ -74,7 +92,7 @@ export function FunctionConcurrency({ name, connection, ready, reading, onEditor
       }
     >
       {loading ? (
-        <StatusIndicator type="loading">Loading reserved concurrency…</StatusIndicator>
+        <StatusIndicator type="loading">{LOADING}</StatusIndicator>
       ) : failure !== undefined ? (
         <ConcurrencyFailure failure={failure} endpoint={endpoint} onRetry={() => void refresh()} />
       ) : (
@@ -98,6 +116,7 @@ export function FunctionConcurrency({ name, connection, ready, reading, onEditor
           name={name}
           endpoint={endpoint}
           available={available}
+          unavailableReason={unavailableReason ?? sectionReason}
           onClose={() => setAction(undefined)}
           onUnavailable={(kind) => setUnavailable((current) => ({ ...current, [kind]: true }))}
           onSaved={(message) => {

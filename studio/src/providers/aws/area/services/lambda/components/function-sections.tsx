@@ -109,6 +109,7 @@ export function FunctionTags({
   name,
   arn,
   verified,
+  unverifiedReason,
   onEditorChange,
 }: {
   reading: ReturnType<typeof useFunctionTags>;
@@ -116,6 +117,7 @@ export function FunctionTags({
   name: string;
   arn: string | undefined;
   verified: boolean;
+  unverifiedReason?: string | undefined;
   onEditorChange?: ((open: boolean) => void) | undefined;
 }) {
   const { tags, loading, failure, refresh } = reading;
@@ -207,6 +209,7 @@ export function FunctionTags({
           endpoint={endpoint}
           tags={tags}
           available={available}
+          unavailableReason={unverifiedReason ?? (loading ? 'Loading tags' : state?.firstText)}
           onClose={() => setAction(undefined)}
           onSaved={(message) => {
             setAction(undefined);

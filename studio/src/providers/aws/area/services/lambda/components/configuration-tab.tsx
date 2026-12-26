@@ -17,8 +17,7 @@ import { memoryText, NONE, timeoutText } from '../format';
 import type { useAsyncInvocation, useFunctionConcurrency, useFunctionTags } from '../queries';
 import { AsyncInvocationSection } from './async-invocation-section';
 import { FunctionConcurrency } from './concurrency-section';
-import { EditGeneralDialog } from './edit-general-dialog';
-import type { EditDialogProps } from './edit-runtime-dialog';
+import { EditGeneralDialog, type EditGeneralDialogProps } from './edit-general-dialog';
 import { EditVariablesDialog } from './edit-variables-dialog';
 import { FunctionTags } from './function-sections';
 import { FunctionLayers, type FunctionLayerChanges } from './function-layers';
@@ -37,6 +36,8 @@ export interface ConfigurationTabProps {
   /** False while the function is being created or updated: an action that changes it is unavailable. */
   ready: boolean;
   verified?: boolean;
+  /** Why the function is not verified, for an open editor's blocked action. */
+  unverifiedReason?: string | undefined;
   urlChanges: FunctionUrlChanges;
   tags: ReturnType<typeof useFunctionTags>;
   concurrency?: ReturnType<typeof useFunctionConcurrency> | undefined;
@@ -55,6 +56,7 @@ interface SectionProps {
   name: string;
   connection: AreaConnection;
   ready: boolean;
+  unavailableReason?: string | undefined;
   onEditorChange?: ((open: boolean) => void) | undefined;
 }
 
@@ -63,9 +65,9 @@ interface SectionProps {
  * and focus goes back to "Edit" when it closes.
  */
 function useEdit(
-  { fn, name, connection, ready, onEditorChange }: SectionProps,
+  { fn, name, connection, ready, unavailableReason, onEditorChange }: SectionProps,
   section: string,
-  Dialog: (props: EditDialogProps) => ReactNode,
+  Dialog: (props: EditGeneralDialogProps) => ReactNode,
 ): { button: ReactNode; dialog: ReactNode } {
   const [editing, setEditing] = useState(false);
   const edit = useRef<ButtonProps.Ref>(null);
@@ -91,6 +93,7 @@ function useEdit(
         engineOrigin={connection.engineOrigin}
         connection={connection}
         ready={ready}
+        unavailableReason={unavailableReason}
         onClose={() => {
           setEditing(false);
           edit.current?.focus();
@@ -178,11 +181,23 @@ function EnvironmentVariables(props: SectionProps) {
 }
 
 /** The function’s Configuration sections, in display order. */
-export function ConfigurationTab({ verified = true, session, onEditorChange, ...props }: ConfigurationTabProps) {
+export function ConfigurationTab({
+  verified = true,
+  unverifiedReason,
+  session,
+  onEditorChange,
+  ...props
+}: ConfigurationTabProps) {
   const ready = props.ready && verified;
+  const unavailableReason = unverifiedReason ?? (ready ? undefined : NOT_READY);
   return (
     <SpaceBetween size="l">
-      <GeneralConfiguration {...props} ready={ready} onEditorChange={onEditorChange} />
+      <GeneralConfiguration
+        {...props}
+        ready={ready}
+        unavailableReason={unavailableReason}
+        onEditorChange={onEditorChange}
+      />
       <EnvironmentVariables key={`variables ${session}`} {...props} ready={ready} />
       <FunctionUrlActions
         key={`url ${session}`}
@@ -204,6 +219,7 @@ export function ConfigurationTab({ verified = true, session, onEditorChange, ...
         name={props.name}
         arn={props.fn.arn}
         verified={verified}
+        unverifiedReason={unverifiedReason}
         onEditorChange={onEditorChange}
       />
       {props.concurrency !== undefined && (
@@ -211,6 +227,7 @@ export function ConfigurationTab({ verified = true, session, onEditorChange, ...
           name={props.name}
           connection={props.connection}
           ready={ready}
+          unavailableReason={unavailableReason}
           reading={props.concurrency}
           onEditorChange={onEditorChange}
         />
@@ -220,6 +237,7 @@ export function ConfigurationTab({ verified = true, session, onEditorChange, ...
           name={props.name}
           connection={props.connection}
           ready={ready}
+          unavailableReason={unavailableReason}
           reading={props.asyncInvocation}
           onEditorChange={onEditorChange}
         />

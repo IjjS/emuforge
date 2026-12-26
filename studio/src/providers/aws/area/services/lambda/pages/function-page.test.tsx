@@ -4021,11 +4021,17 @@ describe('General configuration through an engine outage', () => {
     expect(document.body).toHaveTextContent(`The EmuForge engine at ${engineOrigin} is not answering`);
   }
 
-  function expectBlocked(dialog: HTMLElement) {
+  const engineSilent = () => `The EmuForge engine at ${engineOrigin} is not answering`;
+  const WAIT_FOR_DETAILS = 'Wait for current function details.';
+  const UPDATING = 'Wait until the function is ready.';
+
+  function expectBlocked(dialog: HTMLElement, reason: string) {
     const sent = engine.configurationUpdates.length;
     expect(dialog).toBeVisible();
-    expect(saveButton(dialog).isDisabled()).toBe(true);
-    fireEvent.click(saveButton(dialog).getElement());
+    const save = saveButton(dialog).getElement();
+    expect(save).toHaveAttribute('aria-disabled', 'true');
+    expect(save).toHaveAccessibleDescription(reason);
+    fireEvent.click(save);
     expect(engine.configurationUpdates).toHaveLength(sent);
   }
 
@@ -4050,14 +4056,14 @@ describe('General configuration through an engine outage', () => {
     engine.answerConfiguration = () => json(200, {});
     // The SDK can attempt a failed request more than once.
     const sent = engine.configurationUpdates.length;
-    const expectKept = () => {
+    const expectKept = (reason: string) => {
       expect(alert).toBeVisible();
       expect(cancel).toHaveFocus();
       expectDraft();
-      expectBlocked(dialog);
+      expectBlocked(dialog, reason);
       expect(engine.configurationUpdates).toHaveLength(sent);
     };
-    expectKept();
+    expectKept(engineSilent());
     return { sent, expectKept };
   }
 
@@ -4107,16 +4113,16 @@ describe('General configuration through an engine outage', () => {
       const { sent, expectKept } = await refuseSave(dialog, expectDraft, order);
 
       const updating = await reconnect();
-      expectKept();
+      expectKept(WAIT_FOR_DETAILS);
       const settled = deferredEngineAnswer();
       engine.functions = [{ ...CONFIGURED, moments: [{ state: 'Active', lastUpdateStatus: 'InProgress' }] }];
       engine.answerFunction = () => settled.promise;
       const reads = engine.gets.length;
       await act(async () => updating.resolve(currentDetail()));
       await waitFor(() => expect(description()).toContain('Being updated'));
-      expectKept();
+      expectKept(UPDATING);
       await waitFor(() => expect(engine.gets).toHaveLength(reads + 1));
-      expectKept();
+      expectKept(UPDATING);
       engine.functions = [CONFIGURED];
       await verify(settled, dialog);
       expectDraft();
@@ -4148,10 +4154,10 @@ describe('General configuration through an engine outage', () => {
     };
     loseHealth();
     expectDraft();
-    expectBlocked(dialog);
+    expectBlocked(dialog, engineSilent());
     const detail = await reconnect();
     expectDraft();
-    expectBlocked(dialog);
+    expectBlocked(dialog, WAIT_FOR_DETAILS);
     engine.functions = [{ ...CONFIGURED, memorySize: 256 }];
     await verify(detail, dialog);
     expectDraft();
@@ -4170,6 +4176,7 @@ describe('General configuration through an engine outage', () => {
     const { sent } = await refuseSave(dialog, () => expect(descriptionField(dialog)).toHaveValue('draft'));
     fireEvent.keyDown(within(dialog).getByRole('button', { name: 'Cancel' }), { key: 'Escape', keyCode: 27 });
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: GENERAL })).toHaveFocus();
     loseHealth();
     const detail = await reconnect();
     engine.answerFunction = (request) => engine.emulator(request);
@@ -4190,14 +4197,14 @@ describe('General configuration through an engine outage', () => {
     loseHealth();
     await dropRead(client, outstanding);
     expect(descriptionField(dialog)).toHaveValue('draft');
-    expectBlocked(dialog);
+    expectBlocked(dialog, engineSilent());
 
     const next = await reconnect();
-    expectBlocked(dialog);
+    expectBlocked(dialog, WAIT_FOR_DETAILS);
     engine.down = true;
     await dropRead(client, next);
     expect(descriptionField(dialog)).toHaveValue('draft');
-    expectBlocked(dialog);
+    expectBlocked(dialog, `The EmuForge engine at ${engineOrigin} did not answer`);
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     const retry = await screen.findByRole('button', { name: 'Retry' });
@@ -4217,12 +4224,12 @@ describe('General configuration through an engine outage', () => {
     typeDescription(dialog, 'draft');
     const { sent, expectKept } = await refuseSave(dialog, () => expect(descriptionField(dialog)).toHaveValue('draft'));
     const interrupted = await reconnect();
-    expectKept();
+    expectKept(WAIT_FOR_DETAILS);
     loseHealth();
     await dropRead(client, interrupted);
-    expectKept();
+    expectKept(engineSilent());
     const detail = await reconnect();
-    expectKept();
+    expectKept(WAIT_FOR_DETAILS);
     await verify(detail, dialog);
     expect(descriptionField(dialog)).toHaveValue('draft');
     expect(engine.configurationUpdates).toHaveLength(sent);
