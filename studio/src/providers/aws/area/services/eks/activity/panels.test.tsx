@@ -1,0 +1,835 @@
+import { EKSClient, ResourceNotFoundException, type Insight, type Update } from '@aws-sdk/client-eks';
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useRef, useState } from 'react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
+import { AreaRootContext } from '../../../area-root';
+import type { FlashResult } from '../../../components/page-flash';
+import { useCluster } from '../queries';
+import type { ClusterRecord } from '../requests/clusters';
+import { ActivitySection } from './section';
+
+const ENGINE = 'http://127.0.0.1:9961';
+const NAME = 'orders';
+
+type Request = (input: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
+const requests = {
+  DescribeCluster: vi.fn<Request>(),
+  ListUpdates: vi.fn<Request>(),
+  DescribeUpdate: vi.fn<Request>(),
+  CancelUpdate: vi.fn<Request>(),
+  UpdateClusterVersion: vi.fn<Request>(),
+  DescribeClusterVersions: vi.fn<Request>(),
+  ListInsights: vi.fn<Request>(),
+  DescribeInsight: vi.fn<Request>(),
+  DescribeInsightsRefresh: vi.fn<Request>(),
+  StartInsightsRefresh: vi.fn<Request>(),
+};
+type Operation = keyof typeof requests;
+
+const AUTO_MODE = {
+  computeConfig: { enabled: true },
+  kubernetesNetworkConfig: { elasticLoadBalancing: { enabled: true } },
+  storageConfig: { blockStorage: { enabled: true } },
+};
+
+function clusterOf(overrides: Partial<ClusterRecord> = {}) {
+  return { cluster: { name: NAME, status: 'ACTIVE', version: '1.35', ...overrides } };
+}
+
+function missing(message: string, clusterName?: string) {
+  return new ResourceNotFoundException({
+    message,
+    $metadata: { httpStatusCode: 404 },
+    ...(clusterName && { clusterName }),
+  });
+}
+
+const rollback: Update = {
+  id: 'u-roll',
+  type: 'VersionRollback',
+  status: 'InProgress',
+  params: [{ type: 'Version', value: '1.34' }],
+  errors: [],
+};
+
+beforeEach(() => {
+  for (const [operation, request] of Object.entries(requests)) {
+    request.mockReset().mockRejectedValue(new Error(`Unexpected ${operation}`));
+  }
+  requests.DescribeCluster.mockResolvedValue(clusterOf());
+  requests.ListUpdates.mockResolvedValue({ updateIds: [] });
+  requests.ListInsights.mockResolvedValue({ insights: [] });
+  requests.DescribeInsightsRefresh.mockRejectedValue(missing('No insights refresh found.'));
+  vi.spyOn(
+    EKSClient.prototype as unknown as {
+      send: (command: { input: Record<string, unknown> }, options: { abortSignal: AbortSignal }) => Promise<unknown>;
+    },
+    'send',
+  ).mockImplementation((command, { abortSignal }) =>
+    requests[command.constructor.name.replace(/Command$/, '') as Operation](command.input, abortSignal),
+  );
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+/** What the detail page does around the section: it reads the cluster, counts refreshes and owns the flash. */
+function Page({ name, submitted }: { name: string; submitted: string | undefined }) {
+  const root = useRef<HTMLDivElement>(null);
+  const cluster = useCluster(ENGINE, name);
+  const [refreshes, setRefreshes] = useState(0);
+  const [flash, setFlash] = useState<FlashResult>();
+  return (
+    <div ref={root}>
+      <AreaRootContext value={root}>
+        <output aria-label="Flash">{flash?.[0].content}</output>
+        <button onClick={() => setRefreshes((count) => count + 1)}>Refresh page</button>
+        {cluster.value?.found && (
+          <ActivitySection
+            connection={{ result: undefined, engineOrigin: ENGINE }}
+            cluster={cluster.value.value}
+            refreshes={refreshes}
+            onRefreshCluster={cluster.refresh}
+            onResult={setFlash}
+            submittedUpdateId={submitted}
+          />
+        )}
+      </AreaRootContext>
+    </div>
+  );
+}
+
+async function renderPage(submitted?: string) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const tree = (id: string | undefined, name = NAME) => (
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <Page name={name} submitted={id} />
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+  const view = render(tree(submitted));
+  await screen.findByRole('heading', { name: 'Updates' });
+  return {
+    submit: (id: string) => view.rerender(tree(id)),
+    showCluster: (name: string) => view.rerender(tree(undefined, name)),
+  };
+}
+
+function hold(request: (typeof requests)[Operation]) {
+  let resolve!: (value: unknown) => void;
+  let reject!: (error: unknown) => void;
+  const pending = new Promise<unknown>((settle, fail) => {
+    resolve = settle;
+    reject = fail;
+  });
+  request.mockReturnValueOnce(pending);
+  return {
+    answer: (value: unknown) => act(async () => resolve(value)),
+    refuse: (error: unknown) => act(async () => reject(error)),
+  };
+}
+
+const inputs = (operation: Operation) => requests[operation].mock.calls.map(([input]) => input);
+const button = (name: string) => screen.getByRole('button', { name });
+const press = (name: string) => fireEvent.click(button(name));
+const flash = () => screen.getByLabelText('Flash');
+const isInactive = (element: HTMLElement) =>
+  element.hasAttribute('disabled') || element.getAttribute('aria-disabled') === 'true';
+
+function refused(operation: Operation, failure: 'denied' | 'unimplemented' | { code: string; message: string }) {
+  const mapped: RequestFailure =
+    failure === 'denied'
+      ? { kind: 'access-denied', operation, message: 'No policy allows it.' }
+      : failure === 'unimplemented'
+        ? { kind: 'not-implemented', operation }
+        : { kind: 'other', operation, ...failure };
+  return new RequestError(mapped);
+}
+
+/** The table Cloudscape names `label`, as its test utils see it. */
+function tableOf(label: string) {
+  const table = createWrapper()
+    .findAllTables()
+    .find((each) => each.getElement().querySelector(`table[aria-label="${label}"]`) !== null);
+  if (table === undefined) throw new Error(`No table ${label}`);
+  return table;
+}
+
+const rowsOf = (label: string) =>
+  tableOf(label)
+    .findRows()
+    .map((row) =>
+      row
+        .findAll('td, th')
+        .map((cell) => cell.getElement().textContent.trim())
+        // The selection control's cell has no text.
+        .filter((text) => text !== ''),
+    );
+
+/** The value beside `label` among the key-value pairs inside `within`. */
+function valueOf(label: string, inside: HTMLElement = document.body) {
+  return createWrapper(inside)
+    .findAllKeyValuePairs()
+    .flatMap((pairs) => pairs.findItems() ?? [])
+    .find((item) => item.findLabel()?.getElement().textContent === label)
+    ?.findValue()
+    ?.getElement();
+}
+
+const choose = (label: string) => fireEvent.click(screen.getByRole('radio', { name: label }));
+const updateDetail = (id: string) => screen.findByRole('group', { name: `Update ${id}` });
+const insightDetail = (id: string) => screen.findByRole('group', { name: `Insight ${id}` });
+const dialog = () => screen.findByRole('dialog');
+
+describe('lists and selections', () => {
+  it('says both lists are empty and that no refresh is recorded', async () => {
+    await renderPage();
+    expect(await screen.findByText('No cluster updates')).toBeInTheDocument();
+    expect(await screen.findByText('No insights')).toBeInTheDocument();
+    expect(await screen.findByText('No refresh recorded')).toBeInTheDocument();
+    expect(inputs('ListUpdates')).toEqual([{ name: NAME, maxResults: 2 }]);
+    expect(inputs('ListInsights')).toEqual([{ clusterName: NAME, maxResults: 2 }]);
+    expect(inputs('DescribeInsightsRefresh')).toEqual([{ clusterName: NAME }]);
+    expect(requests.DescribeUpdate).not.toHaveBeenCalled();
+    expect(requests.DescribeInsight).not.toHaveBeenCalled();
+  });
+
+  it('pages updates of the cluster alone, in the returned order, and shows each chosen one', async () => {
+    requests.ListUpdates.mockImplementation(async ({ nextToken }) =>
+      nextToken === undefined ? { updateIds: ['u-z', 'u-a'], nextToken: 'n1' } : { updateIds: ['u-m'] },
+    );
+    const answers: Record<string, Update> = {
+      'u-z': {
+        id: 'u-z',
+        type: 'VersionUpdate',
+        status: 'Failed',
+        createdAt: new Date('2026-12-01T10:00:00Z'),
+        params: [
+          { type: 'Version', value: '1.35' },
+          { type: 'PlatformVersion', value: 'eks.4' },
+        ],
+        errors: [
+          { errorCode: 'NodeCreationFailure', errorMessage: 'Nodes did not join.', resourceIds: ['ng-1', 'ng-2'] },
+        ],
+        cancellation: { status: 'Failed', reason: 'Too late.' },
+      },
+      'u-a': { id: 'u-a', type: 'LoggingUpdate', status: 'Successful', params: [], errors: [] },
+    };
+    requests.DescribeUpdate.mockImplementation(async ({ updateId }) => {
+      const update = answers[String(updateId)];
+      if (update === undefined) throw missing('No update found.');
+      return { update };
+    });
+    await renderPage();
+    await screen.findByRole('radio', { name: 'Update u-z' });
+    expect(rowsOf('Updates')).toEqual([['u-z'], ['u-a']]);
+
+    choose('Update u-z');
+    const failed = await updateDetail('u-z');
+    await within(failed).findByText('VersionUpdate');
+    expect(valueOf('Update ID', failed)).toHaveTextContent('u-z');
+    expect(valueOf('Status', failed)).toHaveTextContent('Failed');
+    expect(valueOf('Created', failed)).toHaveTextContent('2026');
+    expect(rowsOf('Update parameters')).toEqual([
+      ['Version', '1.35'],
+      ['PlatformVersion', 'eks.4'],
+    ]);
+    expect(rowsOf('Update errors')).toEqual([['NodeCreationFailure', 'Nodes did not join.', 'ng-1ng-2']]);
+    expect(valueOf('Cancellation status', failed)).toHaveTextContent('Failed');
+    expect(valueOf('Cancellation reason', failed)).toHaveTextContent('Too late.');
+
+    choose('Update u-a');
+    const logged = await updateDetail('u-a');
+    await within(logged).findByText('LoggingUpdate');
+    expect(within(logged).getByText('No errors')).toBeInTheDocument();
+    expect(valueOf('Created', logged)).toHaveTextContent('–');
+    expect(screen.queryByText('Nodes did not join.')).not.toBeInTheDocument();
+    expect(valueOf('Cancellation status')).toBeUndefined();
+
+    press('Next page of updates');
+    await screen.findByRole('radio', { name: 'Update u-m' });
+    expect(await updateDetail('u-a')).toBeInTheDocument();
+    choose('Update u-m');
+    expect(await screen.findByText('Update u-m was not found.')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Update u-m' })).toBeInTheDocument();
+
+    expect(inputs('ListUpdates')).toEqual([
+      { name: NAME, maxResults: 2 },
+      { name: NAME, maxResults: 2, nextToken: 'n1' },
+    ]);
+    expect(inputs('DescribeUpdate')).toEqual(['u-z', 'u-a', 'u-m'].map((updateId) => ({ name: NAME, updateId })));
+  });
+
+  it('pages insights of the cluster and shows each chosen one with its affected resources', async () => {
+    const skew: Insight = {
+      id: 'i-skew',
+      name: 'Version skew',
+      category: 'UPGRADE_READINESS',
+      kubernetesVersion: '1.36',
+      lastRefreshTime: new Date('2026-12-02T10:00:00Z'),
+      lastTransitionTime: new Date('2025-12-01T10:00:00Z'),
+      insightStatus: { status: 'ERROR', reason: 'A group is behind.' },
+    };
+    const addon: Insight = { id: 'i-addon', name: 'Add-on versions', insightStatus: { status: 'PASSING' } };
+    requests.ListInsights.mockImplementation(async ({ nextToken }) =>
+      nextToken === undefined ? { insights: [skew, addon], nextToken: 'n1' } : { insights: [{ id: 'i-gone' }] },
+    );
+    requests.DescribeInsight.mockImplementation(async ({ id }) => {
+      if (id === 'i-skew') {
+        return {
+          insight: {
+            ...skew,
+            description: 'Compares the versions.',
+            recommendation: 'Update the group.',
+            resources: [
+              { arn: 'arn:aws:eks:x', insightStatus: { status: 'ERROR', reason: 'Runs 1.34.' } },
+              { kubernetesResourceUri: '/api/v1/nodes/a', insightStatus: { status: 'WARNING' } },
+            ],
+          },
+        };
+      }
+      if (id === 'i-addon') return { insight: addon };
+      throw missing('No insight found.');
+    });
+    await renderPage();
+    await screen.findByRole('radio', { name: 'Insight Version skew' });
+    const [first, second] = rowsOf('Insights');
+    expect(first).toEqual([
+      'Version skew',
+      'ERROR',
+      'UPGRADE_READINESS',
+      '1.36',
+      expect.stringContaining('2026'),
+      'i-skew',
+    ]);
+    expect(second).toEqual(['Add-on versions', 'PASSING', '–', '–', '–', 'i-addon']);
+
+    choose('Insight Version skew');
+    const detail = await insightDetail('i-skew');
+    await within(detail).findByText('Compares the versions.');
+    for (const [label, text] of [
+      ['Name', 'Version skew'],
+      ['Insight ID', 'i-skew'],
+      ['Category', 'UPGRADE_READINESS'],
+      ['Kubernetes version', '1.36'],
+      ['Status', 'ERROR'],
+      ['Last refresh', '2026'],
+      ['Last transition', '2025'],
+      ['Reason', 'A group is behind.'],
+      ['Recommendation', 'Update the group.'],
+    ] as const) {
+      expect(valueOf(label, detail)).toHaveTextContent(text);
+    }
+    expect(rowsOf('Affected resources')).toEqual([
+      ['arn:aws:eks:x', '–', 'ERROR', 'Runs 1.34.'],
+      ['–', '/api/v1/nodes/a', 'WARNING', '–'],
+    ]);
+
+    choose('Insight Add-on versions');
+    const other = await insightDetail('i-addon');
+    await waitFor(() => expect(valueOf('Status', other)).toHaveTextContent('PASSING'));
+    expect(screen.queryByText('Compares the versions.')).not.toBeInTheDocument();
+    expect(within(other).queryByText('Affected resources')).not.toBeInTheDocument();
+
+    press('Next page of insights');
+    await screen.findByRole('radio', { name: 'Insight i-gone' });
+    choose('Insight i-gone');
+    expect(await screen.findByText('Insight i-gone was not found.')).toBeInTheDocument();
+    expect(rowsOf('Insights')).toHaveLength(1);
+    expect(inputs('ListInsights')).toEqual([
+      { clusterName: NAME, maxResults: 2 },
+      { clusterName: NAME, maxResults: 2, nextToken: 'n1' },
+    ]);
+    expect(inputs('DescribeInsight')).toEqual(['i-skew', 'i-addon', 'i-gone'].map((id) => ({ clusterName: NAME, id })));
+  });
+
+  it('starts another cluster with nothing chosen and drops what was submitted for the one before', async () => {
+    requests.DescribeCluster.mockImplementation(async ({ name }) => clusterOf({ name: String(name) }));
+    requests.ListUpdates.mockResolvedValue({ updateIds: ['u-1'] });
+    requests.DescribeUpdate.mockResolvedValue({ update: { id: 'u-1', type: 'LoggingUpdate' } });
+    const start = hold(requests.StartInsightsRefresh);
+    const { showCluster } = await renderPage();
+    await screen.findByRole('radio', { name: 'Update u-1' });
+    choose('Update u-1');
+    await updateDetail('u-1');
+    press('Refresh insights');
+    showCluster('billing');
+    await waitFor(() => expect(inputs('ListUpdates')).toContainEqual({ name: 'billing', maxResults: 2 }));
+    await start.answer({ status: 'IN_PROGRESS' });
+    expect(screen.queryByRole('group', { name: 'Update u-1' })).not.toBeInTheDocument();
+    expect(flash()).toBeEmptyDOMElement();
+  });
+});
+
+describe('insight refresh', () => {
+  const COMPLETED = {
+    status: 'COMPLETED',
+    message: 'The refresh completed.',
+    startedAt: new Date('2025-06-01T00:00:00Z'),
+    endedAt: new Date('2026-06-01T00:00:00Z'),
+  };
+  const finding: Insight = { id: 'i-1', name: 'Skew', insightStatus: { status: 'WARNING' } };
+
+  it('keeps the findings usable when the status is denied, and shows a recorded one after Retry', async () => {
+    requests.ListInsights.mockResolvedValue({ insights: [finding] });
+    requests.DescribeInsightsRefresh.mockRejectedValueOnce(
+      refused('DescribeInsightsRefresh', 'denied'),
+    ).mockResolvedValue(COMPLETED);
+    await renderPage();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('No policy allows it.');
+    expect(await screen.findByRole('radio', { name: 'Insight Skew' })).toBeInTheDocument();
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(valueOf('Refresh status')).toHaveTextContent('COMPLETED'));
+    expect(valueOf('Refresh message')).toHaveTextContent('The refresh completed.');
+    expect(valueOf('Refresh started')).toHaveTextContent('2025');
+    expect(valueOf('Refresh ended')).toHaveTextContent('2026');
+    expect(screen.queryByText('No refresh recorded')).not.toBeInTheDocument();
+    expect(requests.ListInsights).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['Reload', 'Refresh page'])('%s reads the status, the list and the chosen insight again', async (name) => {
+    requests.ListInsights.mockResolvedValue({ insights: [finding] });
+    requests.DescribeInsight.mockResolvedValue({ insight: finding });
+    await renderPage();
+    await screen.findByRole('radio', { name: 'Insight Skew' });
+    choose('Insight Skew');
+    await waitFor(() => expect(requests.DescribeInsight).toHaveBeenCalledTimes(1));
+    requests.DescribeInsight.mockResolvedValue({ insight: { ...finding, description: 'Read again.' } });
+    requests.DescribeInsightsRefresh.mockResolvedValue(COMPLETED);
+    press(name);
+    expect(await screen.findByText('Read again.')).toBeInTheDocument();
+    await waitFor(() => expect(valueOf('Refresh status')).toHaveTextContent('COMPLETED'));
+    expect(requests.ListInsights).toHaveBeenCalledTimes(2);
+    expect(requests.DescribeInsight).toHaveBeenCalledTimes(2);
+    expect(requests.StartInsightsRefresh).not.toHaveBeenCalled();
+  });
+
+  it.each(['status first', 'list first'])(
+    'shows the accepted refresh, then fresh results with the %s',
+    async (order) => {
+      requests.ListInsights.mockResolvedValue({ insights: [finding] });
+      requests.DescribeInsightsRefresh.mockResolvedValue(COMPLETED);
+      await renderPage();
+      await waitFor(() => expect(valueOf('Refresh status')).toHaveTextContent('COMPLETED'));
+      await screen.findByRole('radio', { name: 'Insight Skew' });
+
+      requests.StartInsightsRefresh.mockResolvedValueOnce({ status: 'IN_PROGRESS', message: 'It is running.' });
+      const status = hold(requests.DescribeInsightsRefresh);
+      const list = hold(requests.ListInsights);
+      press('Refresh insights');
+      await waitFor(() => expect(valueOf('Refresh status')).toHaveTextContent('IN_PROGRESS'));
+      expect(valueOf('Refresh message')).toHaveTextContent('It is running.');
+      expect(flash()).toHaveTextContent('Insight refresh requested for orders.');
+
+      const answers = [
+        () => status.answer({ ...COMPLETED, message: 'Done again.' }),
+        () => list.answer({ insights: [{ ...finding, name: 'Fresh skew' }] }),
+      ];
+      for (const answer of order === 'status first' ? answers : answers.reverse()) await answer();
+      await waitFor(() => expect(valueOf('Refresh message')).toHaveTextContent('Done again.'));
+      expect(await screen.findByRole('radio', { name: 'Insight Fresh skew' })).toBeInTheDocument();
+      expect(flash()).toHaveTextContent('Insight refresh requested for orders.');
+      expect(inputs('StartInsightsRefresh')).toEqual([{ clusterName: NAME }]);
+    },
+  );
+
+  it.each(['denied', 'unimplemented'] as const)(
+    'sends one refresh and keeps the findings when it is %s',
+    async (why) => {
+      requests.ListInsights.mockResolvedValue({ insights: [finding] });
+      await renderPage();
+      await screen.findByRole('radio', { name: 'Insight Skew' });
+      const start = hold(requests.StartInsightsRefresh);
+      const control = button('Refresh insights');
+      control.focus();
+      fireEvent.click(control);
+      fireEvent.click(control);
+      expect(control).toHaveFocus();
+      await start.refuse(refused('StartInsightsRefresh', why));
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(why === 'denied' ? 'No policy allows it.' : 'Not implemented by the emulator');
+      expect(alert).toHaveTextContent('StartInsightsRefresh');
+      expect(requests.StartInsightsRefresh).toHaveBeenCalledTimes(1);
+      expect(control).toHaveFocus();
+      expect(isInactive(control)).toBe(why === 'unimplemented');
+      expect(screen.getByRole('radio', { name: 'Insight Skew' })).toBeInTheDocument();
+      expect(screen.getByText('No refresh recorded')).toBeInTheDocument();
+      expect(flash()).toBeEmptyDOMElement();
+    },
+  );
+});
+
+describe('a submitted update and its cancellation', () => {
+  beforeEach(() => {
+    requests.DescribeCluster.mockResolvedValue(clusterOf(AUTO_MODE));
+    requests.ListUpdates.mockResolvedValue({ updateIds: ['u-1'], nextToken: 'n1' });
+    requests.DescribeUpdate.mockImplementation(async ({ updateId }) => ({
+      update: updateId === 'u-roll' ? rollback : { id: updateId, type: 'LoggingUpdate', status: 'InProgress' },
+    }));
+  });
+
+  it('shows an ID the page of updates lacks, on arrival and when another is submitted', async () => {
+    const { submit } = await renderPage('u-roll');
+    expect(within(await updateDetail('u-roll')).getByRole('heading', { name: 'Selected update' })).toBeInTheDocument();
+    await screen.findByText('VersionRollback');
+    expect(await screen.findByRole('radio', { name: 'Update u-1' })).not.toBeChecked();
+    submit('u-key');
+    await updateDetail('u-key');
+    await screen.findByText('LoggingUpdate');
+    expect(inputs('DescribeUpdate')).toEqual([
+      { name: NAME, updateId: 'u-roll' },
+      { name: NAME, updateId: 'u-key' },
+    ]);
+  });
+
+  it('Refresh updates reads the cluster, the list and the chosen update again', async () => {
+    await renderPage('u-roll');
+    expect(await screen.findByRole('button', { name: 'Cancel rollback' })).toBeInTheDocument();
+    await screen.findByRole('radio', { name: 'Update u-1' });
+    requests.DescribeUpdate.mockResolvedValue({ update: { ...rollback, status: 'Successful' } });
+    press('Refresh updates');
+    await waitFor(() => expect(valueOf('Status')).toHaveTextContent('Successful'));
+    await waitFor(() => expect(requests.ListUpdates).toHaveBeenCalledTimes(2));
+    expect(requests.DescribeCluster).toHaveBeenCalledTimes(2);
+    expect(requests.DescribeUpdate).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: 'Cancel rollback' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['another type', AUTO_MODE, { type: 'VersionUpdate' }],
+    ['a settled rollback', AUTO_MODE, { status: 'Successful' }],
+    ['a cluster without Auto Mode', { computeConfig: { enabled: false } }, {}],
+  ] as const)('offers no cancellation for %s', async (_case, settings, overrides) => {
+    requests.DescribeCluster.mockResolvedValue(clusterOf(settings));
+    requests.DescribeUpdate.mockResolvedValue({ update: { ...rollback, ...overrides } });
+    await renderPage('u-roll');
+    await waitFor(() => expect(valueOf('Update ID')).toHaveTextContent('u-roll'));
+    expect(screen.queryByRole('button', { name: 'Cancel rollback' })).not.toBeInTheDocument();
+  });
+
+  async function openCancellation() {
+    await renderPage('u-roll');
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel rollback' }));
+    const opened = await dialog();
+    expect(opened).toHaveTextContent('Request cancellation of rollback u-roll for orders in your local emulator?');
+    return { opened, confirm: within(opened).getByRole('button', { name: 'Cancel rollback' }) };
+  }
+
+  it('dismissing the dialog sends nothing', async () => {
+    const { opened } = await openCancellation();
+    fireEvent.click(within(opened).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(requests.CancelUpdate).not.toHaveBeenCalled();
+  });
+
+  it.each(['cluster first', 'update first'])('keeps the answer and the flash with the %s', async (order) => {
+    const { confirm } = await openCancellation();
+    requests.CancelUpdate.mockResolvedValueOnce({
+      update: { ...rollback, status: 'Cancelled', cancellation: { status: 'Successful', reason: 'On request.' } },
+    });
+    const cluster = hold(requests.DescribeCluster);
+    const update = hold(requests.DescribeUpdate);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    const expectResult = () => {
+      expect(flash()).toHaveTextContent('Cancellation requested for u-roll.');
+      expect(valueOf('Status')).toHaveTextContent('Cancelled');
+      expect(valueOf('Cancellation status')).toHaveTextContent('Successful');
+      expect(valueOf('Cancellation reason')).toHaveTextContent('On request.');
+      expect(screen.queryByRole('button', { name: 'Cancel rollback' })).not.toBeInTheDocument();
+    };
+    expectResult();
+    expect(await updateDetail('u-roll')).toHaveFocus();
+    // This read leaves the cancellation out: the answer already given stays.
+    const answers = [
+      () => cluster.answer(clusterOf(AUTO_MODE)),
+      () => update.answer({ update: { ...rollback, status: 'Cancelled' } }),
+    ];
+    for (const answer of order === 'cluster first' ? answers : answers.reverse()) {
+      await answer();
+      expectResult();
+    }
+    expect(inputs('CancelUpdate')).toEqual([{ name: NAME, updateId: 'u-roll' }]);
+    await waitFor(() => expect(requests.ListUpdates).toHaveBeenCalledTimes(2));
+  });
+
+  it('keeps the refusal in view when the rollback settled first', async () => {
+    const { opened, confirm } = await openCancellation();
+    const cancel = hold(requests.CancelUpdate);
+    requests.DescribeUpdate.mockResolvedValue({ update: { ...rollback, status: 'Successful' } });
+    fireEvent.click(confirm);
+    await cancel.refuse(
+      refused('CancelUpdate', { code: 'InvalidRequestException', message: 'It is no longer in progress.' }),
+    );
+    await waitFor(() => expect(valueOf('Status')).toHaveTextContent('Successful'));
+    expect(opened).toHaveTextContent('It is no longer in progress.');
+    expect(isInactive(confirm)).toBe(true);
+    expect(requests.DescribeCluster).toHaveBeenCalledTimes(2);
+    expect(flash()).toBeEmptyDOMElement();
+  });
+
+  it.each(['denied', 'unimplemented'] as const)('sends one cancellation and says why it is %s', async (why) => {
+    const { opened, confirm } = await openCancellation();
+    const cancel = hold(requests.CancelUpdate);
+    confirm.focus();
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    expect(confirm).toHaveFocus();
+    fireEvent.click(within(opened).getByRole('button', { name: 'Close dialog' }));
+    expect(opened).toBeInTheDocument();
+    await cancel.refuse(refused('CancelUpdate', why));
+    expect(opened).toHaveTextContent(why === 'denied' ? 'No policy allows it.' : 'Not implemented by the emulator');
+    expect(opened).toHaveTextContent('CancelUpdate');
+    expect(opened.contains(document.activeElement)).toBe(true);
+    expect(requests.CancelUpdate).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(opened).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(isInactive(button('Cancel rollback'))).toBe(why === 'unimplemented');
+  });
+});
+
+describe('version change', () => {
+  const VERSIONS = [
+    { clusterVersion: '1.37', versionStatus: 'STANDARD_SUPPORT' },
+    { clusterVersion: '1.36', versionStatus: 'STANDARD_SUPPORT', defaultVersion: true },
+    { clusterVersion: '1.35', versionStatus: 'STANDARD_SUPPORT' },
+    { clusterVersion: '1.34', versionStatus: 'EXTENDED_SUPPORT' },
+    { clusterVersion: '1.33', versionStatus: 'EXTENDED_SUPPORT' },
+  ];
+
+  beforeEach(() => {
+    requests.DescribeClusterVersions.mockImplementation(async ({ nextToken }) =>
+      nextToken === undefined
+        ? { clusterVersions: VERSIONS.slice(0, 3), nextToken: 'n1' }
+        : { clusterVersions: VERSIONS.slice(3) },
+    );
+  });
+
+  const versionSelect = () => {
+    const select = createWrapper().findModal()?.findContent().findSelect();
+    if (!select) throw new Error('No version field');
+    return select;
+  };
+  const offered = () =>
+    versionSelect()
+      .findDropdown()
+      .findOptions()
+      .map((option) => option.getElement().getAttribute('data-value') ?? option.findLabel().getElement().textContent);
+
+  async function openDialog() {
+    press('Change version');
+    const opened = await dialog();
+    return { opened, inside: within(opened) };
+  }
+
+  async function chooseVersion(version: string) {
+    act(() => versionSelect().openDropdown());
+    await waitFor(() => expect(offered()).toContain('1.36'));
+    if (version === '1.34') {
+      fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+      await waitFor(() => expect(offered()).toContain('1.34'));
+    }
+    act(() => versionSelect().selectOptionByValue(version));
+  }
+
+  const submitButton = (opened: HTMLElement, name = 'Change version') => within(opened).getByRole('button', { name });
+
+  it('offers only the supported neighbours, page by page, and sends nothing without a choice', async () => {
+    await renderPage();
+    const { opened } = await openDialog();
+    expect(valueOf('Current version', opened)).toHaveTextContent('1.35');
+    fireEvent.click(submitButton(opened));
+    expect(await within(opened).findByText('Choose a new version.')).toBeInTheDocument();
+    act(() => versionSelect().openDropdown());
+    await waitFor(() => expect(offered()).toEqual(['1.36']));
+    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(offered()).toEqual(['1.36', '1.34']));
+    expect(inputs('DescribeClusterVersions')).toEqual([{}, { nextToken: 'n1' }]);
+    expect(requests.UpdateClusterVersion).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['omitted', undefined, {}],
+    ['off', 'Off', { force: false }],
+  ] as const)('sends an upgrade with force %s at once', async (_case, option, expected) => {
+    requests.UpdateClusterVersion.mockResolvedValueOnce({ update: { id: 'u-new' } });
+    requests.DescribeUpdate.mockResolvedValue({ update: { id: 'u-new', type: 'VersionUpdate' } });
+    await renderPage();
+    const { opened, inside } = await openDialog();
+    await chooseVersion('1.36');
+    if (option !== undefined) fireEvent.click(inside.getByRole('radio', { name: new RegExp(`^${option}`) }));
+    fireEvent.click(submitButton(opened));
+    await updateDetail('u-new');
+    expect(inputs('UpdateClusterVersion')).toEqual([{ name: NAME, version: '1.36', ...expected }]);
+  });
+
+  it.each([
+    [
+      'a forced upgrade',
+      '1.36',
+      true,
+      'Force the upgrade of orders from version 1.35 to version 1.36',
+      { force: true },
+    ],
+    ['a rollback', '1.34', false, 'Roll back orders from version 1.35 to version 1.34', {}],
+    [
+      'a forced rollback',
+      '1.34',
+      true,
+      'Force the rollback of orders from version 1.35 to version 1.34',
+      { force: true },
+    ],
+  ] as const)('confirms %s with both versions first', async (_case, version, forced, text, expected) => {
+    requests.UpdateClusterVersion.mockResolvedValueOnce({ update: { id: 'u-new' } });
+    requests.DescribeUpdate.mockResolvedValue({ update: { id: 'u-new', type: 'VersionUpdate' } });
+    await renderPage();
+    const { opened, inside } = await openDialog();
+    await chooseVersion(version);
+    if (forced) fireEvent.click(inside.getByRole('radio', { name: /^On/ }));
+    fireEvent.click(submitButton(opened, 'Continue'));
+    expect(opened).toHaveTextContent(text);
+
+    fireEvent.click(inside.getByRole('button', { name: 'Back' }));
+    expect(versionSelect().findTrigger().getElement()).toHaveTextContent(version);
+    fireEvent.click(submitButton(opened, 'Continue'));
+    expect(requests.UpdateClusterVersion).not.toHaveBeenCalled();
+    fireEvent.click(submitButton(opened));
+    await updateDetail('u-new');
+    expect(inputs('UpdateClusterVersion')).toEqual([{ name: NAME, version, ...expected }]);
+  });
+
+  it('dismissing a confirmation sends nothing', async () => {
+    await renderPage();
+    const { opened, inside } = await openDialog();
+    await chooseVersion('1.34');
+    fireEvent.click(submitButton(opened, 'Continue'));
+    fireEvent.click(inside.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(requests.UpdateClusterVersion).not.toHaveBeenCalled();
+  });
+
+  it('keeps the choices and the reason when a node group lags, then forces the change', async () => {
+    await renderPage();
+    const { opened, inside } = await openDialog();
+    await chooseVersion('1.36');
+    requests.UpdateClusterVersion.mockRejectedValueOnce(
+      refused('UpdateClusterVersion', { code: 'InvalidStateException', message: 'Node group ng runs 1.34.' }),
+    );
+    fireEvent.click(submitButton(opened));
+    expect(await inside.findByText(/Node group ng runs 1\.34\./)).toBeInTheDocument();
+    expect(versionSelect().findTrigger().getElement()).toHaveTextContent('1.36');
+    expect(opened).toHaveTextContent('Force can bypass a node group version check. It does not update the node group.');
+
+    requests.UpdateClusterVersion.mockRejectedValueOnce(
+      refused('UpdateClusterVersion', { code: 'ClientException', message: 'Refused again.' }),
+    );
+    fireEvent.click(inside.getByRole('radio', { name: /^On/ }));
+    fireEvent.click(submitButton(opened, 'Continue'));
+    expect(opened).toHaveTextContent('Force the upgrade of orders');
+    fireEvent.click(submitButton(opened));
+    expect(await inside.findByText(/Refused again\./)).toBeInTheDocument();
+    expect(inside.getByRole('radio', { name: /^On/ })).toBeChecked();
+    expect(versionSelect().findTrigger().getElement()).toHaveTextContent('1.36');
+    expect(inputs('UpdateClusterVersion')).toEqual([
+      { name: NAME, version: '1.36' },
+      { name: NAME, version: '1.36', force: true },
+    ]);
+  });
+
+  it.each(['cluster first', 'update first'])(
+    'selects the new update and keeps the flash with the %s',
+    async (order) => {
+      await renderPage();
+      const { opened } = await openDialog();
+      await chooseVersion('1.36');
+      requests.UpdateClusterVersion.mockResolvedValueOnce({ update: { id: 'u-new' } });
+      const cluster = hold(requests.DescribeCluster);
+      const update = hold(requests.DescribeUpdate);
+      fireEvent.click(submitButton(opened));
+      const detail = await updateDetail('u-new');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      const answers = [
+        () => cluster.answer(clusterOf({ version: '1.36' })),
+        () => update.answer({ update: { id: 'u-new', type: 'VersionUpdate', status: 'InProgress' } }),
+      ];
+      for (const answer of order === 'cluster first' ? answers : answers.reverse()) {
+        await answer();
+        expect(flash()).toHaveTextContent('Update u-new requested for orders.');
+      }
+      expect(await within(detail).findByText('VersionUpdate')).toBeInTheDocument();
+      press('Change version');
+      expect(valueOf('Current version', await dialog())).toHaveTextContent('1.36');
+    },
+  );
+
+  it.each(['denied', 'unimplemented'] as const)('sends one change and keeps the choices when it is %s', async (why) => {
+    await renderPage();
+    const { opened, inside } = await openDialog();
+    await chooseVersion('1.36');
+    const change = hold(requests.UpdateClusterVersion);
+    const confirm = submitButton(opened);
+    confirm.focus();
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    expect(confirm).toHaveFocus();
+    await change.refuse(refused('UpdateClusterVersion', why));
+    expect(opened).toHaveTextContent(why === 'denied' ? 'No policy allows it.' : 'Not implemented by the emulator');
+    expect(opened).toHaveTextContent('UpdateClusterVersion');
+    expect(versionSelect().findTrigger().getElement()).toHaveTextContent('1.36');
+    expect(requests.UpdateClusterVersion).toHaveBeenCalledTimes(1);
+    fireEvent.click(inside.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(isInactive(button('Change version'))).toBe(why === 'unimplemented');
+  });
+});
+
+describe('a failed read', () => {
+  const finding: Insight = { id: 'i-1', name: 'Skew', description: 'About skew.' };
+  const REFRESHED = { status: 'COMPLETED' };
+
+  it.each(['ListUpdates', 'DescribeUpdate', 'ListInsights', 'DescribeInsight', 'DescribeInsightsRefresh'] as const)(
+    '%s says why in its place, leaves the others usable and is read again on Retry',
+    async (operation) => {
+      requests.ListUpdates.mockResolvedValue({ updateIds: ['u-1'] });
+      requests.DescribeUpdate.mockResolvedValue({ update: { id: 'u-1', type: 'LoggingUpdate' } });
+      requests.ListInsights.mockResolvedValue({ insights: [finding] });
+      requests.DescribeInsight.mockResolvedValue({ insight: finding });
+      requests.DescribeInsightsRefresh.mockResolvedValue(REFRESHED);
+      const shown: Record<string, () => unknown> = {
+        ListUpdates: () => screen.getByRole('radio', { name: 'Update u-1' }),
+        DescribeUpdate: () => screen.getByText('LoggingUpdate'),
+        ListInsights: () => screen.getByRole('radio', { name: 'Insight Skew' }),
+        DescribeInsight: () => screen.getByText('About skew.'),
+        DescribeInsightsRefresh: () => screen.getByText('COMPLETED'),
+      };
+      if (operation !== 'DescribeInsight') delete shown.DescribeInsight;
+      requests[operation].mockRejectedValueOnce(refused(operation, { code: 'ServerException', message: 'It broke.' }));
+
+      await renderPage('u-1');
+      if (operation === 'DescribeInsight') {
+        await screen.findByRole('radio', { name: 'Insight Skew' });
+        choose('Insight Skew');
+      }
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(`${operation} failed.`);
+      expect(alert).toHaveTextContent('It broke.');
+      for (const [other, check] of Object.entries(shown)) {
+        if (other !== operation) await waitFor(check);
+      }
+      fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+      await waitFor(() => shown[operation]?.());
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(requests[operation]).toHaveBeenCalledTimes(2);
+      expect(inputs(operation)[1]).toEqual(inputs(operation)[0]);
+    },
+  );
+});
