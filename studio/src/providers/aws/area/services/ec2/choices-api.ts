@@ -1,6 +1,5 @@
 import {
   DescribeImagesCommand,
-  DescribeInstanceTypesCommand,
   DescribeInstanceTypeOfferingsCommand,
   DescribeKeyPairsCommand,
   DescribeVpcsCommand,
@@ -9,13 +8,14 @@ import {
 
 import { sendEc2, text, withValues } from '../../lib/ec2-client';
 import { paged, pageOf, type ChoicePage, type VpcChoice } from '../../lib/ec2-network-choices';
+import { DESCRIBE_INSTANCE_TYPES } from '../../lib/instance-type-choices';
 
 // EC2 form choices. Images and types are read a page at a time, with the typed text sent as a filter.
 
 /** The operations of the choices, as a failure names them. */
 export const CHOICE_OPERATIONS = {
   describeImages: 'DescribeImages',
-  describeInstanceTypes: 'DescribeInstanceTypes',
+  describeInstanceTypes: DESCRIBE_INSTANCE_TYPES,
   describeInstanceTypeOfferings: 'DescribeInstanceTypeOfferings',
   describeVpcs: 'DescribeVpcs',
   describeKeyPairs: 'DescribeKeyPairs',
@@ -28,13 +28,6 @@ export interface ImageChoice {
   description?: string;
 }
 
-export interface InstanceTypeChoice {
-  type: string;
-  vcpus?: number;
-  memoryMiB?: number;
-  architectures: string[];
-}
-
 export interface KeyPairChoice {
   name: string;
   type?: string;
@@ -45,9 +38,7 @@ export {
   type SecurityGroupChoice as GroupChoice,
 } from '../../components/security-group-choices';
 
-function number(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
+export { listInstanceTypeChoices, type InstanceTypeChoice } from '../../lib/instance-type-choices';
 
 /** The filter `name` with `*` around `typed`, or none for an empty text. */
 function contains(name: string, typed: string | undefined): Filter[] {
@@ -80,40 +71,6 @@ export async function listImageChoices(
               architecture: text(image.Architecture),
               description: text(image.Description),
             },
-          ),
-        ];
-  });
-  return pageOf(choices, output.NextToken);
-}
-
-/** Instance types: `DescribeInstanceTypes`, the filter `instance-type` when a text is typed. */
-export async function listInstanceTypeChoices(
-  endpoint: string,
-  typed: string | undefined,
-  token: string | undefined,
-  signal: AbortSignal,
-): Promise<ChoicePage<InstanceTypeChoice>> {
-  const output = await sendEc2(
-    endpoint,
-    CHOICE_OPERATIONS.describeInstanceTypes,
-    (client, abortSignal) =>
-      client.send(new DescribeInstanceTypesCommand(paged(contains('instance-type', typed), token)), { abortSignal }),
-    signal,
-  );
-  const choices = (output.InstanceTypes ?? []).flatMap((info) => {
-    const type = text(info.InstanceType);
-    return type === undefined
-      ? []
-      : [
-          withValues<InstanceTypeChoice>(
-            {
-              type,
-              architectures: (info.ProcessorInfo?.SupportedArchitectures ?? []).flatMap((each) => {
-                const architecture = text(each);
-                return architecture === undefined ? [] : [architecture];
-              }),
-            },
-            { vcpus: number(info.VCpuInfo?.DefaultVCpus), memoryMiB: number(info.MemoryInfo?.SizeInMiB) },
           ),
         ];
   });
