@@ -1,3 +1,5 @@
+import './receipt.css';
+
 import Link from '@cloudscape-design/components/link';
 
 import { useFollow } from '../../../../components/use-follow';
@@ -11,7 +13,9 @@ export function CreatedReceipt({ arn }: { arn: string }) {
     <>
       ACME endpoint{' '}
       <Link color="inverted" href={acmeEndpointPath(arn)} onFollow={follow}>
-        <ValueText kind="address" value={arn} />
+        <span className="acm-acme-endpoint-receipt">
+          <ValueText kind="address" value={arn} />
+        </span>
       </Link>{' '}
       created.
     </>
