@@ -63,15 +63,16 @@ export function topicType(name: string): 'FIFO' | 'Standard' {
 const FUNCTION_ARN = /^arn:[^:]+:lambda:[^:]*:[^:]*:function:([^:]+)(?::[^:]*)?$/;
 
 /**
- * The name an endpoint's ARN ends with: a queue's name (`arn:aws:sqs:{region}:{account}:{name}`), a function's name
- * (`…:function:{name}`, a qualifier after it left out), or for any other text what follows its last `:`.
+ * What names an endpoint. For an ARN, the name it ends with: a queue's (`arn:aws:sqs:{region}:{account}:{name}`), a
+ * function's (`…:function:{name}`, a qualifier after it left out), or what follows its last `:`. Any other endpoint,
+ * a URL, an email address or a phone number, is whole: a part of it names nothing.
  */
-export function endpointName(arn: string): string {
-  const fn = FUNCTION_ARN.exec(arn);
+export function endpointName(endpoint: string): string {
+  const fn = FUNCTION_ARN.exec(endpoint);
   if (fn?.[1] !== undefined) {
     return fn[1];
   }
-  return arn.slice(arn.lastIndexOf(':') + 1);
+  return endpoint.startsWith('arn:') ? endpoint.slice(endpoint.lastIndexOf(':') + 1) : endpoint;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

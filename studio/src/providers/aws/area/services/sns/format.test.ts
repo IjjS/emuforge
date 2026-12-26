@@ -59,6 +59,22 @@ describe('format', () => {
     expect(endpointName('arn:aws:lambda:us-east-1:000000000000:function:printer')).toBe('printer');
     expect(endpointName('arn:aws:lambda:us-east-1:000000000000:function:printer:live')).toBe('printer');
   });
+
+  it.each([
+    'https://127.0.0.1:18443/integrations/order-events?tenant=europe&version=2',
+    'https://hooks.example.com/integrations/order-events',
+    'http://127.0.0.1:9/hook',
+    'http://hooks.example.com/arn:aws:sqs:us-east-1:000000000000:jobs',
+    'dev@example.com',
+    '+15555550100',
+  ])('an endpoint that is no ARN is whole: %s', (endpoint) => {
+    expect(endpointName(endpoint)).toBe(endpoint);
+  });
+
+  it("an ARN of any other resource is cut to what follows its last ':'", () => {
+    expect(endpointName('arn:aws:firehose:us-east-1:000000000000:deliverystream/audit')).toBe('deliverystream/audit');
+    expect(endpointName('arn:aws-cn:sqs:cn-north-1:000000000000:jobs')).toBe('jobs');
+  });
 });
 
 describe('the dead-letter queue of a subscription (issue 681)', () => {

@@ -729,6 +729,46 @@ describe('delivery and deletion from the "Subscriptions" tab (issue 546, R4)', (
   });
 
   it.each([
+    ['https', 'https://127.0.0.1:18443/integrations/order-events?tenant=europe&version=2'],
+    ['https', 'https://hooks.example.com/integrations/order-events'],
+    ['http', 'http://127.0.0.1:9/hook'],
+    ['http', 'http://hooks.example.com/hook'],
+  ])(
+    'a confirmed %s subscription of %s → whole, as an address, when selected, deleted and refused; never fetched',
+    async (protocol, endpoint) => {
+      const fetched = vi.fn();
+      vi.stubGlobal('fetch', fetched);
+      vi.stubGlobal('matchMedia', (query: string) => ({ ...matchMedia(query), matches: /width </.test(query) }));
+      holdSubscriptions({
+        '': { subscriptions: [{ arn: subscriptionArn('one'), protocol, endpoint, pending: false }] },
+      });
+      vi.mocked(api.unsubscribe).mockRejectedValueOnce(broke('Unsubscribe')).mockResolvedValue(undefined);
+      const address = (within: Element | undefined) => within?.querySelector('.aws-area-value-address')?.textContent;
+      const flash = (type: 'success' | 'error') => PAGE.findFlashbar()?.findItemsByType(type)[0];
+      open();
+      await waitFor(() => expect(rows()).toHaveLength(1));
+      select(1);
+      expect(summary()).toBe(`${endpoint}Studio does not check delivery for ${protocol}.`);
+      expect(address(table().find('[data-testid="selected-delivery"]')?.getElement())).toBe(endpoint);
+
+      fireEvent.click(action('Delete'));
+      await waitFor(() => expect(PAGE.findModal()?.getElement()).toBeVisible());
+      const body = PAGE.findModal()?.findContent().getElement() as Element;
+      expect(text(body)).toContain(`The subscription of ${endpoint} to orders is deleted.`);
+      expect(address(body)).toBe(endpoint);
+      await confirmDelete();
+      await expectText(`Delete the subscription of ${endpoint} failed`);
+      expect(address(flash('error')?.getElement())).toBe(endpoint);
+
+      fireEvent.click(action('Delete'));
+      await confirmDelete();
+      await expectText(`Deleted the subscription of ${endpoint}`);
+      expect(address(flash('success')?.getElement())).toBe(endpoint);
+      expect(fetched).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
     ['a queue', sqs('jobs'), 'sqs'],
     ['a function', lambda('printer'), 'lambda'],
   ] as const)(
@@ -936,6 +976,14 @@ describe('confirming a pending subscription (issue 546, R2)', () => {
     return PAGE.findAllAlerts().find((alert) => text(alert.findHeader()?.getElement() as Element) === WAITING);
   }
 
+  /** The alert's body, a sentence of its own for the count and for the deletion. */
+  function waitingBody(): string[] {
+    const body = waiting()?.findContent()?.getElement() as Element;
+    const sentences = [...body.querySelectorAll('div')].filter((element) => element.childElementCount === 0).map(text);
+    expect(text(body)).toBe(sentences.join(''));
+    return sentences;
+  }
+
   function opener(): HTMLElement {
     const button = waiting()?.findActionSlot()?.findButton()?.getElement();
     expect(button).toHaveTextContent('Confirm subscription');
@@ -976,9 +1024,10 @@ describe('confirming a pending subscription (issue 546, R2)', () => {
   it('a pending row → its guidance and unchecked marker, settings and deletion disabled, "Confirm subscription" whatever row is selected', async () => {
     open();
     await expectRows([['sqs', queueArn('jobs'), 'Confirmed', 'Allowed'], pendingRow]);
-    expect(text(waiting()?.findContent()?.getElement() as Element)).toBe(
+    expect(waitingBody()).toEqual([
       '1 subscription of this topic is pending confirmation.',
-    );
+      'It cannot be deleted while pending.',
+    ]);
     expect(isDisabled(opener())).toBe(false);
     select(1);
     expect(isDisabled(opener())).toBe(false);
@@ -1007,9 +1056,10 @@ describe('confirming a pending subscription (issue 546, R2)', () => {
     holdSubscriptions({ '': { subscriptions: [sqs('jobs')], nextToken: 't2' } });
     open();
     await expectRows([['sqs', queueArn('jobs'), 'Confirmed', 'Allowed']]);
-    expect(text(waiting()?.findContent()?.getElement() as Element)).toBe(
+    expect(waitingBody()).toEqual([
       '2 subscriptions of this topic are pending confirmation. Each has its own token.',
-    );
+      'They cannot be deleted while pending.',
+    ]);
     expect(isDisabled(opener())).toBe(false);
     PAGE.findContentLayout()?.findHeader()?.findHeader()?.findActions()?.findButton()?.click();
     await expectText('1 confirmed, 0 pending');

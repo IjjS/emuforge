@@ -155,7 +155,11 @@ function SavedDeadLetterQueue({
       </Link>
     );
   } else {
-    finding = <StatusIndicator type="warning">The emulator holds no queue with this ARN.</StatusIndicator>;
+    finding = (
+      <StatusIndicator type="warning">
+        <ValueText kind="text" value="The emulator holds no queue with this ARN." />
+      </StatusIndicator>
+    );
   }
 
   return (
