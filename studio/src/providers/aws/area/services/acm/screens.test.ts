@@ -11,11 +11,15 @@ import {
   ACM_PATH,
   ACME_ENDPOINT_PATH,
   ACME_ENDPOINTS_PATH,
+  ACME_VALIDATION_PATH,
+  ACME_VALIDATIONS_PATH,
   acmeEndpointPath,
+  acmeValidationPath,
   CERTIFICATE_PATH,
   certificatePath,
   CERTIFICATES_PATH,
   CREATE_ACME_ENDPOINT_PATH,
+  CREATE_ACME_VALIDATION_PATH,
   IMPORT_CERTIFICATE_PATH,
   reimportCertificatePath,
   REQUEST_CERTIFICATE_PATH,
@@ -79,6 +83,7 @@ it('opens the landing page with its introduction and links, reading nothing', as
   for (const [name, path] of [
     ['Certificates', CERTIFICATES_PATH],
     ['ACME endpoints', ACME_ENDPOINTS_PATH],
+    ['ACME domain validations', ACME_VALIDATIONS_PATH],
   ] as const) {
     const entry = within(navigation()).getByRole('link', { name });
     expect(entry).toHaveAttribute('href', path);
@@ -185,5 +190,48 @@ it('leads from the ACME endpoints entry to the create page and to each exact end
       await waitFor(() => expect(send).toHaveBeenCalledWith('DescribeAcmeEndpoint', { AcmeEndpointArn: link }));
     }
     await act(() => router.navigate(ACME_ENDPOINTS_PATH));
+  }
+});
+
+it('leads from the ACME domain validations entry to the create page and to each exact validation', async () => {
+  const endpoint = 'arn:aws:acm:us-east-1:000000000000:acme-endpoint/one/%2F two';
+  const [first, second] = ['one/%2F two', 'second'].map(
+    (id) => [`${endpoint}/acme-domain-validation/${id}`, id] as const,
+  ) as [readonly [string, string], readonly [string, string]];
+  send.mockImplementation((operation) => {
+    if (operation === 'ListAcmeEndpoints') {
+      return Promise.resolve({ AcmeEndpoints: [{ AcmeEndpointArn: endpoint }] });
+    }
+    return operation === 'ListAcmeDomainValidations'
+      ? Promise.resolve({
+          AcmeDomainValidations: [first, second].map(([AcmeDomainValidationArn]) => ({ AcmeDomainValidationArn })),
+        })
+      : new Promise(() => undefined);
+  });
+  const { router } = renderApp(ACM_PATH);
+  fireEvent.click(within(navigation()).getByRole('link', { name: 'ACME domain validations' }));
+  expect(await screen.findByText('Choose an endpoint first.')).toBeInTheDocument();
+  expect(send).not.toHaveBeenCalled();
+
+  for (const [link, heading, path] of [
+    ['Create domain validation', 'Create domain validation', CREATE_ACME_VALIDATION_PATH],
+    [first[1], first[1], acmeValidationPath(first[0])],
+    [second[1], second[1], acmeValidationPath(second[0])],
+  ] as const) {
+    await act(() => router.navigate(`${ACME_VALIDATIONS_PATH}?endpoint=${encodeURIComponent(endpoint)}`));
+    fireEvent.click(await screen.findByRole('link', { name: link }));
+    expect(await screen.findByRole('heading', { name: heading, level: 1 })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(path);
+    expect(crumbs()).toEqual(['EmuForge', 'AWS', 'ACM', 'ACME domain validations', heading]);
+    expect(within(navigation()).getByRole('link', { name: 'ACME domain validations' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    if (path === CREATE_ACME_VALIDATION_PATH) continue;
+    const { arn } = patternParams(ACME_VALIDATION_PATH, path) ?? {};
+    expect([first[0], second[0]]).toContain(arn);
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledWith('DescribeAcmeDomainValidation', { AcmeDomainValidationArn: arn }),
+    );
   }
 });
