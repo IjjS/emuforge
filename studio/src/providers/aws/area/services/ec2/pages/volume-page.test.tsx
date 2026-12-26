@@ -408,9 +408,72 @@ describe('volume detail', () => {
       ['Type', 'gp2'],
       ['Availability Zone', 'us-east-1a'],
       ['State', 'in-use'],
+      ['Encrypted', '-'],
+      ['KMS key', '-'],
+      ['Source snapshot', '-'],
     ]);
     expectAttachment('attached');
     expect(attachmentLink()).toHaveAttribute('href', `/aws/ec2/instances/instance/${TARGET.instanceId}`);
+  });
+
+  it('shows encryption, key, source snapshot and exact tags as returned, and replaces them on a fresh read', async () => {
+    const kmsKeyId = 'arn:aws:kms:us-east-1:000000000000:key/1234abcd-12ab-34cd-56ef-1234567890ab';
+    const full: api.VolumeRead = {
+      found: true,
+      volume: {
+        ...available.volume,
+        encrypted: true,
+        kmsKeyId,
+        snapshotId: 'snap-0a1b2c3d4e5f60718',
+        tags: [
+          { key: 'team', value: 'core' },
+          { key: 'note', value: '' },
+        ],
+      },
+    };
+    vi.mocked(api.getVolume)
+      .mockResolvedValueOnce(full)
+      .mockResolvedValueOnce({ found: true, volume: { ...available.volume, encrypted: false, tags: [] } });
+    open();
+    const values = () =>
+      Object.fromEntries(
+        (page.findKeyValuePairs()?.findItems() ?? []).map((item) => [
+          item.findLabel()?.getElement().textContent,
+          item.findValue()?.getElement().textContent,
+        ]),
+      );
+    const tags = () => within(screen.getByRole('table', { name: 'Tags' }));
+    await waitFor(() =>
+      expect(values()).toMatchObject({
+        Encrypted: 'Yes',
+        'KMS key': kmsKeyId,
+        'Source snapshot': 'snap-0a1b2c3d4e5f60718',
+      }),
+    );
+    expect(
+      tags()
+        .getAllByRole('row')
+        .map((row) => row.textContent),
+    ).toEqual(['KeyValue', 'teamcore', 'noteEmpty value']);
+    expect(tags().queryAllByRole('button')).toHaveLength(0);
+
+    fireEvent.click(button('Refresh'));
+    await waitFor(() => expect(values()).toMatchObject({ Encrypted: 'No', 'KMS key': '-', 'Source snapshot': '-' }));
+    expect(tags().getByText('No tags')).toBeVisible();
+    expect(api.getVolume).toHaveBeenCalledTimes(2);
+  });
+
+  it('says why an in-use volume cannot be attached', async () => {
+    vi.mocked(api.getVolume).mockResolvedValue(attached);
+    open();
+    await waitFor(() => expectVolumeState('in-use'));
+    const attach = button('Attach volume');
+    expect(attach).toHaveAttribute('aria-disabled', 'true');
+    expect(attach).toHaveAccessibleDescription(
+      'Only an available volume can be attached. The state of this volume is in-use.',
+    );
+    fireEvent.click(attach);
+    expect(page.findModal()).toBeNull();
   });
 
   it('links back to volumes for a missing ID', async () => {

@@ -26,6 +26,7 @@ import { VolumeDeleteDialog } from '../components/volume-delete-dialog';
 import { VolumeDetachDialog } from '../components/volume-detach-dialog';
 import { volumeOutage } from '../components/volume-outage';
 import { VolumeOutage } from '../components/volume-read-failure';
+import { VolumeTags } from '../components/volume-tags';
 import { instanceHref, NONE } from '../format';
 import {
   attachVolume,
@@ -60,18 +61,51 @@ const actions = {
   delete: { operation: VOLUME_OPERATIONS.deleteVolume, label: 'Delete volume' },
 };
 
+/** Yes and No as returned; an answer without the field says neither. */
+function encryptedText(encrypted: boolean | undefined): string | undefined {
+  if (encrypted === undefined) return undefined;
+  return encrypted ? 'Yes' : 'No';
+}
+
+/** Why a volume in `state` cannot be attached. */
+function attachReason(state: string | undefined): string {
+  const rule = 'Only an available volume can be attached.';
+  return state === undefined ? rule : `${rule} The state of this volume is ${state}.`;
+}
+
 function Details({ volume }: { volume: Volume }) {
   return (
     <Container header={<Header variant="h2">Volume details</Header>}>
       <KeyValuePairs
         ariaLabel="Volume details"
         columns={3}
+        // Room for a whole volume ID and its copy control: at 390 wide the pairs stand one above the other.
+        minColumnWidth={220}
         items={[
           { label: 'Volume ID', value: <CopyValue label="Volume ID" kind="name" value={volume.id} /> },
           { label: 'Size', value: <ValueText kind="fixed" value={volumeSizeText(volume.size)} none={NONE} /> },
           { label: 'Type', value: <ValueText kind="fixed" value={volume.type} none={NONE} /> },
           { label: 'Availability Zone', value: <ValueText kind="fixed" value={volume.zone} none={NONE} /> },
           { label: 'State', value: <ValueText kind="fixed" value={volume.state} none={NONE} /> },
+          {
+            label: 'Encrypted',
+            value: <ValueText kind="fixed" value={encryptedText(volume.encrypted)} none={NONE} />,
+          },
+          {
+            label: 'KMS key',
+            value: (
+              <CopyValue
+                label="KMS key"
+                kind={volume.kmsKeyId?.startsWith('arn:') ? 'address' : 'name'}
+                value={volume.kmsKeyId}
+                none={NONE}
+              />
+            ),
+          },
+          {
+            label: 'Source snapshot',
+            value: <CopyValue label="Source snapshot" kind="name" value={volume.snapshotId} none={NONE} />,
+          },
         ]}
       />
     </Container>
@@ -262,6 +296,7 @@ function VolumeVisit({
     },
   };
   const settling = tracking !== undefined;
+  const attachBlocked = settling || unavailable.includes('attach');
 
   let content;
   if (outage !== undefined) {
@@ -302,6 +337,7 @@ function VolumeVisit({
             open({ action: 'detach', target });
           }}
         />
+        <VolumeTags tags={volume.tags ?? []} />
       </SpaceBetween>
     );
   }
@@ -322,24 +358,25 @@ function VolumeVisit({
                   onClick={refresh}
                 />
                 {volume !== undefined && (
-                  <>
-                    <Button
-                      disabled={settling || volume.state !== 'available' || unavailable.includes('attach')}
-                      onClick={() => {
-                        open({ action: 'attach' });
-                      }}
-                    >
-                      Attach volume
-                    </Button>
-                    <Button
-                      disabled={settling || unavailable.includes('delete')}
-                      onClick={() => {
-                        open({ action: 'delete' });
-                      }}
-                    >
-                      Delete volume
-                    </Button>
-                  </>
+                  <Button
+                    disabled={attachBlocked || volume.state !== 'available'}
+                    {...(!attachBlocked && { disabledReason: attachReason(volume.state) })}
+                    onClick={() => {
+                      open({ action: 'attach' });
+                    }}
+                  >
+                    Attach volume
+                  </Button>
+                )}
+                {volume !== undefined && (
+                  <Button
+                    disabled={settling || unavailable.includes('delete')}
+                    onClick={() => {
+                      open({ action: 'delete' });
+                    }}
+                  >
+                    Delete volume
+                  </Button>
                 )}
               </SpaceBetween>
             }
