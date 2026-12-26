@@ -1,5 +1,6 @@
 import type { ElasticAddress } from './address-api';
 import { EC2_PATH } from './format';
+import type { InstanceSource } from './instance-source-api';
 
 export const ADDRESSES_PATH = `${EC2_PATH}/addresses`;
 export const ALLOCATE_ADDRESS_PATH = `${ADDRESSES_PATH}/allocate`;
@@ -27,4 +28,23 @@ export function addressName({ allocationId, publicIp }: ElasticAddress): string 
 export function addressIdentity(address: ElasticAddress): string {
   const { allocationId, publicIp } = address;
   return allocationId !== undefined && publicIp !== undefined ? `${publicIp} (${allocationId})` : addressName(address);
+}
+
+/**
+ * The listed allocation that a new association of `instance` displaces: the one the address list binds to that
+ * instance and whose IP the instance reports as its own. `undefined` when the two answers do not agree on one, as for
+ * a public IP that is no Elastic IP or a list that is behind.
+ */
+export function displacedAddress(
+  addresses: readonly ElasticAddress[],
+  { id, publicIp }: InstanceSource,
+): ElasticAddress | undefined {
+  if (publicIp === undefined) return undefined;
+  return addresses.find(
+    (address) =>
+      address.publicIp === publicIp &&
+      address.instanceId === id &&
+      address.associationId !== undefined &&
+      address.allocationId !== undefined,
+  );
 }

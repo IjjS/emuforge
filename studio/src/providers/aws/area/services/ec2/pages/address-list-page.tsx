@@ -33,10 +33,11 @@ import {
   ALLOCATE_ADDRESS_TITLE,
   RELEASE_BLOCKED,
 } from '../address-format';
-import { useAddressChanges, useAddressListing } from '../address-queries';
+import { useAddressChanges, useAddressesReading, useAddressListing } from '../address-queries';
 import { AddressAssociateDialog } from '../components/address-associate-dialog';
 import { AddressDetails } from '../components/address-details';
 import { AddressDisassociateDialog } from '../components/address-disassociate-dialog';
+import { AddressDisplaced } from '../components/address-displaced';
 import { AddressInstanceIp } from '../components/address-instance-ip';
 import { AddressReleaseDialog } from '../components/address-release-dialog';
 import { instanceHref, NONE } from '../format';
@@ -90,6 +91,7 @@ export function AddressListPage({ connection }: ScreenPageProps) {
   const [announcement, announce] = useAnnouncer();
   const { engineOrigin } = connection;
   const listing = useAddressListing(engineOrigin);
+  const reading = useAddressesReading();
   const changes = useAddressChanges(engineOrigin);
   const { items, refresh } = listing;
 
@@ -168,12 +170,22 @@ export function AddressListPage({ connection }: ScreenPageProps) {
     }
   };
 
-  const handleAssociate = (address: ElasticAddress, instanceId: string) => {
+  const handleAssociate = (address: ElasticAddress, instanceId: string, displaced: ElasticAddress | undefined) => {
     const { allocationId } = address;
     if (allocationId === undefined) return;
     void run('associate', (signal) => changes.associate({ allocationId, instanceId }, signal), {
       type: 'success',
-      content: `Associated ${addressName(address)} with ${instanceId}.`,
+      content: (
+        <>
+          {`Associated ${addressName(address)} with ${instanceId}.`}
+          {displaced !== undefined && (
+            <>
+              {' '}
+              <AddressDisplaced endpoint={engineOrigin} displaced={displaced} />
+            </>
+          )}
+        </>
+      ),
     });
   };
 
@@ -340,8 +352,9 @@ export function AddressListPage({ connection }: ScreenPageProps) {
           connection={connection}
           endpoint={engineOrigin}
           address={dialog.address}
-          onConfirm={(instanceId) => {
-            handleAssociate(dialog.address, instanceId);
+          addresses={connected && !reading ? items : undefined}
+          onConfirm={(instanceId, displaced) => {
+            handleAssociate(dialog.address, instanceId, displaced);
           }}
         />
       )}
