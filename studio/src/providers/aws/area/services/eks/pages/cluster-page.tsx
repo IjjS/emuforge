@@ -186,6 +186,8 @@ function ClusterVisit({ connection, name }: { connection: AreaConnection; name: 
                           onUpdateSubmitted={(id) => {
                             if (lasting.current) setSubmittedUpdateId(id);
                           }}
+                          // Its button cannot take focus back while hidden. This region stays through every reread.
+                          focusFallback={current === undefined ? content : undefined}
                         />
                       </div>
                     </SpaceBetween>
