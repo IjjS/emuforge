@@ -2,6 +2,9 @@ import type { ScreenNavigation, ServiceScreen } from '../../screens';
 import { CreateAcmeEndpointPage } from './acme/endpoints/create';
 import { AcmeEndpointPage } from './acme/endpoints/detail';
 import { AcmeEndpointsPage } from './acme/endpoints/list';
+import { CreateAcmeValidationPage } from './acme/validations/create';
+import { AcmeValidationPage } from './acme/validations/detail';
+import { AcmeValidationsPage } from './acme/validations/list';
 import { CertificatePage } from './certificates/detail/detail';
 import { CertificatesPage } from './certificates/inventory/list';
 import { ImportCertificatePage } from './certificates/obtain/import';
@@ -12,7 +15,11 @@ import {
   ACME_ENDPOINT_PATH,
   ACME_ENDPOINTS_PATH,
   ACME_ENDPOINTS_TITLE,
+  ACME_VALIDATION_PATH,
+  ACME_VALIDATIONS_PATH,
+  ACME_VALIDATIONS_TITLE,
   acmeEndpointId,
+  acmeValidationId,
   CERTIFICATE_PATH,
   certificateId,
   certificatePath,
@@ -20,6 +27,8 @@ import {
   CERTIFICATES_TITLE,
   CREATE_ACME_ENDPOINT_PATH,
   CREATE_ACME_ENDPOINT_TITLE,
+  CREATE_ACME_VALIDATION_PATH,
+  CREATE_ACME_VALIDATION_TITLE,
   IMPORT_CERTIFICATE_PATH,
   IMPORT_CERTIFICATE_TITLE,
   REIMPORT_CERTIFICATE_PATH,
@@ -33,6 +42,7 @@ const certificateNavigation: ScreenNavigation = {
   activeHref: CERTIFICATES_PATH,
 };
 const endpointNavigation: ScreenNavigation = { ...certificateNavigation, activeHref: ACME_ENDPOINTS_PATH };
+const validationNavigation: ScreenNavigation = { ...certificateNavigation, activeHref: ACME_VALIDATIONS_PATH };
 
 export const SCREENS: readonly ServiceScreen[] = [
   {
@@ -97,5 +107,29 @@ export const SCREENS: readonly ServiceScreen[] = [
     ],
     navigation: endpointNavigation,
     Page: AcmeEndpointPage,
+  },
+  {
+    paths: [ACME_VALIDATIONS_PATH],
+    title: ACME_VALIDATIONS_TITLE,
+    crumbs: [{ text: ACME_VALIDATIONS_TITLE }],
+    navigation: validationNavigation,
+    Page: AcmeValidationsPage,
+  },
+  {
+    paths: [CREATE_ACME_VALIDATION_PATH],
+    title: CREATE_ACME_VALIDATION_TITLE,
+    crumbs: [{ text: ACME_VALIDATIONS_TITLE, href: ACME_VALIDATIONS_PATH }, { text: CREATE_ACME_VALIDATION_TITLE }],
+    navigation: validationNavigation,
+    Page: CreateAcmeValidationPage,
+  },
+  {
+    paths: [ACME_VALIDATION_PATH],
+    title: ({ arn = '' }) => acmeValidationId(arn),
+    crumbs: ({ arn = '' }) => [
+      { text: ACME_VALIDATIONS_TITLE, href: ACME_VALIDATIONS_PATH },
+      { text: acmeValidationId(arn) },
+    ],
+    navigation: validationNavigation,
+    Page: AcmeValidationPage,
   },
 ];

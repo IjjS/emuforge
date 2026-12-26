@@ -1,0 +1,134 @@
+import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
+import Container from '@cloudscape-design/components/container';
+import ContentLayout from '@cloudscape-design/components/content-layout';
+import Header from '@cloudscape-design/components/header';
+import Link from '@cloudscape-design/components/link';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import Table, { type TableProps } from '@cloudscape-design/components/table';
+
+import type { AreaConnection } from '../../../../components/emulator-line';
+import { NameText } from '../../../../components/name-text';
+import { useShowsResources } from '../../../../components/page-resources';
+import { useFollow } from '../../../../components/use-follow';
+import { ValueText } from '../../../../components/value-text';
+import type { ScreenPageProps } from '../../../../screens';
+import {
+  ACME_VALIDATIONS_TITLE,
+  acmeValidationId,
+  acmeValidationPath,
+  CREATE_ACME_VALIDATION_PATH,
+  CREATE_ACME_VALIDATION_TITLE,
+} from '../../paths';
+import { AcmReadFailure } from '../../shared/read-failure';
+import { TokenPagination } from '../../shared/token-pagination';
+import { useParentEndpoint } from '../shared/parent-endpoint';
+import { ParentField, ParentScope } from '../shared/parent-field';
+import type { ValidationRow } from './api';
+import { useValidationListing } from './queries';
+import { VALIDATION_RESULTS } from './results';
+import { scopedPath, useScopedReceipt } from './scoped-results';
+
+function ValidationLink({ arn }: { arn: string | undefined }) {
+  const follow = useFollow();
+  return arn ? (
+    <Link href={acmeValidationPath(arn)} onFollow={follow}>
+      <NameText name={acmeValidationId(arn)} />
+    </Link>
+  ) : (
+    '-'
+  );
+}
+
+const columns: TableProps.ColumnDefinition<ValidationRow>[] = [
+  { id: 'id', header: 'ID', isRowHeader: true, minWidth: '24ch', cell: ({ arn }) => <ValidationLink arn={arn} /> },
+  {
+    id: 'domain',
+    header: 'Domain name',
+    minWidth: '24ch',
+    cell: ({ domain }) => <ValueText kind="name" value={domain} none="-" />,
+  },
+  { id: 'status', header: 'Status', cell: ({ status }) => <ValueText kind="fixed" value={status} none="-" /> },
+  { id: 'type', header: 'Type', cell: ({ type }) => <ValueText kind="fixed" value={type} none="-" /> },
+  {
+    id: 'endpoint',
+    header: 'ACME endpoint',
+    minWidth: '40ch',
+    cell: ({ endpointArn }) => <ValueText kind="address" value={endpointArn} none="-" />,
+  },
+];
+
+function ValidationTable({ endpointArn, connection }: { endpointArn: string; connection: AreaConnection }) {
+  const listing = useValidationListing(connection.engineOrigin, endpointArn);
+  const { failure } = listing;
+  return (
+    <Table
+      ariaLabels={{ tableLabel: ACME_VALIDATIONS_TITLE }}
+      header={<Header variant="h2">Domain validations</Header>}
+      items={listing.items ?? []}
+      columnDefinitions={columns}
+      wrapLines
+      loading={listing.loading}
+      loadingText="Loading ACME domain validations…"
+      empty={
+        failure === undefined ? (
+          <Box textAlign="center" color="inherit">
+            {listing.pastEnd
+              ? 'No ACME domain validations on this page.'
+              : 'No ACME domain validations for this endpoint.'}
+          </Box>
+        ) : (
+          <AcmReadFailure
+            failure={failure}
+            connection={connection}
+            resource="ACME domain validations"
+            onRetry={listing.refresh}
+          />
+        )
+      }
+      pagination={
+        listing.pagesCount > 1 || listing.openEnd ? (
+          <TokenPagination listing={listing} of="ACME domain validations" />
+        ) : undefined
+      }
+    />
+  );
+}
+
+export function AcmeValidationsPage({ connection }: ScreenPageProps) {
+  useShowsResources('ACME domain validations');
+  const follow = useFollow();
+  const parent = useParentEndpoint(connection.engineOrigin);
+  const chosen = parent.state.kind === 'none' ? '' : parent.state.arn;
+  useScopedReceipt(VALIDATION_RESULTS, chosen);
+
+  return (
+    <ContentLayout
+      header={
+        <Header
+          variant="h1"
+          actions={
+            <SpaceBetween direction="horizontal" size="xs">
+              {/* The endpoint is looked for again first. Its validations are then read from their first page. */}
+              <Button iconName="refresh" ariaLabel="Refresh" disabled={chosen === ''} onClick={parent.refresh} />
+              <Button variant="primary" href={scopedPath(CREATE_ACME_VALIDATION_PATH, chosen)} onFollow={follow}>
+                {CREATE_ACME_VALIDATION_TITLE}
+              </Button>
+            </SpaceBetween>
+          }
+        >
+          {ACME_VALIDATIONS_TITLE}
+        </Header>
+      }
+    >
+      <SpaceBetween size="l">
+        <Container>
+          <ParentField parent={parent} connection={connection} />
+        </Container>
+        <ParentScope parent={parent} connection={connection}>
+          {({ arn }) => <ValidationTable endpointArn={arn} connection={connection} />}
+        </ParentScope>
+      </SpaceBetween>
+    </ContentLayout>
+  );
+}

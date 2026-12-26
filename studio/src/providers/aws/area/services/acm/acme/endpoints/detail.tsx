@@ -18,8 +18,9 @@ import { useShowsResources } from '../../../../components/page-resources';
 import { useFollow } from '../../../../components/use-follow';
 import { ValueText } from '../../../../components/value-text';
 import type { ScreenPageProps } from '../../../../screens';
-import { acmeEndpointId, ACME_ENDPOINTS_PATH } from '../../paths';
+import { acmeEndpointId, ACME_ENDPOINTS_PATH, ACME_VALIDATIONS_PATH } from '../../paths';
 import { AcmReadFailure } from '../../shared/read-failure';
+import { withParentEndpoint } from '../shared/parent-endpoint';
 import { ResourceTags, useResourceTags } from '../shared/tags';
 import { EndpointActions } from './actions';
 import { useAcmeEndpoint } from './queries';
@@ -32,10 +33,18 @@ function algorithmsText(algorithms: readonly string[] | undefined): string {
   return algorithms?.length ? algorithms.join(', ') : 'None set';
 }
 
-function EndpointSummary({ endpoint }: { endpoint: AcmeEndpoint }) {
+function EndpointSummary({ arn, endpoint }: { arn: string; endpoint: AcmeEndpoint }) {
+  const follow = useFollow();
   const authority = endpoint.CertificateAuthority?.PublicCertificateAuthority;
   return (
-    <Container header={<Header variant="h2">Details</Header>}>
+    <Container
+      header={<Header variant="h2">Details</Header>}
+      footer={
+        <Link href={withParentEndpoint(ACME_VALIDATIONS_PATH, arn)} onFollow={follow}>
+          View domain validations
+        </Link>
+      }
+    >
       <KeyValuePairs
         columns={3}
         minColumnWidth={200}
@@ -118,7 +127,7 @@ function EndpointView({ connection, arn }: { connection: AreaConnection; arn: st
     >
       <SpaceBetween size="l">
         {endpoint !== undefined ? (
-          <EndpointSummary endpoint={endpoint} />
+          <EndpointSummary arn={arn} endpoint={endpoint} />
         ) : (
           <Container>
             {missing ? (
