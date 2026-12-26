@@ -77,3 +77,19 @@ export function VolumeFieldFailure({
     </Box>
   );
 }
+
+/** What a field says once a fresh read no longer holds what was chosen in it before the connection was lost. */
+// eslint-disable-next-line react-refresh/only-export-components -- the words of a field stand with its other states
+export function previousChoiceMissing(thing: string): string {
+  return `The previous ${thing} is no longer available.`;
+}
+
+/** Says that a choice made before the connection was lost is being looked for. */
+export function PreviousChoiceCheck({ thing, checking }: { thing: string; checking: boolean }) {
+  if (!checking) return null;
+  return (
+    <div role="status">
+      <StatusIndicator type="loading">Checking the previous {thing}</StatusIndicator>
+    </div>
+  );
+}
