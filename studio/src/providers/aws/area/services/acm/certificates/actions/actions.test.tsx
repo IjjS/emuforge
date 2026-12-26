@@ -615,6 +615,78 @@ describe('the validation email', () => {
     expect(await reason()).toBeUndefined();
   });
 
+  const note = async () => (await field(DOMAIN)).findConstraint()?.getElement().textContent;
+  const selectTrigger = async (label: string) =>
+    present((await field(label)).findControl()?.findSelect(), `${label} select`)
+      .findTrigger()
+      .getElement();
+
+  it.each(['chosen by hand', 'preselected'])(
+    'shows a carried destination %s beside the domain the new name has now',
+    async (origin) => {
+      const start = origin === 'preselected' ? 'example.test' : 'one.example.test';
+      describeRequest.mockResolvedValue(pendingEmail(email('one.example.test', start), email('two.example.test')));
+      await openPage();
+      await choose('resend');
+      await pick(NAME, 'one.example.test');
+      expect(await note()).toBe(`Send ${start} as the validation domain.`);
+      if (origin === 'chosen by hand') await pick(DOMAIN, 'example.test');
+
+      await pick(NAME, 'two.example.test');
+      expect(await chosen()).toBe('example.test');
+      expect(await note()).toBe(
+        'Send example.test as the validation domain. ' +
+          'The current validation domain of two.example.test is two.example.test.',
+      );
+
+      await pick(DOMAIN, 'two.example.test');
+      expect(await note()).toBe('Send two.example.test as the validation domain.');
+    },
+  );
+
+  it.each(['chosen by hand', 'preselected'])(
+    'names a destination %s that the new name excludes, and why',
+    async (origin) => {
+      const start = origin === 'preselected' ? 'example.test' : 'one.example.test';
+      describeRequest.mockResolvedValue(pendingEmail(email('one.example.test', start), email('three.other.test')));
+      await openPage();
+      await choose('resend');
+      await pick(NAME, 'one.example.test');
+      if (origin === 'chosen by hand') await pick(DOMAIN, 'example.test');
+
+      await pick(NAME, 'three.other.test');
+      expect(await chosen()).toBe('Choose a validation domain');
+      expect(await note()).toBeUndefined();
+      expect(await reason()).toContain(
+        'example.test cannot validate three.other.test: it is neither that name nor a parent domain of it. ' +
+          'Choose a validation domain for three.other.test.',
+      );
+
+      await pick(DOMAIN, 'other.test');
+      expect(await reason()).toBeUndefined();
+    },
+  );
+
+  it('focuses the first select that is not filled in on every submission', async () => {
+    describeRequest.mockResolvedValue(pendingEmail(email('one.example.test'), email('three.other.test')));
+    await openPage();
+    await choose('resend');
+    for (const label of [NAME, DOMAIN]) {
+      if (label === DOMAIN) {
+        await pick(NAME, 'one.example.test');
+        await pick(NAME, 'three.other.test');
+      }
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const submit = await button('Resend email');
+        submit.focus();
+        expect(submit).toHaveFocus();
+        fireEvent.click(submit);
+        expect(await selectTrigger(label)).toHaveFocus();
+      }
+    }
+    expect(requests.ResendValidationEmail).not.toHaveBeenCalled();
+  });
+
   it('claims no delivery after a refusal', async () => {
     const resend = write('resend');
     requests.ResendValidationEmail.mockRejectedValue(refusal(400, 'InvalidStateException', 'Still in progress'));
