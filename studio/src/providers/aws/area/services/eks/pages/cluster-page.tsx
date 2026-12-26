@@ -5,6 +5,7 @@ import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Tabs from '@cloudscape-design/components/tabs';
 import { useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { nameIdentity } from '../../../components/name-identity';
@@ -67,6 +68,7 @@ function ClusterVisit({ connection, name }: { connection: AreaConnection; name: 
   if (read.value?.found === false && latest !== undefined) setLatest(undefined);
   const known = current ?? latest;
   const registered = known !== undefined && isRegisteredCluster(known);
+  const managed = known !== undefined && !registered;
 
   function handleRemoved(request: 'Deletion' | 'Deregistration') {
     if (!lasting.current) return;
@@ -121,21 +123,21 @@ function ClusterVisit({ connection, name }: { connection: AreaConnection; name: 
                 setRefreshes((count) => count + 1);
               }}
             />
-            {known !== undefined &&
-              (registered ? (
-                <DeregisterCluster
-                  connection={connection}
-                  name={name}
-                  onAccepted={() => handleRemoved('Deregistration')}
-                />
-              ) : (
-                <>
-                  <DeleteCluster connection={connection} name={name} onAccepted={() => handleRemoved('Deletion')} />
-                  <Button href={editClusterPath(name)} onFollow={follow}>
-                    {EDIT_CLUSTER_TITLE}
-                  </Button>
-                </>
-              ))}
+            {registered && (
+              <DeregisterCluster
+                connection={connection}
+                name={name}
+                onAccepted={() => handleRemoved('Deregistration')}
+              />
+            )}
+            {managed && (
+              <DeleteCluster connection={connection} name={name} onAccepted={() => handleRemoved('Deletion')} />
+            )}
+            {managed && (
+              <Button href={editClusterPath(name)} onFollow={follow}>
+                {EDIT_CLUSTER_TITLE}
+              </Button>
+            )}
           </SpaceBetween>
         }
       >
@@ -147,15 +149,15 @@ function ClusterVisit({ connection, name }: { connection: AreaConnection; name: 
             <ActivationReceipt
               receipt={receipt}
               onDismiss={() => {
-                clearReceipt();
-                // The button goes with the details, so its focus moves to what is left.
+                // The dialog gives focus back to a button that goes too. What is left takes it after that.
+                flushSync(clearReceipt);
                 content.current?.focus();
               }}
             />
           )}
           {overview}
           {registered && <ClusterTagsSection {...shared} cluster={known} />}
-          {known !== undefined && !registered && (
+          {managed && (
             <Tabs
               ariaLabel="Cluster sections"
               activeTabId={tab}

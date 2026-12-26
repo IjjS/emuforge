@@ -9,6 +9,7 @@ import { CopyValue } from '../../../components/copy-value';
 import { DateText, NONE } from '../activity/parts';
 import type { ClusterRecord } from '../requests/clusters';
 import type { RegisteredCluster } from '../requests/readings';
+import { DETAIL_COLUMNS } from './columns';
 import { ClusterStatusText, FixedText } from './values';
 
 /** What identifies a managed cluster, and where it stands. */
@@ -17,8 +18,7 @@ export function ManagedOverview({ cluster }: { cluster: ClusterRecord }) {
   return (
     <Container header={<Header variant="h2">Overview</Header>}>
       <KeyValuePairs
-        columns={4}
-        minColumnWidth={200}
+        {...DETAIL_COLUMNS}
         items={[
           { label: 'Status', value: <ClusterStatusText status={cluster.status} /> },
           { label: 'Kubernetes version', value: <FixedText value={cluster.version} /> },
@@ -74,8 +74,7 @@ export function RegistrationOverview({ cluster }: { cluster: RegisteredCluster }
       }
     >
       <KeyValuePairs
-        columns={3}
-        minColumnWidth={200}
+        {...DETAIL_COLUMNS}
         items={[
           { label: 'Status', value: <ClusterStatusText status={cluster.status} /> },
           { label: 'Provider', value: <FixedText value={provider} /> },

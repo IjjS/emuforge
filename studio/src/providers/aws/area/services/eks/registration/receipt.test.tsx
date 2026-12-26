@@ -239,6 +239,13 @@ async function fill() {
 }
 const discardDialog = () => screen.findByRole('dialog', { name: 'Discard what you entered?' });
 
+function askToDismiss() {
+  // A press focuses the button, which the dialog gives focus back to.
+  button('Dismiss activation details').focus();
+  press('Dismiss activation details');
+  return screen.findByRole('dialog', { name: 'Dismiss activation details?' });
+}
+
 const receiptShown = () => screen.queryByRole('heading', { name: 'Activation details' }) !== null;
 const secretsShown = () => [ID, CODE].map((value) => document.body.innerHTML.includes(value));
 const HIDDEN = [false, false];
@@ -481,11 +488,40 @@ describe('the one-time receipt', () => {
     }
   });
 
-  it('is gone for good once dismissed, with focus left on the page', async () => {
+  it.each(['Cancel', 'Close dialog'])(
+    'stays as it was, shown or hidden, when the dismissal ends with %s',
+    async (end) => {
+      await register();
+      await screen.findByRole('heading', { name: 'Registration' });
+      for (const [reveal, secrets] of [
+        [undefined, HIDDEN],
+        ['Show activation details', SHOWN],
+      ] as const) {
+        if (reveal !== undefined) press(reveal);
+        const dialog = await askToDismiss();
+        expect(dialog).toHaveTextContent('The activation code cannot be shown again after this.');
+        expect(secretsShown()).toEqual(secrets);
+        fireEvent.click(within(dialog).getByRole('button', { name: end }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(button('Dismiss activation details')).toHaveFocus();
+        expect(receiptShown()).toBe(true);
+        expect(secretsShown()).toEqual(secrets);
+      }
+      press('Hide activation details');
+      expect(secretsShown()).toEqual(HIDDEN);
+      press('Show activation details');
+      expect(secretsShown()).toEqual(SHOWN);
+    },
+  );
+
+  it('is gone for good once its dismissal is confirmed, with focus left on the page', async () => {
     await register();
     await screen.findByRole('heading', { name: 'Registration' });
     press('Show activation details');
-    press('Dismiss activation details');
+    const dialog = await askToDismiss();
+    expect(receiptShown()).toBe(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(receiptShown()).toBe(false);
     expect(secretsShown()).toEqual(HIDDEN);
     expect(screen.getByRole('group', { name: `Cluster ${NAME}` })).toHaveFocus();

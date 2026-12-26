@@ -9,12 +9,13 @@ import { ValueText } from '../../../components/value-text';
 import { NONE } from '../activity/parts';
 import type { ClusterRecord } from '../requests/clusters';
 import { autoModeSwitches } from '../requests/readings';
+import { DETAIL_COLUMNS } from './columns';
 import { FixedText, ListText, SwitchText } from './values';
 
 function Settings({ title, items }: { title: string; items: KeyValuePairsProps.Item[] }) {
   return (
     <Container header={<Header variant="h2">{title}</Header>}>
-      <KeyValuePairs columns={4} minColumnWidth={200} items={items} />
+      <KeyValuePairs {...DETAIL_COLUMNS} items={items} />
     </Container>
   );
 }
