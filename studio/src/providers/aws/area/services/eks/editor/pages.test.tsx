@@ -15,6 +15,7 @@ import { AreaRootContext } from '../../../area-root';
 import { HandOverNoteContext, PageFlashContext, usePageFlash } from '../../../components/page-flash';
 import { useAreaFlash } from '../../../components/use-area-flash';
 import { patternParams } from '../../../screen-paths';
+import { EMULATOR_DEFAULT } from '../choices/fixed';
 import {
   CLUSTER_PATH,
   clusterPath,
@@ -302,6 +303,16 @@ function fill(name: string, value: string) {
 }
 const check = (name: RegExp) => fireEvent.click(screen.getByRole('checkbox', { name }));
 
+const SETTINGS = 'Access, logs, protection and remote networks';
+const COMPUTE = 'Compute and control plane components';
+const LABELS = 'Outpost placement, secrets encryption and tags';
+const GROUPS = [SETTINGS, COMPUTE, LABELS];
+const openGroups = () => GROUPS.filter((name) => button(name).getAttribute('aria-expanded') === 'true');
+function expand(...names: string[]) {
+  for (const name of names) press(name);
+  expect(openGroups()).toEqual(expect.arrayContaining(names));
+}
+
 const REQUIRED = {
   name: 'web',
   roleArn: roleArn('eks-role'),
@@ -343,6 +354,7 @@ describe('a new cluster', () => {
   it('shows the errors of every section, each at its field, and sends nothing', async () => {
     open(CREATE_CLUSTER_PATH);
     await fillRequired();
+    expand(...GROUPS);
     press('Add node pool');
     press('Add node network');
     type('Terminated pod threshold', '1.5');
@@ -376,6 +388,7 @@ describe('a new cluster', () => {
     await waitFor(() => expect(screen.queryByText('Loading version details')).not.toBeInTheDocument());
     await choose('Support type', 'STANDARD');
     await choose('Control plane scaling tier', 'tier-xl');
+    expand(...GROUPS);
     await choose('Authentication mode', 'API');
     await choose('Creator administrator access', 'false');
     pick('Logging', 'choose');
@@ -477,6 +490,7 @@ describe('a new cluster', () => {
     await choose('Private access', 'true');
     await choose('Public access CIDRs', 'list');
     press('Remove public access CIDR 1');
+    expand(SETTINGS, COMPUTE);
     pick('Logging', 'choose');
     await choose('Zonal shift', 'false');
     await choose('Deletion protection', 'false');
@@ -509,6 +523,7 @@ describe('a new cluster', () => {
   it('sends the managed Gateway API definitions without any Auto Mode switch', async () => {
     open(CREATE_CLUSTER_PATH);
     await fillRequired();
+    expand(COMPUTE);
     pick('Managed Gateway API definitions', 'true');
     press('Create cluster');
     await waitFor(() => expect(address()).toBe(clusterPath('web')));
@@ -521,11 +536,90 @@ describe('a new cluster', () => {
   });
 });
 
+describe('the optional groups of a new cluster', () => {
+  /** What each group keeps out of reach while it is closed. Cloudscape sets the property alone. */
+  const isReachable = (element: HTMLElement) => {
+    for (let at: HTMLElement | null = element; at; at = at.parentElement) if (at.inert) return false;
+    return true;
+  };
+
+  it('start closed below the name, role, networking and version, under names without an optional mark', () => {
+    open(CREATE_CLUSTER_PATH);
+    expect(openGroups()).toEqual([]);
+    for (const name of GROUPS) expect(screen.getByRole('heading', { level: 2, name })).toBeInTheDocument();
+    for (const label of ['Cluster name', 'Cluster role', 'VPC', 'Subnets', 'Kubernetes version', 'Support type']) {
+      expect(isReachable(field(label).getElement())).toBe(true);
+    }
+    for (const label of ['Authentication mode', 'Zonal shift', 'Auto Mode', 'Event TTL', 'KMS key']) {
+      expect(isReachable(field(label).getElement())).toBe(false);
+    }
+    expand(COMPUTE);
+    expect(openGroups()).toEqual([COMPUTE]);
+    expect(isReachable(field('Event TTL').getElement())).toBe(true);
+    press(COMPUTE);
+    expect(openGroups()).toEqual([]);
+  });
+
+  it.each<[string, string, () => unknown, () => unknown]>([
+    [
+      'an access setting',
+      SETTINGS,
+      () => choose('Authentication mode', 'API'),
+      () => choose('Authentication mode', EMULATOR_DEFAULT.value),
+    ],
+    ['a remote network', SETTINGS, () => press('Add pod network'), () => press('Remove pod network 1')],
+    ['a compute setting', COMPUTE, () => pick('Auto Mode', 'off'), () => pick('Auto Mode', EMULATOR_DEFAULT.value)],
+    ['a control plane setting', COMPUTE, () => type('Event TTL', '2h'), () => type('Event TTL', '')],
+    ['a placement', LABELS, () => check(/^Place the control plane/), () => check(/^Place the control plane/)],
+    ['a tag', LABELS, () => press('Add tag'), () => press('Remove tag 1')],
+  ])('stay open while they hold %s, and can close once it is taken back', async (_, name, change, takeBack) => {
+    open(CREATE_CLUSTER_PATH);
+    expand(name);
+    await change();
+    press(name);
+    expect(openGroups()).toEqual([name]);
+    await takeBack();
+    expect(openGroups()).toEqual([name]);
+    press(name);
+    expect(openGroups()).toEqual([]);
+  });
+
+  it('keep a chosen key in view', async () => {
+    open(CREATE_CLUSTER_PATH);
+    expand(LABELS);
+    await choose('KMS key', KEY);
+    press(LABELS);
+    expect(openGroups()).toEqual([LABELS]);
+  });
+
+  it('take focus to the first error inside, and keep it there once the error is corrected', async () => {
+    open(CREATE_CLUSTER_PATH);
+    await fillRequired();
+    expand(LABELS);
+    press('Add tag');
+    press(LABELS);
+    press('Create cluster');
+    const key = inside('Key').findInput()?.findNativeInput().getElement() as HTMLInputElement;
+    expect(openGroups()).toEqual([LABELS]);
+    expect(isReachable(key)).toBe(true);
+    expect(key).toHaveFocus();
+    expect(errorOf('Key')).toBeTruthy();
+
+    type('Key', 'team');
+    expect(errorOf('Key')).toBeUndefined();
+    expect(key).toHaveFocus();
+    press('Create cluster');
+    await waitFor(() => expect(address()).toBe(clusterPath('web')));
+    expect(sent('CreateCluster')).toStrictEqual([{ ...REQUIRED, tags: { team: '' } }]);
+  });
+});
+
 describe('Cancel', () => {
   it('leaves at once when nothing differs, also after a value was typed and removed', () => {
     open(CREATE_CLUSTER_PATH);
     type('Cluster name', 'web');
     type('Cluster name', '');
+    expand(LABELS);
     press('Add tag');
     press('Remove tag 1');
     press('Cancel');
@@ -543,6 +637,7 @@ describe('Cancel', () => {
     ['tag row', () => press('Add tag')],
   ])('asks before it discards a change of the %s', async (_section, change) => {
     open(CREATE_CLUSTER_PATH);
+    expand(...GROUPS);
     await change();
     press('Cancel');
     const dialog = await discardDialog();
@@ -970,6 +1065,7 @@ describe('a choice that could not be read', () => {
     ['ListKeys', 'KMS key', KEY, () => undefined],
   ])('%s fails in its own field, and Retry reads it again', async (operation, label, value, prepare) => {
     open(CREATE_CLUSTER_PATH);
+    expand(...GROUPS);
     await prepare();
     answering(operation, async () => {
       throw new RequestError(failureOf(operation));

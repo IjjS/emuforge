@@ -10,16 +10,19 @@ import { useNavigate } from 'react-router';
 import { DiscardDialog } from '../../../components/discard-dialog';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { WriteRefusal } from '../activity/write-dialog';
+import { computeModel } from '../compute/compute-model';
 import { ComputeSection } from '../compute/compute-section';
+import { controlPlaneModel } from '../compute/control-plane-model';
 import { ControlPlaneSection } from '../compute/control-plane-section';
 import type { EditorSubject } from '../contracts';
 import { CreationKeySection } from '../labels/creation-key-section';
 import { CreationTagsSection } from '../labels/creation-tags-section';
+import { encryptionModel, placementModel, tagsModel } from '../labels/models';
 import { PlacementSection } from '../labels/placement-section';
 import { unavailableReason } from '../labels/unavailable-reason';
 import { IdentityFields, NetworkFields } from '../network/fields';
 import type { EksWrite } from '../queries';
-import { SettingsSection } from '../settings';
+import { OptionalSettings, optionalSettingsChanged, SettingsSection, VersionFields } from '../settings';
 import { ConfirmChanges } from './confirm-changes';
 import { focusFirstError } from './focus-first-error';
 import {
@@ -33,6 +36,7 @@ import {
   type EditorDraft,
   type SectionKey,
 } from './model';
+import { OptionalGroup } from './optional-group';
 
 const WORDS = {
   create: { action: 'Create cluster', pending: 'Requesting the cluster', failed: 'Could not create the cluster.' },
@@ -150,15 +154,48 @@ export function ClusterForm({ connection, subject, write, leaveTo, onSend }: Clu
                 <Container header={<Header variant="h2">Networking</Header>}>
                   <NetworkFields {...section('network')} />
                 </Container>
-                <SettingsSection {...section('settings')} />
-                <ComputeSection {...section('compute')} />
-                <ControlPlaneSection {...section('controlPlane')} />
-                {creating && (
-                  <>
-                    <PlacementSection {...section('placement')} />
-                    <CreationKeySection {...section('encryption')} />
-                    <CreationTagsSection {...section('tags')} />
-                  </>
+                {creating ? (
+                  <SpaceBetween size="l">
+                    <VersionFields {...section('settings')} />
+                    <OptionalGroup
+                      title="Access, logs, protection and remote networks"
+                      held={optionalSettingsChanged(start.settings, draft.settings)}
+                    >
+                      <OptionalSettings {...section('settings')} />
+                    </OptionalGroup>
+                    <OptionalGroup
+                      title="Compute and control plane components"
+                      held={
+                        computeModel.isChanged(start.compute, draft.compute) ||
+                        controlPlaneModel.isChanged(start.controlPlane, draft.controlPlane)
+                      }
+                    >
+                      <SpaceBetween size="l">
+                        <ComputeSection {...section('compute')} />
+                        <ControlPlaneSection {...section('controlPlane')} />
+                      </SpaceBetween>
+                    </OptionalGroup>
+                    <OptionalGroup
+                      title="Outpost placement, secrets encryption and tags"
+                      held={
+                        placementModel.isChanged(start.placement, draft.placement) ||
+                        encryptionModel.isChanged(start.encryption, draft.encryption) ||
+                        tagsModel.isChanged(start.tags, draft.tags)
+                      }
+                    >
+                      <SpaceBetween size="l">
+                        <PlacementSection {...section('placement')} />
+                        <CreationKeySection {...section('encryption')} />
+                        <CreationTagsSection {...section('tags')} />
+                      </SpaceBetween>
+                    </OptionalGroup>
+                  </SpaceBetween>
+                ) : (
+                  <SpaceBetween size="l">
+                    <SettingsSection {...section('settings')} />
+                    <ComputeSection {...section('compute')} />
+                    <ControlPlaneSection {...section('controlPlane')} />
+                  </SpaceBetween>
                 )}
               </SpaceBetween>
             </div>
