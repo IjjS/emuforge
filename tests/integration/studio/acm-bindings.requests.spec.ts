@@ -65,6 +65,24 @@ test('studio.acm-request-role-denied', async ({ ctx, studio }) => {
   g.wire('CreateAcmeExternalAccountBinding', input);
   expect((await g.acm.listAcmeExternalAccountBindings({ AcmeEndpointArn })).ExternalAccountBindings ?? []).toEqual([]);
 });
+async function matchingCredentials(g: Fixture, arn: string) {
+  const ref = await g.acm.getAcmeExternalAccountBindingCredentials({ AcmeExternalAccountBindingArn: arn });
+  const id = secret(ref.KeyId!),
+    mac = secret(ref.MacKey!);
+  const result = await g.call('getAcmeExternalAccountBindingCredentials', arn);
+  const keyId = secret(result.keyId),
+    macKey = secret(result.macKey);
+  expect(!!id && !!mac && keyId === id && macKey === mac).toBe(true);
+}
+async function refusedCredentials(g: Fixture, arn: string) {
+  const input = { AcmeExternalAccountBindingArn: arn };
+  const failure = await g.denial(
+    'GetAcmeExternalAccountBindingCredentials',
+    g.acm.getAcmeExternalAccountBindingCredentials(input),
+    g.call('getAcmeExternalAccountBindingCredentials', input.AcmeExternalAccountBindingArn),
+  );
+  expect('macKey' in failure || 'keyId' in failure).toBe(false);
+}
 test('studio.acm-request-binding-detail', async ({ ctx }) => {
   const g = await setup(ctx);
   const parent = await g.endpoint(),
@@ -76,7 +94,13 @@ test('studio.acm-request-binding-detail', async ({ ctx }) => {
       actual = await g.call('describeAcmeExternalAccountBinding', arn);
     expect(actual).toEqual({ found: true, binding });
     expect(!!actual.binding.RevokedAt).toBe(arn === revoked);
-    if (arn === used) expect(binding.LastUsedAt).toBeTruthy();
+    if (arn === used) {
+      expect(binding.LastUsedAt).toBeTruthy();
+      await matchingCredentials(g, arn);
+    } else {
+      await refusedCredentials(g, arn);
+    }
+    g.wire('GetAcmeExternalAccountBindingCredentials', { AcmeExternalAccountBindingArn: arn });
   }
 });
 test('studio.acm-request-missing-binding', async ({ ctx, studio }) => {
@@ -89,22 +113,13 @@ test('studio.acm-request-missing-binding', async ({ ctx, studio }) => {
 test('studio.acm-request-credentials', async ({ ctx, studio }) => {
   const g = await setup(ctx, studio);
   const arn = await g.binding(await g.endpoint());
-  const ref = await g.acm.getAcmeExternalAccountBindingCredentials({ AcmeExternalAccountBindingArn: arn });
-  const id = secret(ref.KeyId!),
-    mac = secret(ref.MacKey!);
-  const result = await g.call('getAcmeExternalAccountBindingCredentials', arn);
-  expect(!!id && !!mac && secret(result.keyId) === id && secret(result.macKey) === mac).toBe(true);
+  await matchingCredentials(g, arn);
 });
 test('studio.acm-request-revoked-credentials', async ({ ctx, studio }) => {
   const g = await setup(ctx, studio);
   const input = { AcmeExternalAccountBindingArn: await g.binding(await g.endpoint()) };
   await g.acm.revokeAcmeExternalAccountBinding(input);
-  const failure = await g.denial(
-    'GetAcmeExternalAccountBindingCredentials',
-    g.acm.getAcmeExternalAccountBindingCredentials(input),
-    g.call('getAcmeExternalAccountBindingCredentials', input.AcmeExternalAccountBindingArn),
-  );
-  expect('macKey' in failure || 'keyId' in failure).toBe(false);
+  await refusedCredentials(g, input.AcmeExternalAccountBindingArn);
 });
 test('studio.acm-request-revoke-binding', async ({ ctx, studio }) => {
   const g = await setup(ctx, studio);
