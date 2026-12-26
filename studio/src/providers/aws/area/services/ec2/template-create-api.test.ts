@@ -39,7 +39,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** The members of the request for `template`, without what every such request carries. */
+/** The members of the request for `template` beyond its name and image; those of the data are under `data.`. */
 async function requestOf(template: Omit<NewLaunchTemplate, 'name' | 'imageId'>): Promise<Record<string, string>> {
   answer('CreateLaunchTemplate', CREATED);
   await expect(createLaunchTemplate(endpoint, { name: 'web', imageId: 'ami-1', ...template }, signal)).resolves.toEqual(
@@ -56,7 +56,7 @@ async function requestOf(template: Omit<NewLaunchTemplate, 'name' | 'imageId'>):
   return Object.fromEntries(
     Object.entries(request)
       .filter(([key]) => !['Action', 'Version', 'LaunchTemplateName', 'LaunchTemplateData.ImageId'].includes(key))
-      .map(([key, value]) => [key.replace('LaunchTemplateData.', ''), value]),
+      .map(([key, value]) => [key.replace('LaunchTemplateData.', 'data.'), value]),
   );
 }
 
@@ -71,18 +71,18 @@ it('sends groups, zone and tenancy of the default network', async () => {
   await expect(
     requestOf({ securityGroupIds: ['sg-1', 'sg-2'], zone: 'us-east-1b', tenancy: 'dedicated' }),
   ).resolves.toEqual({
-    'SecurityGroupId.1': 'sg-1',
-    'SecurityGroupId.2': 'sg-2',
-    'Placement.AvailabilityZone': 'us-east-1b',
-    'Placement.Tenancy': 'dedicated',
+    'data.SecurityGroupId.1': 'sg-1',
+    'data.SecurityGroupId.2': 'sg-2',
+    'data.Placement.AvailabilityZone': 'us-east-1b',
+    'data.Placement.Tenancy': 'dedicated',
   });
 });
 
 it('sends one primary interface in place of the default network, with the public IP only when it is false', async () => {
   const stale = { securityGroupIds: ['sg-old'], zone: 'us-east-1a' };
   await expect(requestOf({ ...stale, networkInterface: { subnetId: 'subnet-1' } })).resolves.toEqual({
-    'NetworkInterface.1.DeviceIndex': '0',
-    'NetworkInterface.1.SubnetId': 'subnet-1',
+    'data.NetworkInterface.1.DeviceIndex': '0',
+    'data.NetworkInterface.1.SubnetId': 'subnet-1',
   });
   await expect(
     requestOf({
@@ -90,12 +90,12 @@ it('sends one primary interface in place of the default network, with the public
       tenancy: 'default',
     }),
   ).resolves.toEqual({
-    'NetworkInterface.1.DeviceIndex': '0',
-    'NetworkInterface.1.SubnetId': 'subnet-1',
-    'NetworkInterface.1.SecurityGroupId.1': 'sg-1',
-    'NetworkInterface.1.SecurityGroupId.2': 'sg-2',
-    'NetworkInterface.1.AssociatePublicIpAddress': 'false',
-    'Placement.Tenancy': 'default',
+    'data.NetworkInterface.1.DeviceIndex': '0',
+    'data.NetworkInterface.1.SubnetId': 'subnet-1',
+    'data.NetworkInterface.1.SecurityGroupId.1': 'sg-1',
+    'data.NetworkInterface.1.SecurityGroupId.2': 'sg-2',
+    'data.NetworkInterface.1.AssociatePublicIpAddress': 'false',
+    'data.Placement.Tenancy': 'default',
   });
 });
 
@@ -110,8 +110,8 @@ it('encodes user data once as UTF-8 and sends each set of tags to its own target
     ],
     volumeTags: [{ key: 'disk', value: 'root' }],
   });
-  const { UserData = '', ...rest } = request;
-  expect(new TextDecoder().decode(Uint8Array.from(atob(UserData), (each) => each.charCodeAt(0)))).toBe(
+  const { 'data.UserData': userData = '', ...rest } = request;
+  expect(new TextDecoder().decode(Uint8Array.from(atob(userData), (each) => each.charCodeAt(0)))).toBe(
     'echo "안녕 ✓"\n',
   );
   expect(rest).toEqual({
@@ -119,7 +119,14 @@ it('encodes user data once as UTF-8 and sends each set of tags to its own target
     'TagSpecification.1.ResourceType': 'launch-template',
     'TagSpecification.1.Tag.1.Key': 'team',
     'TagSpecification.1.Tag.1.Value': 'web',
-    'TagSpecification.1.ResourceType.instance': undefined,
+    'data.TagSpecification.1.ResourceType': 'instance',
+    'data.TagSpecification.1.Tag.1.Key': 'Name',
+    'data.TagSpecification.1.Tag.1.Value': '',
+    'data.TagSpecification.1.Tag.2.Key': 'env',
+    'data.TagSpecification.1.Tag.2.Value': 'dev',
+    'data.TagSpecification.2.ResourceType': 'volume',
+    'data.TagSpecification.2.Tag.1.Key': 'disk',
+    'data.TagSpecification.2.Tag.1.Value': 'root',
   });
 });
 
@@ -146,25 +153,25 @@ it('sends every other setting in its own structure, explicit false included', as
       capacityReservationPreference: 'none',
     }),
   ).resolves.toEqual({
-    InstanceType: 't3.micro',
-    KeyName: 'deploy',
-    'IamInstanceProfile.Name': 'app',
-    DisableApiTermination: 'false',
-    DisableApiStop: 'false',
-    InstanceInitiatedShutdownBehavior: 'stop',
-    'Monitoring.Enabled': 'false',
-    EbsOptimized: 'false',
-    'MetadataOptions.HttpTokens': 'required',
-    'MetadataOptions.HttpPutResponseHopLimit': '3',
-    'MetadataOptions.InstanceMetadataTags': 'enabled',
-    'CreditSpecification.CpuCredits': 'standard',
-    'CpuOptions.CoreCount': '1',
-    'CpuOptions.ThreadsPerCore': '2',
-    'InstanceMarketOptions.MarketType': 'spot',
-    'EnclaveOptions.Enabled': 'true',
-    'MaintenanceOptions.AutoRecovery': 'disabled',
-    'PrivateDnsNameOptions.HostnameType': 'resource-name',
-    'CapacityReservationSpecification.CapacityReservationPreference': 'none',
+    'data.InstanceType': 't3.micro',
+    'data.KeyName': 'deploy',
+    'data.IamInstanceProfile.Name': 'app',
+    'data.DisableApiTermination': 'false',
+    'data.DisableApiStop': 'false',
+    'data.InstanceInitiatedShutdownBehavior': 'stop',
+    'data.Monitoring.Enabled': 'false',
+    'data.EbsOptimized': 'false',
+    'data.MetadataOptions.HttpTokens': 'required',
+    'data.MetadataOptions.HttpPutResponseHopLimit': '3',
+    'data.MetadataOptions.InstanceMetadataTags': 'enabled',
+    'data.CreditSpecification.CpuCredits': 'standard',
+    'data.CpuOptions.CoreCount': '1',
+    'data.CpuOptions.ThreadsPerCore': '2',
+    'data.InstanceMarketOptions.MarketType': 'spot',
+    'data.EnclaveOptions.Enabled': 'true',
+    'data.MaintenanceOptions.AutoRecovery': 'disabled',
+    'data.PrivateDnsNameOptions.HostnameType': 'resource-name',
+    'data.CapacityReservationSpecification.CapacityReservationPreference': 'none',
   });
 });
 

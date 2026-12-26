@@ -49,8 +49,6 @@ import { CREATE_TEMPLATE_TITLE, TEMPLATES_PATH, TEMPLATES_WORD } from '../templa
 
 const CREATING = 'Creating launch template';
 const NO_TYPES: ReadonlySet<string> = new Set();
-// Keys that begin with "aws:" are reserved for the service.
-const TAG_RULES = { awsPrefix: true };
 
 function warningItem({ code, message }: TemplateWarning): FlashItem {
   return {
@@ -122,9 +120,9 @@ export function CreateTemplatePage({ connection }: ScreenPageProps) {
 
   const found = templateErrors(form);
   const errors = tried ? found : {};
-  const templateTags = checkTagRows(form.templateTags, undefined, TAG_RULES);
-  const instanceTags = checkTagRows(form.instanceTags, undefined, TAG_RULES);
-  const volumeTags = checkTagRows(form.volumeTags, undefined, TAG_RULES);
+  const templateTags = checkTagRows(form.templateTags);
+  const instanceTags = checkTagRows(form.instanceTags);
+  const volumeTags = checkTagRows(form.volumeTags);
 
   /** Focuses the first field, in the page's order, that a check refused; whether there was one. */
   const focusInvalid = (): boolean => {
