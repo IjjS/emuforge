@@ -41,6 +41,13 @@ describe("RDS's screens", () => {
     }
   });
 
+  it('the DB snapshots at their entry, which is active', () => {
+    const path = '/aws/rds/db-snapshots';
+    expect(title(path)).toBe('DB snapshots');
+    expect(crumbs(path)).toEqual([{ text: 'DB snapshots' }]);
+    expect(screenAt(path).navigation.activeHref).toBe(path);
+  });
+
   it('every screen has a path below /aws/rds, a title, crumbs and a navigation, and no path twice', () => {
     const paths: string[] = [];
     for (const screen of SCREENS) {

@@ -279,6 +279,16 @@ describe('the actions', () => {
     ]);
   });
 
+  it('a delete with a final DB snapshot → its exact name and no SkipFinalSnapshot', async () => {
+    await actOnInstance(endpoint, 'delete', 'db-4', signal(), 'Db-4-Final');
+    expect(Object.fromEntries(engine.of('DeleteDBInstance')[0]?.params ?? [])).toEqual({
+      Action: 'DeleteDBInstance',
+      Version: '2014-10-31',
+      DBInstanceIdentifier: 'db-4',
+      FinalDBSnapshotIdentifier: 'Db-4-Final',
+    });
+  });
+
   it('a refusal → a failure with the code and message as they came', async () => {
     engine.on('StopDBInstance', () => refused('InvalidDBInstanceState', 'Instance db-1 is not in available state.'));
     expect(await failureOf(actOnInstance(endpoint, 'stop', 'db-1', signal()))).toEqual({
