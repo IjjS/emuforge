@@ -1,14 +1,23 @@
+import './choice-placement.css';
+
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Icon from '@cloudscape-design/components/icon';
 import Link from '@cloudscape-design/components/link';
 import LiveRegion from '@cloudscape-design/components/live-region';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Ref, type RefObject } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useId, useRef, useState, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 
 import type { RequestFailure } from '../../../../lib/aws/request';
-import { clearOfBars, ignoreRelease, listInSight, makeRoomBelow, releasePageEnd } from './choice-placement';
+import {
+  choicesCrowded,
+  clearOfBars,
+  ignoreRelease,
+  listInSight,
+  makeRoomBelow,
+  releasePageEnd,
+} from './choice-placement';
 import type { AreaConnection } from './emulator-line';
 import { readFailureState } from './failure-states';
 import { identityOption, optionMatches } from './name-identity';
@@ -116,17 +125,41 @@ function LocalFilterText({ text, onChange }: { text: string; onChange: (text: st
 
 /**
  * The words and "Retry" of a failed page at the end of a list with little room. Cloudscape's own error status takes a
- * string and has one size of text, in which the words can leave no room for the choices kept above them.
+ * string and shows all of it at once, in which a long reason can leave no room for the choices kept above it. Here words
+ * too long for their box scroll in it, by the keyboard too, and "Retry" stands below it, always in sight.
  */
 function SmallFailure({ words, onRetry }: { words: string; onRetry: () => void }) {
+  const id = useId();
+  const box = useRef<HTMLDivElement>(null);
+  const [scrolls, setScrolls] = useState(false);
+  useLayoutEffect(() => {
+    // Only ever from fitting to scrolling: "Retry" leaves the box then, so what is left could seem to fit again.
+    const measure = () => {
+      if (box.current !== null && box.current.scrollHeight > box.current.clientHeight) setScrolls(true);
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [words]);
+  const retry = (
+    <Link fontSize="body-s" onFollow={onRetry}>
+      Retry
+    </Link>
+  );
   return (
     <Box padding={{ horizontal: 's', bottom: 'xxxs' }} fontSize="body-s" color="text-status-error">
-      <LiveRegion tagName="span">
-        <Icon name="status-negative" size="inherit" ariaLabel="Error" /> {words}
-      </LiveRegion>{' '}
-      <Link fontSize="body-s" onFollow={onRetry}>
-        Retry
-      </Link>
+      <div
+        ref={box}
+        id={id}
+        className="aws-area-choice-failure"
+        {...(scrolls ? { tabIndex: 0, role: 'region', 'aria-labelledby': id } : {})}
+      >
+        <LiveRegion tagName="span">
+          <Icon name="status-negative" size="inherit" ariaLabel="Error" /> {words}
+        </LiveRegion>{' '}
+        {!scrolls && retry}
+      </div>
+      {scrolls && retry}
     </Box>
   );
 }
@@ -188,6 +221,8 @@ export function useChoiceField<T>(
   const awaitingChoices = useRef<{ target: HTMLElement; pageAt: number }>(null);
   const pressed = useRef(false);
   const [tight, setTight] = useState(false);
+  /** The failure whose words, in Cloudscape's own status, left the choices too little room. */
+  const [crowding, setCrowding] = useState<RequestFailure>();
   const handleExpansion = useEffectEvent((expanded: boolean, trigger: HTMLElement) => {
     const field = fieldRef.current;
     if (!expanded) awaitingChoices.current = null;
@@ -324,7 +359,12 @@ export function useChoiceField<T>(
       ? ''
       : `The ${things} could not be loaded: ${failureWords(choices.failure, connection, things)}`;
   // The failure leaves room for the choices it stands under; with none to keep, Cloudscape's own status says it.
-  const smallFailure = tight && statusType === 'error' && options.length > 0;
+  const smallFailure = (tight || crowding === choices.failure) && statusType === 'error' && options.length > 0;
+  // Cloudscape's status is tried first where the window has room, and measured before it is painted.
+  useLayoutEffect(() => {
+    if (choices.failure === undefined || smallFailure || fieldRef.current === null) return;
+    if (choicesCrowded(fieldRef.current)) setCrowding(choices.failure);
+  }, [choices.failure, smallFailure]);
   // A local filter narrows the choices read here, so its text is the field's own, not the text read for.
   const typed = filtering === 'local' ? text : choices.text;
   const findWords = source.byPrefix === true ? `Find ${things} by name prefix` : `Find ${things}`;
@@ -458,7 +498,7 @@ export function ChoiceSelect<T>(props: ChoiceSelectProps<T>) {
             return (
               <Box variant="span" display="block" padding={{ horizontal: 's' }} color="inherit">
                 {item.option.label}{' '}
-                <Box variant="span" margin={{ left: 'xs' }} fontSize="body-s" color="text-body-secondary">
+                <Box variant="span" margin={{ left: 'xxs' }} fontSize="body-s" color="text-body-secondary">
                   {item.option.description}
                 </Box>
               </Box>

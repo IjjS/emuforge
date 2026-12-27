@@ -1373,6 +1373,50 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
       expect(dropdownText()).not.toContain('could not be loaded');
     });
 
+    /** The heights an element has, of what it holds and of itself, where a case states them. */
+    const stateHeights = (heights: (element: Element) => [content: number, own: number] | undefined) => {
+      vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+        return heights(this)?.[0] ?? 0;
+      });
+      vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+        return heights(this)?.[1] ?? 0;
+      });
+    };
+
+    it.each([
+      ['in a window too short for field and list', 256],
+      ['whose words leave the choices less room than they take', WINDOW],
+    ])(
+      'failed %s, with a long reason → the reason is whole and scrolls by key, "Retry" beside it',
+      async (...given) => {
+        const [, height] = given;
+        vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(height);
+        places = { trigger: [150, 210] };
+        const { end } = await askForMore('sent');
+        stateHeights((element) => {
+          if (element.matches('[role="listbox"]')) return [600, 10];
+          if (element.matches('[role="dialog"]')) return [200, 200];
+          return element.matches('.aws-area-choice-failure') ? [200, 40] : undefined;
+        });
+        await end('failed');
+        expect(shown()).toEqual(['a']);
+        const reason = screen.getByRole('region', { name: /The things could not be loaded: Broken/ });
+        expect(reason).toHaveTextContent('The things could not be loaded: Broken');
+        expect(holder('sent')).toHaveFocus();
+        const retry = screen.getByRole('button', { name: 'Retry' });
+        expect(reason).not.toContainElement(retry);
+        await userEvent.tab();
+        expect(reason).toHaveFocus();
+        await userEvent.tab();
+        expect(retry).toHaveFocus();
+        read.mockResolvedValueOnce({ items: [thing('b')] });
+        createWrapper(retry).keydown(13);
+        expect(holder('sent')).toHaveFocus();
+        await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+        expect(screen.queryByRole('region')).toBeNull();
+      },
+    );
+
     it('scrolled away, failed, then "Retry" → the page asked for from the list is followed again', async () => {
       const { end, scrollIntoView } = await askForMore('sent');
       pageAt(200);
