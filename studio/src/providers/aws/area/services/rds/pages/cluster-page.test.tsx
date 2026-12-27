@@ -476,6 +476,15 @@ describe('a DB cluster', () => {
       'db.local:-1',
       'db.local:3.5',
       'db.local:28703x',
+      '[.:]:28703',
+      '[abc]:28703',
+      '[::1:28703',
+      '::1:28703',
+      'db..local:28703',
+      '.db.local:28703',
+      '-db.local:28703',
+      'db-.local:28703',
+      '256.0.0.1:28703',
     ])('is unavailable for the writer endpoint "%s", which stays as reported', async (endpoint) => {
       answer(found({ endpoint }));
       open(PATH);
@@ -484,6 +493,19 @@ describe('a DB cluster', () => {
       expectUnavailable();
       await expectReported('Writer endpoint', endpoint);
     });
+
+    it.each(['app-aur.cluster-x.us-east-1.rds.amazonaws.com', 'localhost', 'db_1.local.', '0.0.0.0', '[::1]'])(
+      'takes the port of a writer endpoint on the host "%s"',
+      async (host) => {
+        answer(found({ endpoint: `${host}:28703` }));
+        open(PATH);
+        await loaded();
+
+        expect(composeAddresses()).toEqual(['127.0.0.1:28703']);
+        expect(screen.queryByText(UNAVAILABLE)).toBeNull();
+        expect(pairsOf('Connection')['Writer endpoint']).toBe(`${host}:28703`);
+      },
+    );
 
     it('follows the writer endpoint of a later answer, and goes when it has no port', async () => {
       answer(found({ endpoint: 'db.local:28703' }));

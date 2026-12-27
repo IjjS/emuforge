@@ -85,16 +85,18 @@ function portText(port: number | undefined): string | undefined {
   return port === undefined ? undefined : String(port);
 }
 
-/** A host name, an IPv4 address or an IPv6 address in brackets, then a decimal port. */
-const HOST_AND_PORT = /^(?:[a-z0-9_][a-z0-9_.-]*|\[[0-9a-f:.]+\]):([1-9][0-9]{0,4})$/i;
+/** The labels of a host name (or an IPv4 address) or what brackets hold of an IPv6 address, then a decimal port. */
+const LABEL = '[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?';
+const HOST_AND_PORT = new RegExp(`^(?:${LABEL}(?:\\.${LABEL})*\\.?|\\[[0-9a-f:.]+\\]):([1-9][0-9]{0,4})$`, 'i');
 
 /**
  * The port of the cluster's writer endpoint, where the emulator listens. The cluster's own `Port` can be the engine's
  * default, on which another database of the machine may answer, so it never stands in for a missing one.
  */
 function writerPort(endpoint: string | undefined): number | undefined {
-  const port = Number(HOST_AND_PORT.exec(endpoint ?? '')?.[1]);
-  return port <= 65535 ? port : undefined;
+  const port = HOST_AND_PORT.exec(endpoint ?? '')?.[1];
+  // The URL parser refuses an IP address that is none ("[abc]", "256.0.0.1") and a port above 65535.
+  return port !== undefined && URL.canParse(`http://${endpoint ?? ''}`) ? Number(port) : undefined;
 }
 
 function Connection({ cluster }: { cluster: DbCluster }) {
