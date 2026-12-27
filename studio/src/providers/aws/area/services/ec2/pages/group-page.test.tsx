@@ -1000,14 +1000,134 @@ describe('"Edit rule" on a security group', () => {
       peer: { kind: 'ipv4' as const, value: '10.3.0.0/16' },
       description: 'theirs',
     };
-    // Another protocol in between, then the first one again.
-    rereadAs({ ...PLAIN, protocol: 'icmp', fromPort: 3, toPort: 4 });
-    await waitFor(() => expect(text(dialog().getElement())).toContain(CHANGED));
     rereadAs(now);
     await waitFor(() => expect(field('Last port').value).toBe('9000'));
-    expect(text(dialog().getElement())).not.toContain(CHANGED);
+    expect(dialog().findContent().findAlert()).toBeNull();
     expect([field('First port').value, field('IPv4 CIDR').value]).toEqual(['8', '10.3.0.0/16']);
     await saveAs({ protocol: 'tcp', fromPort: 8, toPort: 9000, peer: now.peer, description: 'theirs' });
+  });
+
+  describe('a draft whose rule was once read with fields of another meaning', () => {
+    const DRAFT_LOST = 'This form still shows your original draft, which can no longer be saved.';
+    const CHANGED_EARLIER = 'This rule changed after you started this edit';
+    const alert = () => dialog().findContent().findAlert();
+    const alertHeader = () => text(alert()?.findHeader()?.getElement() ?? document.createElement('i'));
+    const alertContent = () => text(alert()?.findContent()?.getElement() ?? document.createElement('i'));
+    const footerButton = (label: string) => {
+      const found = dialog()
+        .findFooter()
+        ?.findAllButtons()
+        .find((each) => text(each.getElement()) === label);
+      if (found === undefined) throw new Error(`Missing the button ${label}`);
+      return found;
+    };
+    const inputOf = (label: string) => {
+      const found = formField(label).findControl()?.findInput();
+      if (found == null) throw new Error(`Missing the input ${label}`);
+      return found;
+    };
+    const valueOf = (label: string) => inputOf(label).findNativeInput().getElement().value;
+    const enter = (label: string, value: string) => inputOf(label).setInputValue(value);
+
+    /** Neither the button nor Enter sends the draft, whatever is typed. */
+    function expectBlocked() {
+      expect(footerButton('Save changes').isDisabled()).toBe(true);
+      fireEvent.submit(dialog().findContent().find('form')?.getElement() as HTMLElement);
+      enter('Description - optional', 'more');
+      expect(footerButton('Save changes').isDisabled()).toBe(true);
+      fireEvent.submit(dialog().findContent().find('form')?.getElement() as HTMLElement);
+      expect(api.modifySecurityGroupRule).not.toHaveBeenCalled();
+    }
+
+    async function startEdit() {
+      await edit(PLAIN);
+      enter('First port', '8001');
+      expect(footerButton('Save changes').isDisabled()).toBe(false);
+    }
+
+    it.each<[string, api.SecurityGroupRule, string]>([
+      ['protocol', { ...PLAIN, protocol: 'udp' }, 'Protocol is now UDP. It was TCP.'],
+      ['direction', OUTBOUND, 'Direction is now Outbound. It was Inbound.'],
+      ['peer type', { ...PLAIN, peer: IPV6 }, 'Source type is now IPv6 CIDR. It was IPv4 CIDR.'],
+    ])(
+      'another %s, then the first one again → still no save, the change not told as current; a fresh edit saves',
+      async (_, changed, said) => {
+        await startEdit();
+        rereadAs(changed);
+        await waitFor(() => expect(alertHeader()).toBe(CHANGED));
+        expect(alertContent()).toContain(said);
+        expectBlocked();
+
+        const back = { ...PLAIN, toPort: 9000 };
+        rereadAs(back);
+        await waitFor(() => expect(alertHeader()).toBe(CHANGED_EARLIER));
+        expect(alertContent()).toContain(
+          'Its direction, protocol and source type are now the same as when you started.',
+        );
+        expect(alertContent()).toContain(DRAFT_LOST);
+        expect(alertContent()).not.toMatch(/ is now | It was /);
+        expect([valueOf('First port'), valueOf('Last port')]).toEqual(['8001', '8100']);
+        expectBlocked();
+
+        // Nor after one more reading of the same.
+        rereadAs({ ...back });
+        await settled();
+        expect(alertHeader()).toBe(CHANGED_EARLIER);
+        expectBlocked();
+
+        footerButton('Cancel').click();
+        await closed();
+        expect(api.modifySecurityGroupRule).not.toHaveBeenCalled();
+        await openEditor('sgr-1');
+        expect(alert()).toBeNull();
+        expect([valueOf('First port'), valueOf('Last port')]).toEqual(['8000', '9000']);
+        expect(valueOf('Description - optional')).toBe('');
+        enter('First port', '8002');
+        await saveAs({ protocol: 'tcp', fromPort: 8002, toPort: 9000, peer: PLAIN.peer as api.StoredRulePeer });
+      },
+    );
+
+    it('another protocol without its ports, then the first one again → still no save', async () => {
+      await startEdit();
+      rereadAs(without({ ...PLAIN, protocol: 'icmp' }, 'fromPort', 'toPort'));
+      await waitFor(() => expect(alertContent()).toBe(MISSING_DETAILS));
+      expectBlocked();
+      rereadAs(PLAIN);
+      await waitFor(() => expect(alertHeader()).toBe(CHANGED_EARLIER));
+      expectBlocked();
+    });
+
+    it('an outage, a reading and a failed one after the change → none says the draft can be saved', async () => {
+      await startEdit();
+      rereadAs(OUTBOUND);
+      await waitFor(() => expect(alertHeader()).toBe(CHANGED));
+
+      connection.change(notStartedResult());
+      await waitFor(() =>
+        expect(alert()?.findContent()?.findLink()?.getElement()).toHaveTextContent('Connection status'),
+      );
+      expect(alertContent()).toContain(DRAFT_LOST);
+      expect(alertContent()).not.toContain('to save changes');
+      expectBlocked();
+
+      const ruleReads = hold(api.listSecurityGroupRules);
+      connection.change(connectedResult());
+      await waitFor(() => expect(alertContent()).toContain('Reading the rule again.'));
+      expect(alertContent()).toContain(DRAFT_LOST);
+      expect(alertContent()).not.toContain('Changes can be saved');
+      expectBlocked();
+
+      await answer(() => ruleReads.at(-1)?.reject(other('InternalError', 'rules broke', 'DescribeSecurityGroupRules')));
+      await waitFor(() => expect(alertContent()).toContain('rules broke'));
+      expect(alertContent()).toContain(DRAFT_LOST);
+      expect(alertContent()).not.toContain('Changes can be saved');
+      expectBlocked();
+
+      rulesAre({ 'sg-a|': { rules: [PLAIN] } });
+      alert()?.findActionSlot()?.findButton()?.click();
+      await waitFor(() => expect(alertHeader()).toBe(CHANGED_EARLIER));
+      expectBlocked();
+    });
   });
 
   describe('the rules read answered with 501 and the group read failing', () => {
@@ -1017,6 +1137,12 @@ describe('"Edit rule" on a security group', () => {
       vi.mocked(api.getSecurityGroup).mock.calls.length,
       vi.mocked(api.listSecurityGroupRules).mock.calls.length,
     ];
+    /** The value of "Description" in the page's details, or `undefined` while they are not shown. */
+    function groupDescription() {
+      const details = PAGE.findContentLayout()?.findContent()?.findKeyValuePairs()?.findItems() ?? [];
+      const item = details.find((each) => text(each.findLabel()?.getElement() as HTMLElement) === 'Description');
+      return item && text(item.findValue()?.getElement() as HTMLElement);
+    }
     const pageRetry = () => screen.getByRole('button', { name: 'Retry' });
     const dialogRetry = () => inDialog().getByRole('button', { name: 'Retry' });
 
@@ -1044,7 +1170,7 @@ describe('"Edit rule" on a security group', () => {
       await settled();
       groupIs({ found: true, group: { ...GROUP, description: 'read again' } });
       fireEvent.click(retry());
-      expect(await screen.findByText('read again')).toBeInTheDocument();
+      await waitFor(() => expect(groupDescription()).toBe('read again'));
       await settled();
       expect(asked()).toEqual([3, 1]);
       expect(text(table().getElement())).toContain('501 Not Implemented for DescribeSecurityGroupRules');
