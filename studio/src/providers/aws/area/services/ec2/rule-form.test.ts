@@ -69,6 +69,11 @@ describe('whether a draft still applies to the rule as read again', () => {
   ])('another %s → no', (_, read) => {
     expect(sharesFields(TCP, read)).toBe(false);
   });
+
+  it('a reading that lacks details → no only for a change among those it has', () => {
+    expect(sharesFields(TCP, without({ ...TCP, protocol: '' }, 'egress', 'peer'))).toBe(true);
+    expect(sharesFields(TCP, without({ ...TCP, protocol: 'icmp' }, 'peer', 'fromPort'))).toBe(false);
+  });
 });
 
 describe('ports', () => {

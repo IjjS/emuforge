@@ -37,9 +37,16 @@ export function isEditable(rule: SecurityGroupRule): rule is EditableRule {
   );
 }
 
-/** Whether what is typed for `rule` means the same for `read`: one direction, protocol and kind of source. */
-export function sharesFields(rule: EditableRule, read: EditableRule): boolean {
-  return rule.egress === read.egress && rule.protocol === read.protocol && rule.peer.kind === read.peer.kind;
+/**
+ * Whether what is typed for `rule` means the same for `read`: one direction, protocol and kind of source. What `read`
+ * lacks says nothing of a change.
+ */
+export function sharesFields(rule: EditableRule, read: SecurityGroupRule): boolean {
+  return (
+    (read.egress === undefined || read.egress === rule.egress) &&
+    (read.protocol === '' || read.protocol === rule.protocol) &&
+    (read.peer === undefined || read.peer.kind === rule.peer.kind)
+  );
 }
 
 /** The editor's fields as typed. `first` and `last` are the ports, or ICMP's type and code. */

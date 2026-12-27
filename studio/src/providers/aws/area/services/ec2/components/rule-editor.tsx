@@ -42,6 +42,10 @@ export const EDIT_RULE_TITLE = 'Edit rule';
 
 const SAVING = 'Saving changes';
 const MISSING_RULE = 'This rule is no longer among the rules shown for the group, so changes to it cannot be saved.';
+const CHANGED_EARLIER = 'This rule changed after you started this edit';
+const DRAFT_LOST =
+  'This form still shows your original draft, which can no longer be saved. Cancel discards the draft. Then edit the rule again to start from its current values.';
+const OUTDATED = `${CHANGED_EARLIER}. ${DRAFT_LOST}`;
 
 const PEER_KINDS: Record<StoredRulePeer['kind'], string> = {
   ipv4: 'IPv4 CIDR',
@@ -58,7 +62,7 @@ export type RuleBlock =
   | { kind: 'missing' }
   /** The rule was read without something an edit needs. */
   | { kind: 'incomplete' }
-  /** The rule was read with another direction, protocol or kind of source, so its fields mean something else. */
+  /** The rule was once read with another direction, protocol or kind of source. `now` may have the first ones again. */
   | { kind: 'changed'; now: EditableRule };
 
 const BLOCK_WORDS = { missing: MISSING_RULE, incomplete: MISSING_DETAILS };
@@ -69,6 +73,8 @@ export interface RuleEditorProps {
   rule: EditableRule;
   /** Nothing can be saved while the rule is not as last read. */
   block: RuleBlock | undefined;
+  /** The draft can never be saved: a reading made since it was started gave the rule fields of another meaning. */
+  outdated: boolean;
   /** Reads the group and its rules again. */
   onRetry: () => void;
   connection: AreaConnection;
@@ -86,20 +92,23 @@ function ChangedAlert({ rule, now }: { rule: EditableRule; now: EditableRule }) 
     { label: 'Direction', was: directionText(rule), is: directionText(now) },
     { label: 'Protocol', was: protocolText(rule.protocol), is: protocolText(now.protocol) },
     { label: `${sideOf(now)} type`, was: PEER_KINDS[rule.peer.kind], is: PEER_KINDS[now.peer.kind] },
-  ];
+  ].filter(({ was, is }) => was !== is);
+  const changedBack = facts.length === 0;
   return (
-    <Alert type="warning" statusIconAriaLabel="Warning" header="This rule has changed since you started this edit">
-      {facts
-        .filter(({ was, is }) => was !== is)
-        .map(({ label, was, is }) => (
-          <div key={label}>
-            {label} is now {is}. It was {was}.
-          </div>
-        ))}
-      <div>
-        This form still shows your original draft, which can no longer be saved. Cancel discards the draft. Then edit
-        the rule again to start from its current values.
-      </div>
+    <Alert
+      type="warning"
+      statusIconAriaLabel="Warning"
+      header={changedBack ? CHANGED_EARLIER : 'This rule has changed since you started this edit'}
+    >
+      {changedBack && (
+        <div>Its direction, protocol and {sideOf(now).toLowerCase()} type are now the same as when you started.</div>
+      )}
+      {facts.map(({ label, was, is }) => (
+        <div key={label}>
+          {label} is now {is}. It was {was}.
+        </div>
+      ))}
+      <div>{DRAFT_LOST}</div>
     </Alert>
   );
 }
@@ -107,18 +116,20 @@ function ChangedAlert({ rule, now }: { rule: EditableRule; now: EditableRule }) 
 function BlockAlert({
   rule,
   block,
+  outdated,
   connection,
   onRetry,
 }: {
   rule: EditableRule;
   block: RuleBlock;
+  outdated: boolean;
   connection: AreaConnection;
   onRetry: () => void;
 }) {
   if (block.kind === 'reading') {
     return (
       <Alert type="info" statusIconAriaLabel="Info">
-        Reading the rule again. Changes can be saved once it has been read.
+        Reading the rule again. {outdated ? OUTDATED : 'Changes can be saved once it has been read.'}
       </Alert>
     );
   }
@@ -132,7 +143,7 @@ function BlockAlert({
         action={unavailableRead(block.failure) === undefined && <Button onClick={onRetry}>Retry</Button>}
       >
         {state.detail !== undefined && <div>{state.detail}</div>}
-        <div>Changes can be saved once the {block.thing} can be read.</div>
+        <div>{outdated ? OUTDATED : `Changes can be saved once the ${block.thing} can be read.`}</div>
       </Alert>
     );
   }
@@ -148,6 +159,7 @@ export function RuleEditor({
   group,
   rule,
   block,
+  outdated,
   onRetry,
   connection,
   pending,
@@ -175,7 +187,8 @@ export function RuleEditor({
     }
   });
 
-  const canSave = replacement !== undefined && block === undefined && !down && connection.engineOrigin !== undefined;
+  const canSave =
+    replacement !== undefined && block === undefined && !outdated && !down && connection.engineOrigin !== undefined;
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -263,14 +276,14 @@ export function RuleEditor({
                   ).first
                 }
               >
-                Connect to the emulator to save changes.{' '}
+                {outdated ? OUTDATED : 'Connect to the emulator to save changes.'}{' '}
                 <Link href="/" onFollow={handleFollow}>
                   Connection status
                 </Link>
               </Alert>
             )}
             {block !== undefined && !down && (
-              <BlockAlert rule={rule} block={block} connection={connection} onRetry={onRetry} />
+              <BlockAlert rule={rule} block={block} outdated={outdated} connection={connection} onRetry={onRetry} />
             )}
           </div>
           <KeyValuePairs
