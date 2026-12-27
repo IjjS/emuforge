@@ -4,5 +4,4 @@
    (`components/value-text.css`). */
 .rds-parameter-group-flash-link .aws-area-value-name {
   text-decoration: underline;
-  text-underline-offset: 0.25em;
 }
