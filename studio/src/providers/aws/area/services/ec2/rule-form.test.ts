@@ -9,6 +9,7 @@ import {
   fieldsOf,
   isEditable,
   replacementOf,
+  sharesFields,
   TYPE_INVALID,
   type EditableRule,
   type RuleFields,
@@ -52,6 +53,21 @@ describe('what a rule must hold to be edited', () => {
 
   it.each(['-1', '50', 'icmpv6'])('%s: no numbers needed', (protocol) => {
     expect(isEditable({ ...without(TCP, 'fromPort', 'toPort'), protocol })).toBe(true);
+  });
+});
+
+describe('whether a draft still applies to the rule as read again', () => {
+  it('other ports, source and description → yes', () => {
+    const read = { ...TCP, fromPort: 1, toPort: 2, peer: { ...TCP.peer, value: '10.9.0.0/16' }, description: 'new' };
+    expect(sharesFields(TCP, read)).toBe(true);
+  });
+
+  it.each([
+    ['protocol', { ...TCP, protocol: 'icmp' }],
+    ['direction', { ...TCP, egress: !TCP.egress }],
+    ['kind of source', { ...TCP, peer: { kind: 'prefix-list' as const, value: 'pl-1' } }],
+  ])('another %s → no', (_, read) => {
+    expect(sharesFields(TCP, read)).toBe(false);
   });
 });
 

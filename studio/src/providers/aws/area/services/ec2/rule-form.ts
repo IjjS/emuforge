@@ -37,6 +37,11 @@ export function isEditable(rule: SecurityGroupRule): rule is EditableRule {
   );
 }
 
+/** Whether what is typed for `rule` means the same for `read`: one direction, protocol and kind of source. */
+export function sharesFields(rule: EditableRule, read: EditableRule): boolean {
+  return rule.egress === read.egress && rule.protocol === read.protocol && rule.peer.kind === read.peer.kind;
+}
+
 /** The editor's fields as typed. `first` and `last` are the ports, or ICMP's type and code. */
 export interface RuleFields {
   first: string;
