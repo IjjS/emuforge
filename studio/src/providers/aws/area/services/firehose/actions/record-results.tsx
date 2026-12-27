@@ -1,12 +1,14 @@
 import Alert from '@cloudscape-design/components/alert';
-import Box from '@cloudscape-design/components/box';
+import Header from '@cloudscape-design/components/header';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 
 import { CopyValue } from '../../../components/copy-value';
 import { DialogRefusal } from '../../../components/dialog-refusal';
 import { CodeAndMessage } from '../../../components/failure-states';
 import { ValueText } from '../../../components/value-text';
+import { useOverflowCue } from '../pages/list/use-overflow-cue';
 import type { PutRecordBatchResult, RecordOutcome } from '../requests/records';
+import { OVERFLOW_CUE } from './overflow-cue';
 
 /** One accepted request's answer. A single record has no failed count. */
 export type RecordResult = Pick<PutRecordBatchResult, 'outcomes' | 'encrypted' | 'failedCount'>;
@@ -47,6 +49,7 @@ const COLUMNS: readonly TableProps.ColumnDefinition<ResultRow>[] = [
 /** What the emulator answered, each record in the order it was sent. It takes focus when it appears. */
 export function RecordResults({ result }: { result: RecordResult }) {
   const { outcomes, encrypted, failedCount } = result;
+  const { tableSection, overflows } = useOverflowCue(outcomes.length > 0);
   const allAccepted = (failedCount ?? 0) === 0 && outcomes.every(({ kind }) => kind === 'accepted');
   return (
     <>
@@ -61,15 +64,21 @@ export function RecordResults({ result }: { result: RecordResult }) {
           {!allAccepted && <div>Failed records are not sent again.</div>}
         </Alert>
       </DialogRefusal>
-      <Table
-        variant="embedded"
-        ariaLabels={{ tableLabel: 'Record results' }}
-        header={<Box variant="h3">Record results</Box>}
-        columnDefinitions={COLUMNS}
-        items={outcomes.map((outcome, at) => ({ record: at + 1, outcome }))}
-        trackBy={({ record }) => String(record)}
-        wrapLines
-      />
+      <div ref={tableSection}>
+        <Table
+          variant="embedded"
+          ariaLabels={{ tableLabel: overflows ? `Record results. ${OVERFLOW_CUE}` : 'Record results' }}
+          header={
+            <Header variant="h3" description={overflows ? OVERFLOW_CUE : undefined}>
+              Record results
+            </Header>
+          }
+          columnDefinitions={COLUMNS}
+          items={outcomes.map((outcome, at) => ({ record: at + 1, outcome }))}
+          trackBy={({ record }) => String(record)}
+          wrapLines
+        />
+      </div>
     </>
   );
 }

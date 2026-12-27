@@ -350,6 +350,30 @@ describe('test records', () => {
     expect(within(dialog()).queryByRole('button', { name: 'Copy Record 1 ID' })).toBeNull();
   });
 
+  it.each([
+    [423, true],
+    [326, false],
+  ])('says that a failure is out of sight only when the results overflow (%i of 326)', async (width, cue) => {
+    // jsdom does not measure the table's scroll pane.
+    const ofPane = (value: number) =>
+      function (this: Element) {
+        return this.querySelector(':scope > table') === null ? 0 : value;
+      };
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(ofPane(326));
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(ofPane(width));
+    await openStream();
+    await openRecords();
+    chooseRadio(PUT_BATCH);
+    press('Send records');
+    await (
+      await request(PUT_BATCH)
+    ).answer({ FailedPutCount: 1, RequestResponses: [{ ErrorCode: 'InternalFailure' }] });
+    const said = 'Scroll sideways to see all columns.';
+    const name = cue ? `Record results. ${said}` : 'Record results';
+    expect(await within(dialog()).findByRole('table', { name })).toBeInTheDocument();
+    expect(within(dialog()).queryAllByText(said)).toHaveLength(cue ? 1 : 0);
+  });
+
   it('sends a batch in order with blank data and line breaks, and none without a record', async () => {
     await openStream();
     await openRecords();
@@ -621,6 +645,46 @@ describe('tags', () => {
     await waitFor(() => expect(tagRows()).toEqual([['b', '']]));
     expect(isDisabled(pageButton('Remove tags'))).toBe(true);
     expect(acceptances()).toBe('0');
+  });
+
+  it('gives focus back to the button after Cancel, and to the heading once the tags are removed', async () => {
+    await openStream();
+    await showTags();
+    await waitFor(() => expect(tagRows()).toHaveLength(3));
+    selectTag('a');
+    pageButton('Remove tags').focus();
+    await openFrom('Remove tags');
+    press('Cancel');
+    await closed();
+    expect(pageButton('Remove tags')).toHaveFocus();
+
+    await openFrom('Remove tags');
+    press('Remove tags');
+    await (await request(UNTAG)).answer({});
+    await closed();
+    const heading = within(screen.getByRole('heading', { name: 'Tags' })).getByText('Tags');
+    expect(heading).toHaveFocus();
+    // The reread does not take the focus again.
+    pageButton('Edit tags').focus();
+    await (await request(LIST_TAGS, 2)).answer(tags([{ Key: 'b', Value: '' }]));
+    await waitFor(() => expect(tagRows()).toEqual([['b', '']]));
+    expect(pageButton('Edit tags')).toHaveFocus();
+  });
+
+  it('leaves the focus alone when the removal is accepted after the page changed', async () => {
+    const page = await openStream();
+    await showTags();
+    await waitFor(() => expect(tagRows()).toHaveLength(3));
+    selectTag('a');
+    await openFrom('Remove tags');
+    press('Remove tags');
+    const removal = await request(UNTAG);
+    await page.go('/other');
+    await (await request(DESCRIBE, 2)).answer(description('other'));
+    await waitFor(() => expect(detail()).toBe('other 1'));
+    button('Refresh page').focus();
+    await removal.answer({});
+    expect(button('Refresh page')).toHaveFocus();
   });
 
   it('leaves the detail alone when there are none or they cannot be read', async () => {
