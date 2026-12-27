@@ -987,6 +987,14 @@ describe('access and protection', () => {
     expect(await restored()).toEqual({});
   });
 
+  it('the locked key says in its description what frees it', async () => {
+    await openForm();
+    expect(isLocked(KEY)).toBe(true);
+    expect(
+      within(field(KEY)).getByText(/^A key can be chosen only while Manage master user password is On\./),
+    ).toBeInTheDocument();
+  });
+
   it('a managed password frees an enabled key, sent by ARN, and leaving On clears it', async () => {
     await openForm();
     expect(isLocked(KEY)).toBe(true);

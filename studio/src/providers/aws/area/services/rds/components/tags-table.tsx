@@ -19,12 +19,14 @@ function TagValue({ value }: { value: string | undefined }) {
       </Box>
     );
   }
-  return holdsHiddenWhiteSpace(value) ? <NameText name={value} /> : <ValueText kind="text" value={value} />;
+  // A name's breaking also stops one long word, such as an ARN or a token, from widening the column past a 390 page.
+  return holdsHiddenWhiteSpace(value) ? <NameText name={value} /> : <ValueText kind="name" value={value} />;
 }
 
+/** The two floors and the selection column fit a 390 page together, so neither text is cut there. */
 const columns: TableProps.ColumnDefinition<ResourceTag>[] = [
-  { id: 'key', header: 'Key', isRowHeader: true, minWidth: '28ch', cell: ({ key }) => <NameText name={key} /> },
-  { id: 'value', header: 'Value', minWidth: '24ch', cell: ({ value }) => <TagValue value={value} /> },
+  { id: 'key', header: 'Key', isRowHeader: true, minWidth: '16ch', cell: ({ key }) => <NameText name={key} /> },
+  { id: 'value', header: 'Value', minWidth: '17ch', cell: ({ value }) => <TagValue value={value} /> },
 ];
 
 /** A control of the section, with the reason it is unavailable when it is. */

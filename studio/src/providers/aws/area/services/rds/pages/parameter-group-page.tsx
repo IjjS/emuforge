@@ -206,7 +206,7 @@ function ParameterGroupPage({ kind, connection, params }: ScreenPageProps & { ki
       {missing ? (
         <NotFound kind={kind} />
       ) : (
-        <>
+        <SpaceBetween size="l">
           <Container header={<Header variant="h2">Group details</Header>}>{details}</Container>
           <ParametersTable
             listing={listing}
@@ -228,7 +228,7 @@ function ParameterGroupPage({ kind, connection, params }: ScreenPageProps & { ki
               setEditing(parameter);
             }}
           />
-        </>
+        </SpaceBetween>
       )}
       {editing !== undefined && (
         <ParameterEditorDialog
