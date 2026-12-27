@@ -13,7 +13,6 @@ import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
 import {
   actionFailureItem,
-  ReadFailure,
   readFailureState,
   useAnnouncer,
   type ReadFailureState,
@@ -25,8 +24,10 @@ import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
+import { RdsReadFailure } from '../components/db-snapshot-read-failure';
 import { RefusalAlert } from '../components/db-snapshot-refusal';
 import { refreshGuidance, useAcceptedOperation } from '../db-snapshot-accepted';
+import { unsupportedControl } from '../db-snapshot-unsupported';
 import { NONE, parameterGroupHref } from '../format';
 import { PARAMETER_GROUP_OPERATIONS, type ParameterGroup, type ParameterGroupKind } from '../parameter-group-api';
 import { PARAMETER_GROUP_WORDS } from '../parameter-group-kinds';
@@ -177,8 +178,13 @@ function ParameterGroupsPage({ kind, connection }: ListPageProps & { kind: Param
   );
 
   const empty =
-    failureState !== undefined ? (
-      <ReadFailure state={failureState} guidance={refreshGuidance(accepted, many)} onRetry={refresh} />
+    failure !== undefined && failureState !== undefined ? (
+      <RdsReadFailure
+        failure={failure}
+        state={failureState}
+        guidance={refreshGuidance(accepted, many)}
+        onRetry={refresh}
+      />
     ) : (
       <Box textAlign="center" color="inherit">
         <SpaceBetween size="s">
@@ -228,6 +234,7 @@ function ParameterGroupsPage({ kind, connection }: ListPageProps & { kind: Param
                   iconName="refresh"
                   ariaLabel="Refresh"
                   loading={loading}
+                  {...unsupportedControl(failure)}
                   onClick={() => {
                     showPage(1);
                   }}
@@ -256,7 +263,7 @@ function ParameterGroupsPage({ kind, connection }: ListPageProps & { kind: Param
             currentPageIndex={currentPage}
             pagesCount={pagesCount}
             openEnd={openEnd}
-            disabled={loading}
+            disabled={loading || failure?.kind === 'not-implemented'}
             ariaLabels={{
               nextPageLabel: 'Next',
               previousPageLabel: 'Previous',

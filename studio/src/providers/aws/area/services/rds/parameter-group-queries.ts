@@ -1,5 +1,6 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type Query } from '@tanstack/react-query';
 
+import { RequestError } from '../../../../../lib/aws/request';
 import type { ChoiceSource } from '../../components/use-paged-choices';
 import { noEndpoint, useTokenListing, type TokenListing } from '../../components/use-token-listing';
 import { engineText } from './format';
@@ -67,17 +68,21 @@ export function useParameterListing(
   });
 }
 
+/** A read the emulator answered 501 is not sent again by a write. */
+const canReadAgain = ({ state: { error } }: Query) =>
+  !(error instanceof RequestError && error.failure.kind === 'not-implemented');
+
 export function useParameterGroupActions(kind: ParameterGroupKind, endpoint: string | undefined) {
   const client = useQueryClient();
   const calls = PARAMETER_GROUP_CALLS[kind];
 
-  /** Reads `keys` again once `request` is answered; a read that started before it is dropped. */
+  /** Reads `keys` again once `request` is answered, where they can be; a read that started before it is dropped. */
   const thenRefresh = async <T>(request: Promise<T>, keys: readonly (readonly unknown[])[]): Promise<T> => {
     try {
       return await request;
     } finally {
       await Promise.all(keys.map((queryKey) => client.cancelQueries({ queryKey })));
-      for (const queryKey of keys) void client.invalidateQueries({ queryKey });
+      for (const queryKey of keys) void client.invalidateQueries({ queryKey, predicate: canReadAgain });
     }
   };
 

@@ -289,9 +289,20 @@ function open(path: string, restoreChoices = false) {
 const PAGE = createWrapper(document.body);
 const text = (element: Element | null | undefined) => (element?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
+const columnHeaders = () =>
+  (PAGE.findTable()?.findColumnHeaders() ?? []).slice(1).map((header) => text(header.getElement()));
+
+/** What each row of the page's table shows, its selection control left out. */
 function rows(): string[][] {
-  return (PAGE.findTable()?.findRows() ?? []).map((row) =>
-    [...row.getElement().querySelectorAll('td, th')].slice(1).map(text),
+  const columns = columnHeaders();
+  return (PAGE.findTable()?.findRows() ?? []).map((_, row) =>
+    columns.map((_header, column) =>
+      text(
+        PAGE.findTable()
+          ?.findBodyCell(row + 1, column + 2)
+          ?.getElement(),
+      ),
+    ),
   );
 }
 
@@ -331,16 +342,79 @@ function flashes(type: 'success' | 'error' | 'info'): string[] {
   return (PAGE.findFlashbar()?.findItemsByType(type) ?? []).map((item) => text(item.findContent()?.getElement()));
 }
 
+/** Where the links inside the page's flash lead. */
+function flashLinks(): (string | null)[] {
+  const flashbar = PAGE.findFlashbar()?.getElement();
+  if (flashbar === undefined) throw new Error('The page shows no flash.');
+  return createWrapper(flashbar)
+    .findAllLinks()
+    .map((link) => link.getElement().getAttribute('href'));
+}
+
 async function expectSuccess(content: string) {
   await waitFor(() => expect(flashes('success')).toEqual([content]));
 }
 
-const emptySlot = () => PAGE.findTable()?.findEmptySlot()?.getElement() as HTMLElement;
+/** What the page's table shows in the place of its rows. */
+function emptySlot(): HTMLElement {
+  const slot = PAGE.findTable()?.findEmptySlot()?.getElement();
+  if (slot === undefined) throw new Error('The table shows no empty slot.');
+  return slot;
+}
+
+async function expectEmptySlot(...words: string[]) {
+  await waitFor(() => {
+    for (const word of words) expect(emptySlot()).toHaveTextContent(word);
+  });
+}
+
+/** "Retry" of the read that failed in the page's table. */
+const retry = () => within(emptySlot()).getByRole('button', { name: 'Retry' });
+const nextPage = () => PAGE.findPagination()?.findNextPageButton().getElement() as HTMLElement;
+const previousPage = () => PAGE.findPagination()?.findPreviousPageButton().getElement() as HTMLElement;
+const loadingText = () => text(PAGE.findTable()?.findLoadingText()?.getElement());
+
+/** The area's notice, an alert above the page. */
+async function expectNotice(kind: Kind) {
+  await waitFor(() =>
+    expect(text(PAGE.findAlert()?.findHeader()?.getElement())).toBe(`These ${kind.one}s are in your local emulator`),
+  );
+}
+
+/** The page's one title, a heading of level 1. */
+function expectTitle(title: string) {
+  const titles = PAGE.findAllHeaders()
+    .map((header) => header.findHeadingText().getElement())
+    .filter((heading) => heading.closest('h1') !== null);
+  expect(titles.map(text)).toEqual([title]);
+}
+
+/** Each of `controls` stays, unavailable for `reason`, and sends nothing when it is pressed. */
+async function expectUnavailable(controls: readonly HTMLElement[], reason: string) {
+  const requests = sent.length;
+  for (const each of controls) {
+    expect(isDisabled(each)).toBe(true);
+    expect(reasonOf(each)).toBe(reason);
+    await act(async () => fireEvent.click(each));
+  }
+  expect(sent).toHaveLength(requests);
+}
+
 const crumbs = () => PAGE.findBreadcrumbGroup()?.findBreadcrumbLinks() ?? [];
 
-// The delete dialog.
+// The dialogs.
 
-const dialogOf = async () => within(await screen.findByRole('dialog'));
+function modal() {
+  const found = PAGE.findModal();
+  if (found === null) throw new Error('No dialog is open.');
+  return found;
+}
+
+const dialogOf = async () => within(await waitFor(() => modal().getElement()));
+const expectNoDialog = () => waitFor(() => expect(PAGE.findModal()).toBeNull());
+/** The refusal of a submission, inside its dialog. */
+const expectDialogRefusal = (words: string) =>
+  waitFor(() => expect(modal().findContent().findAlert()?.findContent().getElement()).toHaveTextContent(words));
 
 async function openDelete(name: string) {
   fireEvent.click(await screen.findByRole('radio', { name }));
@@ -357,11 +431,25 @@ function confirm(dialog: Awaited<ReturnType<typeof dialogOf>>, name: string, typ
 
 // The create form.
 
-function field(label: string): HTMLElement {
+function formField(label: string) {
   const found = PAGE.findAllFormFields().find((each) => text(each.findLabel()?.getElement()) === label);
   if (found === undefined) throw new Error(`Missing field ${label}.`);
-  return found.getElement();
+  return found;
 }
+
+const field = (label: string): HTMLElement => formField(label).getElement();
+// A field's error, warning and constraint are found by a `:scope` selector, which jsdom answers by touching the tree:
+// inside a `waitFor`, which looks again after each change, a miss never ends. Each is read once what it follows has
+// settled.
+const errorOf = (label: string) => text(formField(label).findError()?.getElement());
+const warningOf = (label: string) => text(formField(label).findWarning()?.getElement());
+const constraintOf = (label: string) => text(formField(label).findConstraint()?.getElement());
+/** The error of the key of the tag at `row`, from 1. */
+const tagKeyErrorOf = (row: number) =>
+  text(PAGE.findAttributeEditor()?.findRow(row)?.findField(1)?.findError()?.getElement());
+
+/** The failure of a refused creation, inside the form. */
+const formRefusal = () => PAGE.findForm()?.findContent()?.findAlert();
 
 function selectOf(label: string) {
   const root = createWrapper(field(label));
@@ -451,8 +539,34 @@ const COLUMNS = [
   'Modifiable',
   DESCRIPTION,
 ];
-/** The group's own read is shown; an ARN is drawn in parts. */
-const expectArn = (kind: Kind) => waitFor(() => expect(document.body).toHaveTextContent(arnOf(kind, 'app')));
+
+/** The card of the group's own read. */
+function detailsCard(): HTMLElement {
+  const found = PAGE.findAllContainers().find((each) => text(each.findHeader()?.getElement()) === 'Group details');
+  if (found === undefined) throw new Error('Missing the group details.');
+  return found.findContent().getElement();
+}
+
+const details = () =>
+  (createWrapper(detailsCard()).findKeyValuePairs()?.findItems() ?? []).map((item) => [
+    text(item.findLabel()?.getElement()),
+    text(item.findValue()?.getElement()),
+  ]);
+const detailsOf = (kind: Kind) => [
+  ['Family', 'postgres18'],
+  [DESCRIPTION, 'app text'],
+  ['ARN', arnOf(kind, 'app')],
+];
+/** The group's own read is shown. */
+const expectDetails = (kind: Kind) => waitFor(() => expect(details()).toEqual(detailsOf(kind)));
+
+async function expectDetailsFailure(...words: string[]) {
+  await waitFor(() => {
+    for (const word of words) expect(detailsCard()).toHaveTextContent(word);
+  });
+}
+
+const retryDetails = () => within(detailsCard()).getByRole('button', { name: 'Retry' });
 const groupPath = (kind: Kind, name = 'app') => `${kind.path}/group/${name}`;
 
 async function openEditor(name: string) {
@@ -473,6 +587,14 @@ const tuple = (kind: Kind, name: string, value: string, apply: string) => ({
   'Parameters.Parameter.1.ApplyMethod': apply,
 });
 
+const UNSUPPORTED = refused('NotImplemented', '', 501);
+const unsupportedWords = (operation: string) => [
+  'Not implemented by the emulator',
+  `501 Not Implemented for ${operation}`,
+];
+const notImplemented = (operation: string) => `The emulator does not implement ${operation}.`;
+
+/** The failures a read can be sent again after. */
 const FAILURES = (operation: string) =>
   [
     ['access', refused('AccessDenied', 'not allowed', 403), ['Access denied', `${operation} was refused: not allowed`]],
@@ -480,11 +602,6 @@ const FAILURES = (operation: string) =>
       'the emulator',
       refused('EmulatorUnavailable', 'refused to connect', 502),
       ['The emulator did not answer', 'refused to connect'],
-    ],
-    [
-      'an unsupported read',
-      refused('NotImplemented', '', 501),
-      ['Not implemented by the emulator', `501 Not Implemented for ${operation}`],
     ],
     ['the service', refused('InternalFailure', 'broke'), ['Could not load', 'InternalFailure: broke']],
   ] as const;
@@ -502,15 +619,10 @@ describe.each(KINDS)('the %s parameter groups', (_, kind, other) => {
     );
     const router = open(kind.path);
     await expectNames(['default.postgres18', 'app']);
-    expect(
-      PAGE.findTable()
-        ?.findColumnHeaders()
-        .slice(1)
-        .map((header) => text(header.getElement())),
-    ).toEqual([nameOf(kind), 'Family', DESCRIPTION, 'ARN']);
+    expect(columnHeaders()).toEqual([nameOf(kind), 'Family', DESCRIPTION, 'ARN']);
     expect(rows()[1]).toEqual(['app', 'aurora-postgresql17', 'app text', arnOf(kind, 'app')]);
     fireEvent.click(screen.getByRole('radio', { name: 'app' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(nextPage());
     await waitFor(() => expect(rows()).toEqual([['bare', '-', '-', '-']]));
     expect(reasonOf(control('Delete'))).toBe(`Select one ${kind.one}.`);
     fireEvent.click(control('Refresh'));
@@ -533,11 +645,11 @@ describe.each(KINDS)('the %s parameter groups', (_, kind, other) => {
     open(kind.path, true);
     await waitFor(() => expect(screen.getByLabelText('Restore choices')).toHaveTextContent('app'));
     let dialog = await openDelete('app');
-    expect(screen.getByRole('dialog')).toHaveTextContent(`Delete ${kind.one} app?`);
+    expect(modal().findContent().getElement()).toHaveTextContent(`Delete ${kind.one} app?`);
     confirm(dialog, 'app', 'App');
     expect(dialog.getByRole('button', { name: 'Delete' })).toBeDisabled();
     fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await expectNoDialog();
     expect(inputsOf(kind.delete)).toEqual([]);
 
     dialog = await openDelete('app');
@@ -561,7 +673,7 @@ describe.each(KINDS)('the %s parameter groups', (_, kind, other) => {
     open(kind.path);
     const dialog = await openDelete(name);
     confirm(dialog, name);
-    expect(await dialog.findByText(new RegExp(message))).toHaveTextContent(`InvalidDBParameterGroupState: ${message}`);
+    await expectDialogRefusal(`InvalidDBParameterGroupState: ${message}`);
     expect(names()).toEqual([name]);
     expect(flashes('success')).toEqual([]);
   });
@@ -582,12 +694,16 @@ describe.each(KINDS)('the %s parameter groups', (_, kind, other) => {
     await expectSuccess(`${kind.one} app deleted.`);
     await act(async () => list.give(refused('InternalFailure', 'broke')));
     const guidance = `${kind.delete} succeeded. Could not refresh ${many}.`;
-    expect(await screen.findByText(guidance)).toBeInTheDocument();
+    await expectEmptySlot('InternalFailure: broke', guidance);
     expect(flashes('success')).toEqual([`${kind.one} app deleted.`]);
     hold(kind, [group('kept')]);
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(retry());
     await expectNames(['kept']);
-    expect(screen.queryByText(guidance)).toBeNull();
+    // The read settled the deletion: a later failure is the read's alone.
+    handlers.set(kind.list, () => refused('InternalFailure', 'broke again'));
+    await press('Refresh');
+    await expectEmptySlot('InternalFailure: broke again');
+    expect(emptySlot()).not.toHaveTextContent(guidance);
     expect(inputsOf(kind.delete)).toHaveLength(1);
   });
 
@@ -595,9 +711,9 @@ describe.each(KINDS)('the %s parameter groups', (_, kind, other) => {
     const read = later();
     handlers.set(kind.list, () => read.answer);
     const router = open(kind.path);
-    expect(await screen.findByText(`These ${many} are in your local emulator`)).toBeInTheDocument();
-    expect(screen.getByText(`Loading ${many}`)).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1, name: new RegExp(`^${many}`) })).toBeInTheDocument();
+    await expectNotice(kind);
+    expect(loadingText()).toBe(`Loading ${many}`);
+    expectTitle(many);
     expect(
       crumbs()
         .map((crumb) => text(crumb.getElement()))
@@ -605,11 +721,12 @@ describe.each(KINDS)('the %s parameter groups', (_, kind, other) => {
     ).toEqual(['RDS', many]);
     expect(PAGE.findSideNavigation()?.findActiveLink()?.getElement()).toHaveAttribute('href', kind.path);
     await act(async () => read.give(groupsXml(kind, [])));
-    expect(await screen.findByText(`No ${many} found.`)).toBeInTheDocument();
+    await expectEmptySlot(`No ${many} found.`);
     fireEvent.click(within(emptySlot()).getByRole('link', { name: `Create ${kind.one}` }));
     await waitFor(() => expect(router.state.location.pathname).toBe(`${kind.path}/create`));
-    expect(await screen.findByRole('heading', { level: 1, name: `Create ${kind.one}` })).toBeInTheDocument();
-    expect(screen.getByText(`These ${many} are in your local emulator`)).toBeInTheDocument();
+    await screen.findByRole('textbox', { name: nameOf(kind) });
+    expectTitle(`Create ${kind.one}`);
+    await expectNotice(kind);
     expect(crumbs().at(-2)?.getElement()).toHaveAttribute('href', kind.path);
     expect(PAGE.findSideNavigation()?.findActiveLink()?.getElement()).toHaveAttribute('href', kind.path);
   });
@@ -617,27 +734,47 @@ describe.each(KINDS)('the %s parameter groups', (_, kind, other) => {
   it.each(FAILURES(kind.list))('a list failure of %s has its own words and a retry', async (_case, failure, words) => {
     handlers.set(kind.list, () => failure);
     open(kind.path);
-    const retry = await screen.findByRole('button', { name: 'Retry' });
-    for (const word of words) expect(emptySlot()).toHaveTextContent(word);
+    await expectEmptySlot(...words);
+    const reads = inputsOf(kind.list).length;
+    fireEvent.click(retry());
+    await waitFor(() => expect(inputsOf(kind.list).length).toBeGreaterThan(reads));
+    await expectEmptySlot(...words);
+    expect(isDisabled(control('Refresh'))).toBe(false);
     hold(kind, [group('back')]);
-    fireEvent.click(retry);
+    fireEvent.click(retry());
     await expectNames(['back']);
+  });
+
+  it('names an unsupported list, and keeps every control that would read it again, unavailable', async () => {
+    handlers.set(kind.list, ({ Marker }) =>
+      Marker === undefined ? groupsXml(kind, [group('app')], 'page-2') : UNSUPPORTED,
+    );
+    const router = open(kind.path);
+    await expectNames(['app']);
+    fireEvent.click(nextPage());
+    await expectEmptySlot(...unsupportedWords(kind.list));
+    await expectUnavailable([retry(), control('Refresh')], notImplemented(kind.list));
+    await expectUnavailable([previousPage()], '');
+    expect(PAGE.findTable()?.findLoadingText()).toBeNull();
+    // Creating a group is another operation, and stays available.
+    fireEvent.click(control(`Create ${kind.one}`));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`${kind.path}/create`));
   });
 
   it('tells an engine that does not answer from an emulator that is not started', async () => {
     handlers.set(kind.list, () => Promise.reject(new TypeError('Failed to fetch')));
     const router = open(kind.path);
-    await waitFor(() => expect(emptySlot()).toHaveTextContent(`The EmuForge engine at ${ENGINE} did not answer`));
+    await expectEmptySlot(`The EmuForge engine at ${ENGINE} did not answer`);
     connection = NOT_STARTED;
     await act(() => router.navigate(`${kind.path}/create`));
     await act(() => router.navigate(kind.path));
-    await waitFor(() => expect(emptySlot()).toHaveTextContent('Not started on port 9582'));
+    await expectEmptySlot('Not started on port 9582');
     expect(within(emptySlot()).getByRole('link', { name: 'Connection status' })).toBeInTheDocument();
   });
 
   it('names an unsupported delete and keeps its control, unavailable', async () => {
     hold(kind, [group('app')]);
-    handlers.set(kind.delete, () => refused('NotImplemented', '', 501));
+    handlers.set(kind.delete, () => UNSUPPORTED);
     open(kind.path);
     confirm(await openDelete('app'), 'app');
     await waitFor(() =>
@@ -671,29 +808,26 @@ describe.each(KINDS)('creating a %s parameter group', (_, kind, other) => {
 
     for (const [answer, words] of [
       [refused('InternalFailure', 'broke'), 'The parameter group families could not be loaded: InternalFailure: broke'],
-      [
-        refused('NotImplemented', '', 501),
-        `Not implemented by the emulator. The emulator answered 501 Not Implemented for ${FAMILIES}.`,
-      ],
+      [UNSUPPORTED, `Not implemented by the emulator. The emulator answered 501 Not Implemented for ${FAMILIES}.`],
       [versionsXml([]), 'No parameter group families found.'],
     ] as const) {
       expect(trigger(FAMILY)).toHaveTextContent('mysql8.0');
       handlers.set(FAMILIES, () => answer);
       await openList(FAMILY);
-      await waitFor(() => expect(text(dropdown(FAMILY).getElement())).toContain(words));
+      await waitFor(() => expect(text(dropdown(FAMILY).findFooterRegion()?.getElement())).toContain(words));
       await closeList(FAMILY);
     }
-    expect(field(FAMILY)).toHaveTextContent("mysql8.0 is no longer in the emulator's list.");
-    expect(trigger(FAMILY)).toHaveTextContent('Choose a parameter group family');
+    await waitFor(() => expect(trigger(FAMILY)).toHaveTextContent('Choose a parameter group family'));
+    expect(warningOf(FAMILY)).toBe("mysql8.0 is no longer in the emulator's list.");
   });
 
   it('asks for the name, the description, the family and valid tags before it sends', async () => {
     hold(kind, []);
     await openForm(kind);
     submit();
-    expect(await screen.findByText(`Enter a value for ${kind.one} name.`)).toBeInTheDocument();
-    expect(screen.getByText('Enter a value for Description.')).toBeInTheDocument();
-    expect(field(FAMILY)).toHaveTextContent('Choose a parameter group family.');
+    expect(errorOf(nameOf(kind))).toBe(`Enter a value for ${kind.one} name.`);
+    expect(errorOf(DESCRIPTION)).toBe('Enter a value for Description.');
+    expect(errorOf(FAMILY)).toBe('Choose a parameter group family.');
     expect(input(nameOf(kind))).toHaveFocus();
     enter(nameOf(kind), 'app');
     submit();
@@ -704,7 +838,7 @@ describe.each(KINDS)('creating a %s parameter group', (_, kind, other) => {
     await choose(FAMILY, 'postgres18');
     addTag(0, '', 'orphan');
     submit();
-    expect(await screen.findByText('Enter a key.')).toBeInTheDocument();
+    expect(tagKeyErrorOf(1)).toBe('Enter a key.');
     expect(inputsOf(kind.create)).toEqual([]);
   });
 
@@ -720,7 +854,7 @@ describe.each(KINDS)('creating a %s parameter group', (_, kind, other) => {
     ] as const) {
       handlers.set(kind.create, () => refused(code, message));
       submit();
-      expect(await screen.findByText(new RegExp(message))).toHaveTextContent(`${code}: ${message}`);
+      await waitFor(() => expect(formRefusal()?.findContent().getElement()).toHaveTextContent(`${code}: ${message}`));
       expect(router.state.location.pathname).toBe(`${kind.path}/create`);
       expect(input(nameOf(kind))).toHaveValue('App-Params');
       expect(input(DESCRIPTION)).toHaveValue('For the app');
@@ -772,12 +906,65 @@ describe.each(KINDS)('creating a %s parameter group', (_, kind, other) => {
       expect(screen.getByLabelText('Restore choices')).toHaveTextContent(kind === DB ? 'app-params' : 'restore'),
     );
     await act(async () => list.give(refused('InternalFailure', 'broke')));
-    expect(await screen.findByText(`${kind.create} succeeded. Could not refresh ${kind.one}s.`)).toBeInTheDocument();
+    await expectEmptySlot('InternalFailure: broke', `${kind.create} succeeded. Could not refresh ${kind.one}s.`);
     expect(flashes('success')).toEqual([`${kind.one} app-params created.`]);
     handlers.set(kind.list, () => groupsXml(kind, held.groups));
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(retry());
     await expectNames(['app-params']);
     expect(inputsOf(kind.create)).toHaveLength(1);
+  });
+
+  it.each([
+    ['no group', () => ''],
+    ['a group without a name', () => groupXml(kind, { name: '', description: 'For the app' })],
+  ])('says an accepted creation answered with %s has no name, and reads the list again', async (_case, answer) => {
+    // The restore's choices are of the DB kind: a creation of the other kind leaves them as they are.
+    hold(DB, [group('earlier')]);
+    hold(kind, [group('earlier')]);
+    const router = await openForm(kind, true);
+    await waitFor(() => expect(screen.getByLabelText('Restore choices')).toHaveTextContent(/^earlier$/));
+    await fill(kind, 'postgres18', 'Entered');
+    const list = later();
+    const after = groupsXml(kind, [group('as-held'), group('earlier')]);
+    let reads = 0;
+    handlers.set(kind.create, () => {
+      // For the DB kind the choices and the list share the operation; the choices, already open, are asked first.
+      handlers.set(kind.list, () => {
+        reads += 1;
+        return kind === DB && reads === 1 ? after : list.answer;
+      });
+      return answer();
+    });
+    submit();
+    await expectSuccess(`${kind.one} created.`);
+    expect(flashes('info')).toEqual([`The emulator did not return the name of the new ${kind.one}.`]);
+    expect(flashLinks()).toEqual([]);
+    expect(router.state.location.pathname).toBe(kind.path);
+    await waitFor(() =>
+      expect(screen.getByLabelText('Restore choices')).toHaveTextContent(
+        kind === DB ? 'as-held, earlier' : /^earlier$/,
+      ),
+    );
+    await act(async () => list.give(refused('InternalFailure', 'broke')));
+    await expectEmptySlot('InternalFailure: broke', `${kind.create} succeeded. Could not refresh ${kind.one}s.`);
+    handlers.set(kind.list, () => after);
+    fireEvent.click(retry());
+    await expectNames(['as-held', 'earlier']);
+    expect(flashes('success')).toEqual([`${kind.one} created.`]);
+    expect(document.body).not.toHaveTextContent(/entered/i);
+    expect(inputsOf(kind.create)).toHaveLength(1);
+  });
+
+  it('keeps the result and its link apart from a list the emulator does not implement', async () => {
+    hold(kind, []);
+    await openForm(kind);
+    await fill(kind);
+    handlers.set(kind.list, () => UNSUPPORTED);
+    submit();
+    await expectEmptySlot(...unsupportedWords(kind.list), `${kind.create} succeeded. Could not refresh ${kind.one}s.`);
+    await expectUnavailable([retry(), control('Refresh')], notImplemented(kind.list));
+    expect(flashes('success')).toEqual([`${kind.one} app-params created.`]);
+    expect(flashLinks()).toEqual([`${kind.path}/group/app-params`]);
   });
 
   it('links the created group in the flash on the list, which leads to the page of its kind', async () => {
@@ -792,21 +979,21 @@ describe.each(KINDS)('creating a %s parameter group', (_, kind, other) => {
     const link = within(flash).getByRole('link', { name: 'app-params' });
     expect(link).toHaveAttribute('href', `${kind.path}/group/app-params`);
     fireEvent.click(link);
-    expect(await screen.findByRole('heading', { level: 1, name: 'app-params' })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe(`${kind.path}/group/app-params`);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`${kind.path}/group/app-params`));
+    await waitFor(() => expectTitle('app-params'));
     await waitFor(() => expect(inputsOf(kind.list).at(-1)).toEqual({ [`${kind.tag}Name`]: 'app-params' }));
     expect(inputsOf(other.list)).toEqual([]);
   });
 
   it('names an unsupported creation and keeps its control, unavailable', async () => {
     hold(kind, []);
-    handlers.set(kind.create, () => refused('NotImplemented', '', 501));
+    handlers.set(kind.create, () => UNSUPPORTED);
     await openForm(kind);
     await fill(kind);
     submit();
-    expect(
-      await screen.findByText(`The emulator answered 501 Not Implemented for ${kind.create}.`),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(formRefusal()?.findContent().getElement()).toHaveTextContent(`501 Not Implemented for ${kind.create}.`),
+    );
     expect(isDisabled(submitButton())).toBe(true);
     submit();
     expect(inputsOf(kind.create)).toHaveLength(1);
@@ -821,13 +1008,15 @@ describe.each(KINDS)('creating a %s parameter group', (_, kind, other) => {
     enter(nameOf(kind), 'app');
     const asked = async () => {
       cancel();
-      return within(await screen.findByRole('dialog', { name: 'Discard what you entered?' }));
+      const opened = await dialogOf();
+      expect(text(modal().findHeader().getElement())).toBe('Discard what you entered?');
+      return opened;
     };
     fireEvent.click((await asked()).getByRole('button', { name: 'Keep editing' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await expectNoDialog();
     await asked();
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape', code: 'Escape', keyCode: 27 });
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await expectNoDialog();
     expect(input(nameOf(kind))).toHaveValue('app');
     fireEvent.click((await asked()).getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(router.state.location.pathname).toBe(kind.path));
@@ -836,7 +1025,7 @@ describe.each(KINDS)('creating a %s parameter group', (_, kind, other) => {
     enter(nameOf(kind), '');
     cancel();
     await waitFor(() => expect(router.state.location.pathname).toBe(kind.path));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(PAGE.findModal()).toBeNull();
     expect(inputsOf(kind.create)).toEqual([]);
   });
 });
@@ -865,17 +1054,10 @@ describe.each(KINDS)('a %s parameter group', (_, kind, other) => {
     );
     open(groupPath(kind));
     await expectNames(['archive_timeout', 'no_value', 'empty_value']);
-    const page = PAGE.findContentLayout()?.getElement() ?? document.body;
-    for (const words of ['postgres18', 'app text', arnOf(kind, 'app'), DISCLAIMER]) {
-      expect(page).toHaveTextContent(words);
-    }
-    expect(page).not.toHaveTextContent('the other kind');
-    expect(
-      PAGE.findTable()
-        ?.findColumnHeaders()
-        .slice(1)
-        .map((header) => text(header.getElement())),
-    ).toEqual(COLUMNS);
+    await expectDetails(kind);
+    expect(text(PAGE.findTable()?.findHeaderSlot()?.findHeader()?.findDescription()?.getElement())).toBe(DISCLAIMER);
+    expect(document.body).not.toHaveTextContent('the other kind');
+    expect(columnHeaders()).toEqual(COLUMNS);
     expect(rows()).toEqual([
       [
         'archive_timeout',
@@ -895,9 +1077,9 @@ describe.each(KINDS)('a %s parameter group', (_, kind, other) => {
     fireEvent.click(screen.getByRole('radio', { name: 'empty_value' }));
     expect(reasonOf(control('Edit parameter'))).toBe('The emulator reports this parameter as not modifiable.');
     fireEvent.click(control('Edit parameter'));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(PAGE.findModal()).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(nextPage());
     await expectNames(['work_mem']);
     fireEvent.click(control('Refresh'));
     await expectNames(['archive_timeout', 'no_value', 'empty_value']);
@@ -912,9 +1094,9 @@ describe.each(KINDS)('a %s parameter group', (_, kind, other) => {
     const read = later();
     handlers.set(kind.parameters, () => read.answer);
     const router = open(groupPath(kind));
-    expect(await screen.findByText('Loading parameters')).toBeInTheDocument();
-    expect(screen.getByText(`These ${kind.one}s are in your local emulator`)).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1, name: 'app' })).toBeInTheDocument();
+    await waitFor(() => expect(loadingText()).toBe('Loading parameters'));
+    await expectNotice(kind);
+    expectTitle('app');
     expect(
       crumbs()
         .map((crumb) => text(crumb.getElement()))
@@ -923,20 +1105,22 @@ describe.each(KINDS)('a %s parameter group', (_, kind, other) => {
     expect(crumbs().at(-2)?.getElement()).toHaveAttribute('href', kind.path);
     expect(PAGE.findSideNavigation()?.findActiveLink()?.getElement()).toHaveAttribute('href', kind.path);
     await act(async () => read.give(paramsXml([])));
-    expect(await screen.findByText('No parameters returned for this group.')).toBeInTheDocument();
+    await expectEmptySlot('No parameters returned for this group.');
 
     for (const [, failure, words] of FAILURES(kind.parameters)) {
       handlers.set(kind.parameters, () => failure);
       fireEvent.click(control('Refresh'));
-      for (const word of words) await waitFor(() => expect(emptySlot()).toHaveTextContent(word));
-      await expectArn(kind);
+      await expectEmptySlot(...words);
+      await expectDetails(kind);
     }
     handlers.set(kind.parameters, () => paramsXml([BOOLEAN]));
-    fireEvent.click(within(emptySlot()).getByRole('button', { name: 'Retry' }));
+    fireEvent.click(retry());
     await expectNames(['autovacuum']);
 
     await act(() => router.navigate(groupPath(kind, 'gone')));
-    expect(await screen.findByText(`${kind.one} not found`)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(text(PAGE.findContainer()?.findContent().getElement())).toContain(`${kind.one} not found`),
+    );
     expect(PAGE.findTable()).toBeNull();
     fireEvent.click(screen.getByRole('link', { name: `View ${kind.one}s` }));
     await waitFor(() => expect(router.state.location.pathname).toBe(kind.path));
@@ -948,11 +1132,69 @@ describe.each(KINDS)('a %s parameter group', (_, kind, other) => {
     handlers.set(kind.list, () => refused('InternalFailure', 'broke'));
     open(groupPath(kind));
     // Shown in the group's place, and announced.
-    expect(await screen.findAllByText(`Could not load ${kind.one}.`)).toHaveLength(2);
+    await expectDetailsFailure(`Could not load ${kind.one}.`);
+    expect(screen.getAllByText(`Could not load ${kind.one}.`)).toHaveLength(2);
     await expectNames(['autovacuum']);
     handlers.set(kind.list, answer);
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await expectArn(kind);
+    fireEvent.click(retryDetails());
+    await expectDetails(kind);
+  });
+
+  it('keeps a group read it cannot make unavailable, while the parameters are read, edited and refreshed', async () => {
+    hold(kind, [group('app')], [DURATION]);
+    handlers.set(kind.list, () => UNSUPPORTED);
+    open(groupPath(kind));
+    await expectDetailsFailure(...unsupportedWords(kind.list));
+    await expectNames(['log_min_duration']);
+    await expectUnavailable([retryDetails()], notImplemented(kind.list));
+    const parameters = inputsOf(kind.parameters).length;
+    await press('Refresh');
+    await waitFor(() => expect(inputsOf(kind.parameters)).toHaveLength(parameters + 1));
+    await expectNames(['log_min_duration']);
+
+    const dialog = await openEditor('log_min_duration');
+    fireEvent.change(dialog.getByRole('textbox', { name: VALUE }), { target: { value: '250' } });
+    save(dialog);
+    await expectSuccess('Parameter log_min_duration saved in app.');
+    await waitFor(() => expect(rows()[0]?.[1]).toBe('250'));
+    await expectDetailsFailure(
+      ...unsupportedWords(kind.list),
+      `${kind.modify} succeeded. Could not refresh ${kind.one}.`,
+    );
+    expect(isDisabled(retryDetails())).toBe(true);
+    expect(inputsOf(kind.list)).toHaveLength(1);
+  });
+
+  it('keeps a parameter read it cannot make unavailable, while the group is refreshed', async () => {
+    hold(kind, [group('app')]);
+    handlers.set(kind.parameters, ({ Marker }) =>
+      Marker === undefined ? paramsXml([DURATION], 'page-2') : UNSUPPORTED,
+    );
+    open(groupPath(kind));
+    await expectNames(['log_min_duration']);
+    await expectDetails(kind);
+    fireEvent.click(nextPage());
+    await expectEmptySlot(...unsupportedWords(kind.parameters));
+    await expectUnavailable([retry()], notImplemented(kind.parameters));
+    await expectUnavailable([previousPage()], '');
+    const parameters = inputsOf(kind.parameters).length;
+    const groups = inputsOf(kind.list).length;
+    await press('Refresh');
+    await waitFor(() => expect(inputsOf(kind.list)).toHaveLength(groups + 1));
+    await expectDetails(kind);
+    expect(isDisabled(retry())).toBe(true);
+    expect(inputsOf(kind.parameters)).toHaveLength(parameters);
+  });
+
+  it('keeps Refresh unavailable when the emulator implements neither read', async () => {
+    handlers.set(kind.list, () => UNSUPPORTED);
+    handlers.set(kind.parameters, () => UNSUPPORTED);
+    open(groupPath(kind));
+    await expectDetailsFailure(...unsupportedWords(kind.list));
+    await expectEmptySlot(...unsupportedWords(kind.parameters));
+    await expectUnavailable([control('Refresh')], `${notImplemented(kind.list)} ${notImplemented(kind.parameters)}`);
+    await expectUnavailable([retryDetails()], notImplemented(kind.list));
+    await expectUnavailable([retry()], notImplemented(kind.parameters));
   });
 
   it('saves one whole changed tuple and shows the value, source and method read back on the edited page', async () => {
@@ -962,7 +1204,7 @@ describe.each(KINDS)('a %s parameter group', (_, kind, other) => {
     );
     open(groupPath(kind));
     await expectNames(['log_min_duration']);
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(nextPage());
     await expectNames(['autovacuum']);
     const dialog = await openEditor('autovacuum');
     expect(saveButton(dialog)).toHaveAttribute('aria-disabled', 'true');
@@ -985,7 +1227,7 @@ describe.each(KINDS)('a %s parameter group', (_, kind, other) => {
     await waitFor(() => expect(inputsOf(kind.modify)).toHaveLength(1));
     save(dialog);
     fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(PAGE.findModal()).not.toBeNull();
     expect(flashes('success')).toEqual([]);
     const change = tuple(kind, 'autovacuum', '0', 'immediate');
     const answer = await accept(change);
@@ -1015,7 +1257,7 @@ describe.each(KINDS)('a %s parameter group', (_, kind, other) => {
     dialog = await openEditor('search_path');
     fireEvent.click(method(dialog, /^Immediate/));
     save(dialog);
-    expect(await dialog.findByText('Enter a value, or choose Empty string.')).toBeInTheDocument();
+    expect(errorOf(VALUE)).toBe('Enter a value, or choose Empty string.');
     expect(dialog.getByRole('textbox', { name: VALUE })).toHaveFocus();
     expect(inputsOf(kind.modify)).toEqual([tuple(kind, 'log_min_duration', '-1', 'immediate')]);
   });
@@ -1030,7 +1272,7 @@ describe.each(KINDS)('a %s parameter group', (_, kind, other) => {
     const dialog = await openEditor('max_connections');
     fireEvent.change(dialog.getByRole('textbox', { name: VALUE }), { target: { value: '99999999' } });
     save(dialog);
-    expect(await dialog.findByText(new RegExp(message))).toHaveTextContent(`InvalidParameterValue: ${message}`);
+    await expectDialogRefusal(`InvalidParameterValue: ${message}`);
     expect(dialog.getByRole('textbox', { name: VALUE })).toHaveValue('99999999');
     expect(flashes('success')).toEqual([]);
   });
@@ -1053,18 +1295,22 @@ describe.each(KINDS)('a %s parameter group', (_, kind, other) => {
     await waitFor(() => expect(inputsOf(kind.list).length).toBeGreaterThan(reads));
     await act(async () => reread.give(refused('InternalFailure', 'broke')));
     const guidance = `${kind.modify} succeeded. Could not refresh parameters.`;
-    expect(await screen.findByText(guidance)).toBeInTheDocument();
-    await expectArn(kind);
+    await expectEmptySlot('InternalFailure: broke', guidance);
+    await expectDetails(kind);
     expect(flashes('success')).toEqual(['Parameter log_min_duration saved in app.']);
     handlers.set(kind.parameters, answer);
-    fireEvent.click(within(emptySlot()).getByRole('button', { name: 'Retry' }));
+    fireEvent.click(retry());
     await waitFor(() => expect(rows()[0]?.[1]).toBe('250'));
-    expect(screen.queryByText(guidance)).toBeNull();
+    // The read settled the edit: a later failure is the read's alone.
+    handlers.set(kind.parameters, () => refused('InternalFailure', 'broke again'));
+    await press('Refresh');
+    await expectEmptySlot('InternalFailure: broke again');
+    expect(emptySlot()).not.toHaveTextContent(guidance);
   });
 
   it('names an unsupported edit and keeps its control, unavailable', async () => {
     hold(kind, [group('app')], [DURATION]);
-    handlers.set(kind.modify, () => refused('NotImplemented', '', 501));
+    handlers.set(kind.modify, () => UNSUPPORTED);
     open(groupPath(kind));
     const dialog = await openEditor('log_min_duration');
     fireEvent.click(method(dialog, /^Immediate/));
@@ -1072,7 +1318,7 @@ describe.each(KINDS)('a %s parameter group', (_, kind, other) => {
     await waitFor(() =>
       expect(flashes('info')).toEqual([expect.stringContaining(`Not Implemented for ${kind.modify}`)]),
     );
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(PAGE.findModal()).toBeNull();
     expect(reasonOf(control('Edit parameter'))).toBe(`The emulator does not implement ${kind.modify}.`);
   });
 });
@@ -1106,7 +1352,7 @@ describe('the value of a parameter', () => {
     ]);
     await closeList(VALUE);
     save(dialog);
-    expect(await dialog.findByText('Choose an apply method this parameter takes.')).toBeInTheDocument();
+    expect(errorOf('Apply method')).toBe('Choose an apply method this parameter takes.');
     expect(inputsOf(DB.modify)).toEqual([]);
     fireEvent.click(method(dialog, /^Pending reboot/));
     expect(dialog.getAllByRole('radio')).toHaveLength(1);
@@ -1117,7 +1363,7 @@ describe('the value of a parameter', () => {
 
   it('joins the chosen members of a list, and sends an empty one only when it is chosen', async () => {
     let dialog = await openFor(CONNECTIONS);
-    expect(field(VALUE)).toHaveTextContent('No value returned.');
+    expect(text(formField(VALUE).findDescription()?.getElement())).toBe('No value returned.');
     await choose(VALUE, 'receipt');
     await choose(VALUE, 'receipt');
     expect(saveButton(dialog)).toHaveAttribute('aria-disabled', 'true');
@@ -1131,7 +1377,7 @@ describe('the value of a parameter', () => {
     await choose(VALUE, 'receipt');
     await choose(VALUE, 'authorization');
     save(dialog);
-    expect(await dialog.findByText('Choose at least one value, or Empty string.')).toBeInTheDocument();
+    expect(errorOf(VALUE)).toBe('Choose at least one value, or Empty string.');
     await choose(VALUE, 'all');
     await choose(VALUE, 'Empty string');
     const tokens = () =>
@@ -1156,12 +1402,12 @@ describe('the value of a parameter', () => {
     let dialog = await openFor(MAXIMUM);
     const value = () => dialog.getByRole<HTMLInputElement>('textbox', { name: VALUE });
     expect(value()).toHaveValue('LEAST({DBInstanceClassMemory/9531392},5000)');
-    expect(field(VALUE)).toHaveTextContent('Data type: integer · Allowed values: 6-8388607');
+    expect(constraintOf(VALUE)).toBe('Data type: integer · Allowed values: 6-8388607');
     expect(dialog.getAllByRole('radio')).toHaveLength(1);
     expect(dialog.queryByRole('checkbox')).toBeNull();
     fireEvent.change(value(), { target: { value: '' } });
     save(dialog);
-    expect(await dialog.findByText('Enter a value.')).toBeInTheDocument();
+    expect(errorOf(VALUE)).toBe('Enter a value.');
     fireEvent.change(value(), { target: { value: ' {DBInstanceClassMemory/2} ' } });
     save(dialog);
     await expectSuccess('Parameter max_connections saved in app.');
