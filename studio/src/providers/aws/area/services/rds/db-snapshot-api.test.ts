@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../lib/aws/client-factory';
-import { createDbSnapshot, deleteDbSnapshot, listDbSnapshots } from './db-snapshot-api';
+import { createDbSnapshot, deleteDbSnapshot, getDbSnapshot, listDbSnapshots } from './db-snapshot-api';
 
 const ENDPOINT = engineEndpoint(9859);
 const signal = new AbortController().signal;
@@ -45,6 +45,19 @@ it('maps every shown value and the ARN, and leaves an absent one out', async () 
     ],
     next: 'next',
   });
+});
+
+it('reads one DB snapshot by its exact identifier, with its storage', async () => {
+  const row = (id: string) =>
+    `<DBSnapshot><DBSnapshotIdentifier>${id}</DBSnapshotIdentifier><StorageType>gp2</StorageType><AllocatedStorage>20</AllocatedStorage></DBSnapshot>`;
+  result = `<DBSnapshots>${row('nightly')}${row('Nightly')}</DBSnapshots>`;
+  expect(await getDbSnapshot(ENDPOINT, 'Nightly', signal)).toStrictEqual({
+    id: 'Nightly',
+    status: '',
+    storageType: 'gp2',
+    allocatedStorage: 20,
+  });
+  expect(await getDbSnapshot(ENDPOINT, 'NIGHTLY', signal)).toBeUndefined();
 });
 
 it('answers the identifier the emulator gave the new DB snapshot', async () => {
