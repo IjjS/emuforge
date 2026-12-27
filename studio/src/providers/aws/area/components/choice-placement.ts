@@ -117,18 +117,23 @@ export function makeRoomBelow(field: HTMLElement, trigger: Element): { moved: bo
 
 /**
  * The page moved while the mouse button is down, so the pointer may stand on a choice that Cloudscape would take as
- * the button is released: the release of the press that opened the list chooses nothing.
+ * the button is released: the release of the press that opened the list chooses nothing. It holds for that press alone:
+ * one released outside the window is never told here, and the next press ends the wait for it.
  */
 export function ignoreRelease(field: HTMLElement) {
+  const waiting = new AbortController();
+  const { signal } = waiting;
   window.addEventListener(
     'mouseup',
     (event) => {
+      waiting.abort();
       if (event.target instanceof Element && event.target.closest('[role="listbox"]') !== null) {
         if (field.contains(event.target)) event.stopPropagation();
       }
     },
-    { capture: true, once: true },
+    { capture: true, signal },
   );
+  window.addEventListener('mousedown', () => waiting.abort(), { capture: true, signal });
 }
 
 /** Moves the page by the least that takes `target` out from under the bars or the window's end; not when it is clear. */

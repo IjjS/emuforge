@@ -1,3 +1,4 @@
+import Select from '@cloudscape-design/components/select';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider, useIsFetching } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -6,7 +7,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RequestError } from '../../../../lib/aws/request';
-import { ChoiceSelect, type ChoiceSelectProps } from './choice-select';
+import { ChoiceSelect, useChoiceField, type ChoiceSelectProps } from './choice-select';
 import type { AreaConnection } from './emulator-line';
 import type { ChoiceFiltering, ChoiceSource } from './use-paged-choices';
 import type { TokenPage } from './use-token-listing';
@@ -1043,6 +1044,8 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
   type Edges = [top: number, bottom: number];
   const WINDOW = 800;
   let places: Partial<Record<'trigger' | 'filter' | 'list' | 'choice', Edges>>;
+  /** Where every element stands across the window, for a case that states the window's width. */
+  let across: [left: number, right: number];
   let movesOfPage: () => (number | undefined)[];
 
   function placeOf(element: Element): Edges {
@@ -1055,10 +1058,12 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
 
   beforeEach(() => {
     places = {};
+    across = [0, 0];
     vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(WINDOW);
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
       const [top, bottom] = placeOf(this);
-      return new DOMRect(0, top, 0, bottom - top);
+      const [left, right] = across;
+      return new DOMRect(left, top, right - left, bottom - top);
     });
     const moves: (number | undefined)[] = [];
     vi.spyOn(window, 'scrollBy').mockImplementation((to?: ScrollToOptions | number) => {
@@ -1167,6 +1172,45 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
       expect(chosen).toEqual([thing('a')]);
     });
 
+    /** Opens the field by a press that moves the page, then closes it with Escape and opens it by a key, moving it again. */
+    const pressThenReopenByKey = async (release: () => void) => {
+      read.mockResolvedValue({ items: [thing('a')] });
+      places = { trigger: [740, 780] };
+      open();
+      press();
+      await waitFor(() => expectOptions({ a: 'a' }));
+      release();
+      expect(chosen).toEqual([]);
+      select().findFilteringInput()?.findNativeInput().keydown(27);
+      // Awaited so that the field's own observer of the trigger has seen each change before the next.
+      await act(() => Promise.resolve());
+      expect(isOpen()).toBe(false);
+      const moved = movesOfPage().length;
+      enter();
+      await act(() => Promise.resolve());
+      expect(isOpen()).toBe(true);
+      expect(movesOfPage().length).toBeGreaterThan(moved);
+    };
+    const choiceA = () => {
+      const found = select().findDropdown().findOptionByValue('a')?.getElement();
+      if (found === undefined) throw new Error('no choice');
+      return found;
+    };
+
+    it('that release on a choice, then Escape and a key that opens the list → one press on a choice chooses it', async () => {
+      await pressThenReopenByKey(() => fireEvent.mouseUp(choiceA()));
+      fireEvent.mouseDown(choiceA());
+      fireEvent.mouseUp(choiceA());
+      expect(chosen).toEqual([thing('a')]);
+    });
+
+    it('that release outside the window, never told → the next press on a choice still chooses it', async () => {
+      await pressThenReopenByKey(() => undefined);
+      fireEvent.mouseDown(choiceA());
+      fireEvent.mouseUp(choiceA());
+      expect(chosen).toEqual([thing('a')]);
+    });
+
     it('in a window too short for field and list → the fixed choice still says its description', async () => {
       vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(256);
       places = { trigger: [150, 210] };
@@ -1216,8 +1260,16 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
   });
 
   describe('a window of another size', () => {
-    const turn = async () => {
-      vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(390);
+    /** Sizes the window as a phone held upright, or on its side; the page's width is the window's. */
+    const sizeWindow = (width: number, height: number) => {
+      vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(width);
+      vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(height);
+      vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+        return this === document.documentElement ? width : 0;
+      });
+    };
+    const turn = async (width = 0) => {
+      sizeWindow(width, 390);
       fireEvent(window, new Event('resize'));
       // Past the two frames in which the field looks at its list again.
       await act(async () => {
@@ -1259,6 +1311,53 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
       await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
       expect(holder('sent')).toHaveFocus();
       expect(chosen).toEqual([thing('a')]);
+    });
+
+    describe('from upright, 390 by 844, to its side, 844 by 390, with a choice made', () => {
+      const upright = async () => {
+        sizeWindow(390, 844);
+        across = [16, 374];
+        places = { trigger: [200, 240], filter: [244, 274], list: [244, 600] };
+        await openOnChoice();
+        expect(triggerText()).toContain('a');
+      };
+
+      it('the list, now wider than the window was, in sight → it stays open, and the keyboard goes on in it', async () => {
+        await upright();
+        across = [16, 828];
+        places = { trigger: [60, 100], filter: [104, 134], list: [104, 380] };
+        await turn(844);
+        expect(isOpen()).toBe(true);
+        expect(holder('sent')).toHaveFocus();
+        expect(triggerText()).toContain('a');
+        expect(chosen).toEqual([thing('a')]);
+        const input = select().findFilteringInput()?.findNativeInput();
+        input?.keydown(40);
+        input?.keydown(40);
+        input?.keydown(13);
+        expect(chosen).toEqual([thing('a'), thing('b')]);
+        expect(triggerText()).toContain('b');
+      });
+
+      it.each([
+        ['beyond the end of the window', [16, 828], [104, 700]],
+        ['beyond the side of the window', [500, 858], [104, 380]],
+      ] as const)('the list %s → it closes to its field, keeps the choice and opens again', async (...given) => {
+        const [, [left, right], [top, bottom]] = given;
+        await upright();
+        across = [left, right];
+        places = { trigger: [60, 100], filter: [104, 134], list: [top, bottom] };
+        await turn(844);
+        expect(isOpen()).toBe(false);
+        expect(select().findTrigger().getElement()).toHaveFocus();
+        expect(triggerText()).toContain('a');
+        enter();
+        await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+        expect(isOpen()).toBe(true);
+        expect(holder('sent')).toHaveFocus();
+        expect(triggerText()).toContain('a');
+        expect(chosen).toEqual([thing('a')]);
+      });
     });
 
     describe('the page laid out again only after the list has closed', () => {
@@ -1444,6 +1543,42 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
       expect(holder(filtering)).toHaveFocus();
     });
 
+    it.each(CASES)('%s, filter "%s", the page scrolled away and back → it stays where it is', async (...given) => {
+      const [outcome, filtering] = given;
+      const { end, scrollIntoView } = await askForMore(filtering);
+      pageAt(200);
+      pageAt(0);
+      places = COVERED;
+      expect(holder(filtering)).toHaveFocus();
+      await end(outcome);
+      expectOutcome(outcome);
+      expect(movesOfPage()).toEqual([]);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      expect(holder(filtering)).toHaveFocus();
+    });
+
+    it.each(['answered', 'failed'] as const)(
+      '%s, the page told of its own move by "Load more" → what has the focus is in sight again',
+      async (outcome) => {
+        // The press on "Load more" moves the page to 120; the browser tells of it only afterwards.
+        let at = 0;
+        vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => at);
+        const moves = vi.mocked(window.scrollBy).getMockImplementation();
+        vi.mocked(window.scrollBy).mockImplementation((to?: ScrollToOptions | number) => {
+          at += typeof to === 'object' ? (to.top ?? 0) : 0;
+          (moves as ((to?: ScrollToOptions | number) => void) | undefined)?.(to);
+        });
+        places = { filter: [890, 920] };
+        const { end } = await askForMore('sent');
+        expect(at).toBe(120);
+        fireEvent.scroll(window);
+        places = COVERED;
+        await end(outcome);
+        expectOutcome(outcome);
+        expect(movesOfPage()).toEqual([120, -40]);
+      },
+    );
+
     it.each(['answered', 'failed'] as const)(
       '%s, only the options scrolled meanwhile → the filter is brought into sight as without it',
       async (outcome) => {
@@ -1482,6 +1617,97 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
       await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
       expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
       expect(dropdownText()).not.toContain('could not be loaded');
+    });
+
+    describe('in a window too short for field and list, a fixed choice in the list', () => {
+      const FIXED_NONE = { value: '', label: 'None' };
+      /** A form with words of its own for a failure, which offers no "Retry" for an operation the emulator lacks. */
+      function OwnWords() {
+        const { choices, fieldRef, shown, props } = useChoiceField<Thing>(
+          { source: source('none'), connection: CONNECTION, things: 'things' },
+          FIXED_NONE,
+        );
+        const { failure } = choices;
+        return (
+          <div ref={fieldRef}>
+            <Select
+              {...props}
+              selectedOption={FIXED_NONE}
+              options={shown}
+              dropdownRole="dialog"
+              {...(failure === undefined
+                ? {}
+                : {
+                    errorText: `The form's own words for ${failure.kind}.`,
+                    recoveryText: failure.kind === 'not-implemented' ? '' : 'Retry',
+                  })}
+            />
+          </div>
+        );
+      }
+      const openOwnWords = () => {
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        render(
+          <QueryClientProvider client={client}>
+            <OwnWords />
+          </QueryClientProvider>,
+        );
+        press();
+      };
+      beforeEach(() => {
+        vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(256);
+        places = { trigger: [150, 210] };
+      });
+      const NOT_IMPLEMENTED = new RequestError({ kind: 'not-implemented', operation: 'ListThings' });
+      const BROKEN = new RequestError({ kind: 'other', operation: 'ListThings', code: 'Broken' });
+
+      it('a form\'s own words for a 501 → they stand alone, without "Retry", and nothing is asked again', async () => {
+        read.mockRejectedValue(NOT_IMPLEMENTED);
+        openOwnWords();
+        await waitFor(() => expect(dropdownText()).toContain("The form's own words for not-implemented."));
+        expect(shown()).toEqual(['None']);
+        expect(dropdownText()).not.toContain('could not be loaded');
+        expect(select().findErrorRecoveryButton()).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+        expect(read).toHaveBeenCalledTimes(1);
+      });
+
+      it("a form's own words for a failure it can recover from → they stand alone, with the form's one Retry", async () => {
+        read.mockRejectedValueOnce(BROKEN).mockResolvedValueOnce({ items: [thing('a')] });
+        openOwnWords();
+        await waitFor(() => expect(dropdownText()).toContain("The form's own words for other."));
+        expect(shown()).toEqual(['None']);
+        expect(dropdownText()).not.toContain('could not be loaded');
+        expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1);
+        select().findErrorRecoveryButton()?.click();
+        await waitFor(() => expect(shown()).toEqual(['None', 'a']));
+      });
+
+      it('the shared words for a 501 → Cloudscape says them, as in any window', async () => {
+        read.mockRejectedValue(NOT_IMPLEMENTED);
+        open({ filtering: 'none', fixed: 'None' });
+        press();
+        await waitFor(() => expect(dropdownText()).toContain('501 Not Implemented for ListThings.'));
+        expect(shown()).toEqual(['None']);
+        expect(select().findErrorRecoveryButton()).not.toBeNull();
+        expect(document.querySelector('.aws-area-choice-failure')).toBeNull();
+      });
+
+      it('failed while the list was closed → on opening again the whole failure leaves room for the choices', async () => {
+        let refuse: (error: Error) => void = () => undefined;
+        read.mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)));
+        open({ filtering: 'none', fixed: 'None' });
+        press();
+        await waitFor(() => expect(statusText()).toBe('Loading things'));
+        select().closeDropdown();
+        await act(() => Promise.resolve());
+        act(() => refuse(BROKEN));
+        await waitFor(() => expect(screen.getByTestId('reads-in-flight')).toHaveTextContent('0'));
+        press();
+        await waitFor(() => expect(document.querySelector('.aws-area-choice-failure')).not.toBeNull());
+        expect(dropdownText()).toContain('The things could not be loaded: Broken');
+        expect(shown()).toEqual(['None']);
+      });
     });
 
     /** The heights an element has, of what it holds and of itself, where a case states them. */
