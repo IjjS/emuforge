@@ -70,6 +70,21 @@ describe("RDS's screens", () => {
     for (const at of [path, `${path}/create`]) expect(screenAt(at).navigation.activeHref).toBe(path);
   });
 
+  it.each([
+    ['/aws/rds/db-parameter-groups', 'DB parameter group'],
+    ['/aws/rds/db-cluster-parameter-groups', 'DB cluster parameter group'],
+  ])('the parameter groups at %s, their create form and a group below it, the entry active on each', (path, one) => {
+    const list = { text: `${one}s`, href: path };
+    const group = `${path}/group/{name}`;
+    expect(title(path)).toBe(`${one}s`);
+    expect(crumbs(path)).toEqual([{ text: `${one}s` }]);
+    expect(title(`${path}/create`)).toBe(`Create ${one}`);
+    expect(crumbs(`${path}/create`)).toEqual([list, { text: `Create ${one}` }]);
+    expect(title(group, { name: 'default.postgres18' })).toBe('default.postgres18');
+    expect(crumbs(group, { name: 'default.postgres18' })).toEqual([list, { text: 'default.postgres18' }]);
+    for (const at of [path, `${path}/create`, group]) expect(screenAt(at).navigation.activeHref).toBe(path);
+  });
+
   it('every screen has a path below /aws/rds, a title, crumbs and a navigation, and no path twice', () => {
     const paths: string[] = [];
     for (const screen of SCREENS) {
