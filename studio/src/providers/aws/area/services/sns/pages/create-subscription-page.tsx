@@ -27,6 +27,7 @@ import {
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
+import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
 import { OPERATIONS, type AllowOutcome, type DeliveryProtocol, type SubscriptionProtocol } from '../api';
 import { EndpointSelect } from '../components/endpoint-select';
@@ -128,9 +129,14 @@ function withEndpoint(form: SubscribeForm, endpoint: EndpointChoice): SubscribeF
 }
 
 /** Why the dead-letter field is back on "None": the queue chosen was not of the endpoint queue's kind. */
-function clearedText(cleared: QueueItem): string {
+function clearedText(cleared: QueueItem): ReactNode {
   const kind = cleared.fifo ? 'standard' : 'FIFO';
-  return `${cleared.name} was cleared: the endpoint is a ${kind} queue, so its dead-letter queue must be ${kind} too.`;
+  return (
+    <>
+      <ValueText kind="name" value={cleared.name} /> was cleared: the endpoint is a {kind} queue, so its dead-letter
+      queue must be {kind} too.
+    </>
+  );
 }
 
 /** Whether anything differs from what the form showed when it opened (`aws-area.md`, entry 5). */
