@@ -940,6 +940,26 @@ describe('the open list and the page', () => {
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
+  it('the focus moved to another control of the open list while the further page is read → nothing scrolls', async () => {
+    const { answer } = holdSecondPage();
+    open({ filtering: 'local' });
+    select().openDropdown();
+    await waitFor(() => expectOptions({ a: 'a' }));
+    select().findFilteringInput()?.setInputValue('a');
+    const { scrollIntoView } = watchScrolls();
+    loadMore();
+    await waitFor(() => expect(statusText()).toBe('Loading things'));
+    const clear = select().findFilteringInput()?.findClearButton()?.getElement();
+    act(() => clear?.focus());
+    expect(clear).toHaveFocus();
+
+    answer({ items: [thing('ab')] });
+    await waitFor(() => expectOptions({ a: 'a', ab: 'ab' }));
+    expect(select().findDropdown().findOpenDropdown()).not.toBeNull();
+    expect(clear).toHaveFocus();
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
   it('the focus moved out of the field while the further page is read → it stays there and nothing scrolls', async () => {
     const { answer } = holdSecondPage();
     open();
