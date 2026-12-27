@@ -1261,6 +1261,55 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
       expect(chosen).toEqual([thing('a')]);
     });
 
+    describe('the page laid out again only after the list has closed', () => {
+      const frame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+      /** Closes the list by a resize, then lets the page take its new layout, which carries the field away. */
+      const closeAndCarryAway = async () => {
+        await openOnChoice();
+        places = { trigger: [60, 100], filter: [104, 134], list: [104, 700] };
+        vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(390);
+        fireEvent(window, new Event('resize'));
+        await frame();
+        expect(isOpen()).toBe(false);
+        expect(movesOfPage()).toEqual([]);
+        places = { trigger: [-240, -200] };
+      };
+      const settled = async () => {
+        for (let each = 0; each < 3; each += 1) await frame();
+      };
+
+      it('→ the field, which has the focus, is brought back once', async () => {
+        await closeAndCarryAway();
+        await settled();
+        expect(movesOfPage()).toEqual([-240]);
+        expect(select().findTrigger().getElement()).toHaveFocus();
+        await settled();
+        expect(movesOfPage()).toEqual([-240]);
+      });
+
+      it.each([
+        ['the wheel', () => fireEvent.wheel(document.body)],
+        ['a finger', () => fireEvent.touchMove(document.body)],
+        ['a key', () => fireEvent.keyDown(select().findTrigger().getElement(), { key: 'PageDown' })],
+        ['the scrollbar', () => fireEvent.pointerDown(document.documentElement)],
+      ])('and moved by %s → the page stays where the developer put it', async (_, move) => {
+        await closeAndCarryAway();
+        move();
+        await settled();
+        expect(movesOfPage()).toEqual([]);
+      });
+
+      it('and the focus on another control → the page is not moved', async () => {
+        await closeAndCarryAway();
+        render(<button type="button">Elsewhere</button>);
+        const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+        act(() => elsewhere.focus());
+        await settled();
+        expect(movesOfPage()).toEqual([]);
+        expect(elsewhere).toHaveFocus();
+      });
+    });
+
     it.each([
       ['still in the list → it stays open', [340, 384] as Edges, true],
       ['under what stands below the choices → it closes to its field', [384, 428] as Edges, false],
@@ -1478,6 +1527,96 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
         expect(screen.queryByRole('region')).toBeNull();
       },
     );
+
+    describe('refused while the keyboard is on a choice', () => {
+      const optionsList = () => {
+        const found = select().findDropdown().findOptionsContainer()?.getElement();
+        if (found === undefined) throw new Error('no options');
+        return found;
+      };
+      /** The list has room down to 300; the refusal, as it is shown at last, takes it up to `end`. */
+      const refuse = async (filtering: ChoiceFiltering, choice: Edges, end: number, before?: () => void) => {
+        const asked = await askForMore(filtering);
+        createWrapper(holder(filtering)).keydown(40);
+        places = { filter: [100, 130], list: [140, 300], choice };
+        before?.();
+        places = { ...places, list: [140, end] };
+        await asked.end('failed');
+        expect(shown()).toEqual(['a']);
+        expect(movesOfPage()).toEqual([]);
+        expect(asked.scrollIntoView).not.toHaveBeenCalled();
+      };
+
+      it.each([
+        ['sent', 'below the list', [240, 288] as Edges, 200, 88],
+        ['none', 'below the list', [240, 288] as Edges, 200, 88],
+        ['sent', 'cut at its end', [180, 228] as Edges, 200, 28],
+        ['sent', 'higher than the list, which then starts with its name', [180, 244] as Edges, 190, 40],
+        ['sent', 'still in it, which stays as it is', [150, 198] as Edges, 200, 0],
+      ] as const)('filter "%s", the choice %s → only the options are scrolled', async (...given) => {
+        const [filtering, , choice, end, moved] = given;
+        await refuse(filtering, choice, end);
+        expect(optionsList().scrollTop).toBe(moved);
+        expect(holder(filtering)).toHaveFocus();
+      });
+
+      it('the page scrolled meanwhile → the options are scrolled and the page stays', async () => {
+        await refuse('sent', [240, 288], 200, () => pageAt(200));
+        expect(optionsList().scrollTop).toBe(88);
+      });
+
+      it('the reason, made to scroll, takes more of the list → the choice is kept in what is left', async () => {
+        vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(256);
+        places = { trigger: [150, 210] };
+        const { end } = await askForMore('sent');
+        createWrapper(holder('sent')).keydown(40);
+        vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+          // The list loses its room only once the reason is a region of its own.
+          return this.matches('.aws-area-choice-failure') ? 200 : 0;
+        });
+        vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+          if (this.matches('[role="option"]')) return new DOMRect(0, 150, 0, 40);
+          const low = document.querySelector('.aws-area-choice-failure[role="region"]') !== null;
+          return this.matches('[role="listbox"]') ? new DOMRect(0, 140, 0, low ? 45 : 100) : new DOMRect(0, 150, 0, 10);
+        });
+        await end('failed');
+        expect(screen.getByRole('region')).toBeInTheDocument();
+        expect(optionsList().scrollTop).toBe(5);
+      });
+
+      const scrollAway = () => {
+        fireEvent.wheel(optionsList());
+        places = { ...places, choice: [-300, -252] };
+        fireEvent.scroll(optionsList());
+      };
+
+      it('the options scrolled away from it by the wheel → they stay where the developer put them', async () => {
+        await refuse('sent', [240, 288], 200, scrollAway);
+        expect(optionsList().scrollTop).toBe(0);
+      });
+
+      it('scrolled away and back to it → it is kept in sight', async () => {
+        await refuse('sent', [240, 288], 200, () => {
+          scrollAway();
+          places = { ...places, choice: [240, 288] };
+          fireEvent.scroll(optionsList());
+        });
+        expect(optionsList().scrollTop).toBe(88);
+      });
+
+      it('the focus on another control meanwhile → the options are not scrolled', async () => {
+        render(<button type="button">Elsewhere</button>);
+        const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+        const scrolled = vi.spyOn(Element.prototype, 'scrollTop', 'set');
+        const { end } = await askForMore('sent');
+        createWrapper(holder('sent')).keydown(40);
+        places = { filter: [100, 130], list: [140, 200], choice: [240, 288] };
+        act(() => elsewhere.focus());
+        await end('failed');
+        expect(scrolled).not.toHaveBeenCalled();
+        expect(elsewhere).toHaveFocus();
+      });
+    });
 
     it('scrolled away, failed, then "Retry" → the page asked for from the list is followed again', async () => {
       const { end, scrollIntoView } = await askForMore('sent');
