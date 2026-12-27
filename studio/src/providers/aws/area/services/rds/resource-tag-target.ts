@@ -51,7 +51,10 @@ export interface SnapshotTags {
   /** Once opened, the tags are those of the selected snapshot. */
   follow: (id: string | undefined) => void;
   close: () => void;
-  /** Hands over what removes the result of a tag's change, which goes once another snapshot or none is selected. */
+  /**
+   * Hands over what removes the result of a tag's change, which goes once another snapshot or none is selected, or the
+   * selected one is returned with another ARN or none.
+   */
   onResult: (retire: () => void) => void;
 }
 
@@ -59,40 +62,46 @@ export function useSnapshotTags(
   kind: TaggedKind,
   rows: readonly { id: string; arn?: string }[] | undefined,
 ): SnapshotTags {
-  /** The snapshot the tags were opened for; `shown` until a read no longer returns it. */
-  const [target, setTarget] = useState<{ id: string; shown: boolean }>();
+  /** The snapshot the tags were opened for, with the ARN last returned for it; `shown` until a read leaves it out. */
+  const [target, setTarget] = useState<{ id: string; arn: string | undefined; shown: boolean }>();
   const [opened, setOpened] = useState(0);
   const region = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (opened > 0) region.current?.focus();
   }, [opened]);
   const targetId = target?.id;
+  const targetArn = target?.arn;
   const retireResult = useRef<() => void>(undefined);
-  // Its result stays when the snapshot itself is gone, and goes with the selection.
+  // Its result stays while the list is read and when the snapshot itself is gone, and goes with the selection or its ARN.
   useEffect(
     () => () => {
       retireResult.current?.();
       retireResult.current = undefined;
     },
-    [targetId],
+    [targetId, targetArn],
   );
 
+  const rowOf = (wanted: string) => rows?.find((each) => each.id === wanted);
+  const row = target === undefined ? undefined : rowOf(target.id);
+  if (target !== undefined && row !== undefined && row.arn !== target.arn) {
+    setTarget({ ...target, arn: row.arn });
+  } else if (target?.shown === true && rows !== undefined && row === undefined) {
+    // A snapshot of the same name returned later is opened again by hand.
+    setTarget({ ...target, shown: false });
+  }
   const id = target?.shown === true ? target.id : undefined;
-  const row = id === undefined ? undefined : rows?.find((each) => each.id === id);
-  // A snapshot of the same name returned later is opened again by hand.
-  if (id !== undefined && rows !== undefined && row === undefined) setTarget({ id, shown: false });
-  const current = row === undefined ? undefined : { kind, id: row.id, arn: row.arn };
+  const current = id === undefined || row === undefined ? undefined : { kind, id, arn: row.arn };
   return {
     resource: useKeptResource(id, current, rows !== undefined),
     region,
     open: (next) => {
-      setTarget({ id: next, shown: true });
+      setTarget({ id: next, arn: rowOf(next)?.arn, shown: true });
       setOpened((count) => count + 1);
     },
     follow: (next) =>
       setTarget((last) => {
         if (last === undefined || next === last.id) return last;
-        return next !== undefined && last.shown ? { id: next, shown: true } : undefined;
+        return next !== undefined && last.shown ? { id: next, arn: rowOf(next)?.arn, shown: true } : undefined;
       }),
     close: () => setTarget(undefined),
     onResult: (retire) => {

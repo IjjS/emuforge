@@ -946,6 +946,48 @@ describe.each([
     await waitFor(() => expect(flashes('success')).toEqual([]));
   });
 
+  it.each([
+    ['another ARN', arnOf('snapshot', 'made-again')],
+    ['no ARN', undefined],
+  ])('the result of a tag stays while the list is read, and goes once its snapshot has %s', async (_, arn) => {
+    hold(surface, [['first', '1']], [other]);
+    await openTags(surface);
+    await select('first');
+    submit(await press('Remove tag'), 'Remove tag');
+    const result = `Tag first removed from ${surface.word} ${surface.id}.`;
+    await expectSuccess(result);
+    const refreshList = async (answer: Promise<Answer>) => {
+      await waitFor(() => expect(isDisabled(control('Refresh'))).toBe(false));
+      handlers.set(surface.read, () => answer);
+      const reads = inputsOf(surface.read).length;
+      fireEvent.click(control('Refresh'));
+      await waitFor(() => expect(inputsOf(surface.read).length).toBeGreaterThan(reads));
+      await waitFor(() => expect(PAGE.findTable()?.findLoadingText()).not.toBeNull());
+    };
+    const listOf = (row: Row) => RESOURCES[surface.read]?.([row, other]) ?? '';
+
+    // The same ARN again keeps it.
+    const same = later();
+    await refreshList(same.answer);
+    expect(flashes('success')).toEqual([result]);
+    await act(async () => same.give(listOf(surface)));
+    await screen.findByRole('radio', { name: surface.id });
+    expect(flashes('success')).toEqual([result]);
+
+    if (arn !== undefined) held.set(arn, [['second', '2']]);
+    const changed = later();
+    await refreshList(changed.answer);
+    expect(flashes('success')).toEqual([result]);
+    await act(async () => changed.give(listOf(arn === undefined ? { id: surface.id } : { id: surface.id, arn })));
+    await screen.findByRole('radio', { name: surface.id });
+    await waitFor(() => expect(flashes('success')).toEqual([]));
+    if (arn === undefined) {
+      expect(emptySlot()).toHaveTextContent('No ARN was returned for this resource.');
+    } else {
+      await expectTags([['second', '2']]);
+    }
+  });
+
   it('the result of a tag outlasts the snapshot itself, until another one is selected', async () => {
     hold(surface, [['first', '1']], [other]);
     await openTags(surface);
