@@ -10,7 +10,7 @@ import type { TagRow } from '../../lib/tag-rows';
 import { sendRds, text, withValues } from './api';
 
 // The calls of the DB subnet group screens (issue 581). The emulator may give a new group another name than the one
-// asked for (it lowers its case), so a creation answers the name it gave.
+// asked for (it lowers its case), so a creation answers the name it gave and never the one asked for.
 
 export const SUBNET_GROUP_OPERATIONS = {
   list: 'DescribeDBSubnetGroups',
@@ -98,12 +98,12 @@ export async function listSubnetGroups(
   return next === undefined ? { items } : { items, next };
 }
 
-/** Creates a DB subnet group; answers the name the emulator gave it. */
+/** Creates a DB subnet group; answers the name the emulator gave it, `undefined` when its answer has none. */
 export async function createSubnetGroup(
   endpoint: string,
   { name, description, subnetIds, tags }: NewSubnetGroup,
   signal: AbortSignal,
-): Promise<string> {
+): Promise<string | undefined> {
   const output = await sendRds(
     endpoint,
     SUBNET_GROUP_OPERATIONS.create,
@@ -119,7 +119,7 @@ export async function createSubnetGroup(
       ),
     signal,
   );
-  return text(output.DBSubnetGroup?.DBSubnetGroupName) ?? name;
+  return text(output.DBSubnetGroup?.DBSubnetGroupName);
 }
 
 /** Deletes the one DB subnet group `name`. */

@@ -261,10 +261,24 @@ function open(path: string, otherForms = false) {
 const PAGE = createWrapper(document.body);
 const text = (element: Element | null | undefined) => (element?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
+/** The body cell of the page's table at `row` and `column`, both from 0, its selection control left out. */
+const cell = (row: number, column: number) => PAGE.findTable()?.findBodyCell(row + 1, column + 2) ?? null;
+const columnHeaders = () =>
+  (PAGE.findTable()?.findColumnHeaders() ?? []).slice(1).map((header) => text(header.getElement()));
+
+/** What each row of the page's table shows, its selection control left out. */
 function rows(): string[][] {
-  return (PAGE.findTable()?.findRows() ?? []).map((row) =>
-    [...row.getElement().querySelectorAll('td, th')].slice(1).map(text),
+  const columns = columnHeaders();
+  return (PAGE.findTable()?.findRows() ?? []).map((_, row) =>
+    columns.map((_header, column) => text(cell(row, column)?.getElement())),
   );
+}
+
+/** The subnets of the group at `row`, opened in place. */
+function subnetsOf(row: number) {
+  const found = cell(row, 3)?.findExpandableSection();
+  if (!found) throw new Error(`Row ${String(row)} has no subnets to open.`);
+  return found;
 }
 
 const names = () => rows().map(([name]) => name);
@@ -307,12 +321,42 @@ async function expectSuccess(content: string) {
   await waitFor(() => expect(flashes('success')).toEqual([content]));
 }
 
-const emptySlot = () => PAGE.findTable()?.findEmptySlot()?.getElement() as HTMLElement;
+/** What the page's table shows in the place of its rows. */
+function emptySlot(): HTMLElement {
+  const slot = PAGE.findTable()?.findEmptySlot()?.getElement();
+  if (slot === undefined) throw new Error('The table shows no empty slot.');
+  return slot;
+}
+
+async function expectEmptySlot(...words: string[]) {
+  await waitFor(() => {
+    for (const word of words) expect(emptySlot()).toHaveTextContent(word);
+  });
+}
+
+/** "Retry" of the read that failed in the page's table. */
+const retry = () => within(emptySlot()).getByRole('button', { name: 'Retry' });
 const crumbs = () => PAGE.findBreadcrumbGroup()?.findBreadcrumbLinks() ?? [];
 
-// The delete dialog.
+/** The area's notice, an alert above the page. */
+async function expectNotice() {
+  await waitFor(() =>
+    expect(text(PAGE.findAlert()?.findHeader()?.getElement())).toBe(
+      'These DB subnet groups are in your local emulator',
+    ),
+  );
+}
 
-const dialogOf = async () => within(await screen.findByRole('dialog'));
+// The dialogs.
+
+function modal() {
+  const found = PAGE.findModal();
+  if (found === null) throw new Error('No dialog is open.');
+  return found;
+}
+
+const dialogOf = async () => within(await waitFor(() => modal().getElement()));
+const expectNoDialog = () => waitFor(() => expect(PAGE.findModal()).toBeNull());
 
 async function openDelete(name: string) {
   fireEvent.click(await screen.findByRole('radio', { name }));
@@ -329,11 +373,25 @@ function confirm(dialog: Awaited<ReturnType<typeof dialogOf>>, name: string, typ
 
 // The create form.
 
-function field(label: string): HTMLElement {
+function formField(label: string) {
   const found = PAGE.findAllFormFields().find((each) => text(each.findLabel()?.getElement()) === label);
   if (found === undefined) throw new Error(`Missing field ${label}.`);
-  return found.getElement();
+  return found;
 }
+
+const field = (label: string): HTMLElement => formField(label).getElement();
+// A field's error, warning and constraint are found by a `:scope` selector, which jsdom answers by touching the tree:
+// inside a `waitFor`, which looks again after each change, a miss never ends. Each is read once what it follows has
+// settled.
+const errorOf = (label: string) => text(formField(label).findError()?.getElement());
+const warningOf = (label: string) => text(formField(label).findWarning()?.getElement());
+const constraintOf = (label: string) => text(formField(label).findConstraint()?.getElement());
+/** The key field of the tag at `row`, from 1. */
+const tagKey = (row: number) => PAGE.findAttributeEditor()?.findRow(row)?.findField(1);
+const tagKeyErrorOf = (row: number) => text(tagKey(row)?.findError()?.getElement());
+
+/** The failure of a refused creation, inside the form. */
+const refusal = () => PAGE.findForm()?.findContent()?.findAlert();
 
 function selectOf(label: string) {
   const root = createWrapper(field(label));
@@ -444,12 +502,7 @@ describe('the DB subnet group list', () => {
     );
     open(GROUPS);
     await expectNames(['default', 'from-terraform']);
-    expect(
-      PAGE.findTable()
-        ?.findColumnHeaders()
-        .slice(1)
-        .map((header) => text(header.getElement())),
-    ).toEqual([NAME, 'Status', 'VPC', 'Subnets', 'Description', 'ARN']);
+    expect(columnHeaders()).toEqual([NAME, 'Status', 'VPC', 'Subnets', 'Description', 'ARN']);
     const cells = (row: number) => rows()[row] as string[];
     expect([...cells(0).slice(0, 3), ...cells(0).slice(4)]).toEqual([
       'default',
@@ -460,16 +513,18 @@ describe('the DB subnet group list', () => {
     ]);
     expect(cells(1)[2]).toBe('vpc-app');
 
-    const members = screen.getByRole('button', { name: '3 subnets in 2 zones, from-terraform' });
-    expect(members).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(members);
-    expect(members).toHaveAttribute('aria-expanded', 'true');
-    expect(cells(1)[3]).toBe('3 subnets in 2 zonessubnet-a us-east-1asubnet-b us-east-1bsubnet-b us-east-1b');
-    expect(screen.getByRole('button', { name: '1 subnet in 1 zone, default' })).toBeInTheDocument();
+    const members = subnetsOf(1);
+    expect(members.findExpandButton().getElement()).toHaveAccessibleName('3 subnets in 2 zones, from-terraform');
+    expect(members.findExpandedContent()).toBeNull();
+    fireEvent.click(members.findExpandButton().getElement());
+    expect(text(members.findExpandedContent()?.getElement())).toBe(
+      'subnet-a us-east-1asubnet-b us-east-1bsubnet-b us-east-1b',
+    );
+    expect(subnetsOf(0).findExpandButton().getElement()).toHaveAccessibleName('1 subnet in 1 zone, default');
     expect(inputsOf('DescribeDBSubnetGroups')).toEqual([{ MaxRecords: '20' }]);
 
     fireEvent.click(screen.getByRole('radio', { name: 'default' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(PAGE.findPagination()?.findNextPageButton().getElement() as HTMLElement);
     await waitFor(() => expect(rows()).toEqual([['bare', '-', '-', '-', '-', '-']]));
     expect(inputsOf('DescribeDBSubnetGroups').at(-1)).toEqual({ MaxRecords: '20', Marker: 'page-2' });
     expect(reasonOf(control('Delete'))).toBe('Select one DB subnet group.');
@@ -489,11 +544,13 @@ describe('the DB subnet group list', () => {
       expect(screen.getByLabelText('Lookup')).toHaveTextContent('app-net');
     });
     let dialog = await openDelete('app-net');
-    expect(screen.getByRole('dialog')).toHaveTextContent('Delete DB subnet group app-net? This cannot be undone.');
+    expect(modal().findContent().getElement()).toHaveTextContent(
+      'Delete DB subnet group app-net? This cannot be undone.',
+    );
     confirm(dialog, 'app-net', 'App-Net');
     expect(dialog.getByRole('button', { name: 'Delete' })).toBeDisabled();
     fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await expectNoDialog();
     expect(inputsOf('DeleteDBSubnetGroup')).toEqual([]);
 
     dialog = await openDelete('app-net');
@@ -519,7 +576,9 @@ describe('the DB subnet group list', () => {
     const dialog = await openDelete(name);
     const reads = inputsOf('DescribeDBSubnetGroups').length;
     confirm(dialog, name);
-    expect(await dialog.findByText(new RegExp(message))).toHaveTextContent(`${code}: ${message}`);
+    await waitFor(() =>
+      expect(modal().findContent().findAlert()?.findContent().getElement()).toHaveTextContent(`${code}: ${message}`),
+    );
     await waitFor(() => expect(inputsOf('DescribeDBSubnetGroups').length).toBeGreaterThan(reads));
     expect(names()).toEqual([name]);
     expect(dialog.getByRole('textbox', { name: confirmLabel(name) })).toHaveValue(name);
@@ -566,12 +625,16 @@ describe('the DB subnet group list', () => {
     open(GROUPS);
     confirm(await openDelete('app-net'), 'app-net');
     const guidance = 'DeleteDBSubnetGroup succeeded. Could not refresh DB subnet groups.';
-    expect(await screen.findByText(guidance)).toBeInTheDocument();
+    await expectEmptySlot('InternalFailure: broke', guidance);
     expect(flashes('success')).toEqual(['DB subnet group app-net deleted.']);
     hold(group('kept'));
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(retry());
     await expectNames(['kept']);
-    expect(screen.queryByText(guidance)).toBeNull();
+    // The read settled the deletion: a later failure is the read's alone.
+    handlers.set('DescribeDBSubnetGroups', () => refused('InternalFailure', 'broke again'));
+    await press('Refresh');
+    await expectEmptySlot('InternalFailure: broke again');
+    expect(emptySlot()).not.toHaveTextContent(guidance);
   });
 });
 
@@ -589,7 +652,7 @@ describe('the choices of a new DB subnet group', () => {
         : subnetsXml(vpcAsked(asked), APP_SUBNETS.slice(1, 2)),
     );
     await openForm();
-    expect(field(SUBNETS)).toHaveTextContent(RULE);
+    expect(constraintOf(SUBNETS)).toBe(RULE);
     expect(trigger(SUBNETS)).toBeDisabled();
     expect(trigger(SUBNETS)).toHaveTextContent('Choose a VPC first');
     expect(sent).toEqual([]);
@@ -600,7 +663,11 @@ describe('the choices of a new DB subnet group', () => {
       ['vpc-app', 'app · 10.0.0.0/16'],
       ['vpc-default', '172.31.0.0/16'],
     ]);
-    expect(text(dropdown(VPC).getElement())).toContain('Default VPC');
+    expect(
+      dropdown(VPC)
+        .findOptions()
+        .map((option) => (option.findTags() ?? []).map((each) => text(each.getElement()))),
+    ).toEqual([[], ['Default VPC']]);
     expect(inputsOf('DescribeVpcs')).toEqual([{ MaxResults: '50' }, { MaxResults: '50', NextToken: 'vpcs-2' }]);
     expect(inputsOf('DescribeSubnets')).toEqual([]);
 
@@ -655,12 +722,13 @@ describe('the choices of a new DB subnet group', () => {
       ['subnet-new', 'us-east-1c'],
     ]);
     await waitFor(() => expect(chosen()).toEqual(['subnet-b']));
-    expect(field(SUBNETS)).toHaveTextContent("subnet-a is no longer in the emulator's list.");
+    expect(warningOf(SUBNETS)).toBe("subnet-a is no longer in the emulator's list.");
     await closeList(SUBNETS);
 
     handlers.set('DescribeVpcs', () => vpcsXml([{ id: 'vpc-new' }]));
     await expectListed(VPC, [['vpc-new', '']]);
-    await waitFor(() => expect(field(VPC)).toHaveTextContent("vpc-app is no longer in the emulator's list."));
+    await waitFor(() => expect(trigger(VPC)).not.toHaveTextContent('vpc-app'));
+    expect(warningOf(VPC)).toBe("vpc-app is no longer in the emulator's list.");
     expect(chosen()).toEqual([]);
     expect(trigger(SUBNETS)).toBeDisabled();
   });
@@ -695,9 +763,10 @@ describe('creating a DB subnet group', () => {
     hold();
     await openForm();
     submit();
-    expect(await screen.findByText('Enter a value for DB subnet group name.')).toBeInTheDocument();
-    expect(screen.getByText('Enter a value for Description.')).toBeInTheDocument();
-    expect(field(VPC)).toHaveTextContent('Choose a VPC.');
+    expect(errorOf(NAME)).toBe('Enter a value for DB subnet group name.');
+    expect(errorOf(DESCRIPTION)).toBe('Enter a value for Description.');
+    expect(errorOf(VPC)).toBe('Choose a VPC.');
+    expect(errorOf(SUBNETS)).toBe('');
     expect(input(NAME)).toHaveFocus();
     enter(NAME, 'app-net');
     submit();
@@ -708,22 +777,21 @@ describe('creating a DB subnet group', () => {
     await choose(VPC, 'vpc-app');
     submit();
     expect(trigger(SUBNETS)).toHaveFocus();
-    expect(field(SUBNETS)).toHaveTextContent('Choose subnets in at least two Availability Zones.');
+    expect(errorOf(SUBNETS)).toBe('Choose subnets in at least two Availability Zones.');
     await choose(SUBNETS, 'subnet-a');
     await choose(SUBNETS, 'subnet-c');
     submit();
-    expect(field(SUBNETS)).toHaveTextContent(
-      'Every chosen subnet is in us-east-1a. Choose one in another Availability Zone.',
-    );
+    expect(errorOf(SUBNETS)).toBe('Every chosen subnet is in us-east-1a. Choose one in another Availability Zone.');
     await choose(SUBNETS, 'subnet-b');
     addTag(0, 'team', 'studio');
     addTag(1, '', 'orphan');
     submit();
-    expect(await screen.findByText('Enter a key.')).toBeInTheDocument();
-    const second = () => screen.getAllByRole('textbox', { name: /^Key/ })[1] as HTMLElement;
+    expect(tagKeyErrorOf(1)).toBe('');
+    expect(tagKeyErrorOf(2)).toBe('Enter a key.');
+    const second = () => tagKey(2)?.findControl()?.findInput()?.findNativeInput().getElement() as HTMLElement;
     expect(second()).toHaveFocus();
     fireEvent.change(second(), { target: { value: 'team' } });
-    expect(await screen.findByText('This key is already used.')).toBeInTheDocument();
+    expect(tagKeyErrorOf(2)).toBe('This key is already used.');
     submit();
     expect(inputsOf('CreateDBSubnetGroup')).toEqual([]);
 
@@ -771,8 +839,8 @@ describe('creating a DB subnet group', () => {
     const router = await openForm();
     await fill();
     submit();
-    expect(await screen.findByText(new RegExp(message))).toHaveTextContent(`${code}: ${message}`);
-    expect(screen.getByText('Create DB subnet group App-Net failed')).toBeInTheDocument();
+    await waitFor(() => expect(refusal()?.findContent().getElement()).toHaveTextContent(`${code}: ${message}`));
+    expect(text(refusal()?.findHeader()?.getElement())).toBe('Create DB subnet group App-Net failed');
     expect(router.state.location.pathname).toBe(CREATE_PATH);
     expect(flashes('success')).toEqual([]);
     expect(input(NAME)).toHaveValue('App-Net');
@@ -814,13 +882,49 @@ describe('creating a DB subnet group', () => {
     handlers.set('DescribeDBSubnetGroups', () => refused('InternalFailure', 'broke'));
     submit();
     const guidance = 'CreateDBSubnetGroup succeeded. Could not refresh DB subnet groups.';
-    expect(await screen.findByText(guidance)).toBeInTheDocument();
-    expect(emptySlot()).toHaveTextContent('InternalFailure: broke');
+    await expectEmptySlot('InternalFailure: broke', guidance);
     expect(flashes('success')).toEqual(['DB subnet group app-net created.']);
     handlers.set('DescribeDBSubnetGroups', () => groupsXml(held.groups));
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(retry());
     await expectNames(['app-net']);
   });
+
+  it.each([
+    ['no group', ''],
+    ['a group without a name', groupXml({ name: '', description: 'For the app' })],
+  ])(
+    'an accepted creation answered with %s says the name is missing and never takes the entered one',
+    async (_, answer) => {
+      hold(group('earlier'));
+      const router = await openForm(true);
+      await waitFor(() => expect(screen.getByLabelText('Create choices')).toHaveTextContent(/^earlier$/));
+      await fill('Entered');
+      const list = later();
+      handlers.set('CreateDBSubnetGroup', () => {
+        handlers.set('DescribeDBSubnetGroups', ({ MaxRecords }) =>
+          MaxRecords === '20' ? list.answer : groupsXml([group('as-held'), group('earlier')]),
+        );
+        return answer;
+      });
+      submit();
+      await expectSuccess('DB subnet group created.');
+      expect(flashes('info')).toEqual(['The emulator did not return the name of the new DB subnet group.']);
+      expect(router.state.location.pathname).toBe(GROUPS);
+      await waitFor(() => expect(screen.getByLabelText('Create choices')).toHaveTextContent('as-held, earlier'));
+
+      await act(async () => list.give(refused('InternalFailure', 'broke')));
+      await expectEmptySlot(
+        'InternalFailure: broke',
+        'CreateDBSubnetGroup succeeded. Could not refresh DB subnet groups.',
+      );
+      handlers.set('DescribeDBSubnetGroups', () => groupsXml([group('as-held'), group('earlier')]));
+      fireEvent.click(retry());
+      await expectNames(['as-held', 'earlier']);
+      expect(flashes('success')).toEqual(['DB subnet group created.']);
+      expect(document.body).not.toHaveTextContent(/entered/i);
+      expect(inputsOf('CreateDBSubnetGroup')).toHaveLength(1);
+    },
+  );
 });
 
 describe('the surfaces', () => {
@@ -828,9 +932,11 @@ describe('the surfaces', () => {
     const read = later();
     handlers.set('DescribeDBSubnetGroups', () => read.answer);
     const router = open(GROUPS);
-    expect(await screen.findByText('These DB subnet groups are in your local emulator')).toBeInTheDocument();
-    expect(screen.getByText('Loading DB subnet groups')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1, name: /^DB subnet groups/ })).toBeInTheDocument();
+    await expectNotice();
+    expect(text(PAGE.findTable()?.findLoadingText()?.getElement())).toBe('Loading DB subnet groups');
+    const title = PAGE.findTable()?.findHeaderSlot()?.findHeader()?.findHeadingText().getElement();
+    expect(text(title)).toBe('DB subnet groups');
+    expect(title?.closest('h1')).not.toBeNull();
     expect(
       crumbs()
         .map((crumb) => text(crumb.getElement()))
@@ -838,7 +944,7 @@ describe('the surfaces', () => {
     ).toEqual(['RDS', 'DB subnet groups']);
     expect(PAGE.findSideNavigation()?.findActiveLink()?.getElement()).toHaveAttribute('href', GROUPS);
     await act(async () => read.give(groupsXml([])));
-    expect(await screen.findByText('No DB subnet groups found.')).toBeInTheDocument();
+    await expectEmptySlot('No DB subnet groups found.');
     fireEvent.click(within(emptySlot()).getByRole('link', { name: CREATE }));
     await waitFor(() => expect(router.state.location.pathname).toBe(CREATE_PATH));
   });
@@ -846,8 +952,12 @@ describe('the surfaces', () => {
   it('the create form has its notice, title, entry, crumbs and link back', async () => {
     hold();
     await openForm();
-    expect(screen.getByText('These DB subnet groups are in your local emulator')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1, name: CREATE })).toBeInTheDocument();
+    await expectNotice();
+    const title = PAGE.findAllHeaders()
+      .map((header) => header.findHeadingText().getElement())
+      .find((heading) => text(heading) === CREATE);
+    expect(title?.closest('h1')).not.toBeNull();
+    expect(title).toBeDefined();
     expect(
       crumbs()
         .map((crumb) => text(crumb.getElement()))
@@ -869,11 +979,6 @@ describe('the surfaces', () => {
       ['The emulator did not answer', 'refused to connect'],
     ],
     [
-      'an unsupported read',
-      refused('NotImplemented', '', 501),
-      ['Not implemented by the emulator', '501 Not Implemented for DescribeDBSubnetGroups'],
-    ],
-    [
       'the service',
       refused('InternalFailure', 'broke'),
       ['Could not load DB subnet groups.', 'InternalFailure: broke'],
@@ -881,21 +986,62 @@ describe('the surfaces', () => {
   ])('a list failure of %s has its own words and a retry', async (_, failure, words) => {
     handlers.set('DescribeDBSubnetGroups', () => failure);
     open(GROUPS);
-    const retry = await screen.findByRole('button', { name: 'Retry' });
-    for (const word of words) expect(emptySlot()).toHaveTextContent(word);
+    await expectEmptySlot(...words);
+    const reads = inputsOf('DescribeDBSubnetGroups').length;
+    fireEvent.click(retry());
+    await waitFor(() => expect(inputsOf('DescribeDBSubnetGroups').length).toBeGreaterThan(reads));
+    await expectEmptySlot(...words);
+    expect(isDisabled(control('Refresh'))).toBe(false);
     hold(group('back'));
-    fireEvent.click(retry);
+    fireEvent.click(retry());
     await expectNames(['back']);
+  });
+
+  it('an unsupported read is named, and every control that would send it again stays, unavailable', async () => {
+    handlers.set('DescribeDBSubnetGroups', ({ Marker }) =>
+      Marker === undefined ? groupsXml([group('app-net')], 'page-2') : refused('NotImplemented', '', 501),
+    );
+    const router = open(GROUPS);
+    await expectNames(['app-net']);
+    fireEvent.click(PAGE.findPagination()?.findNextPageButton().getElement() as HTMLElement);
+    await expectEmptySlot('Not implemented by the emulator', '501 Not Implemented for DescribeDBSubnetGroups');
+    const reads = inputsOf('DescribeDBSubnetGroups').length;
+    const previous = PAGE.findPagination()?.findPreviousPageButton().getElement() as HTMLElement;
+    expect(isDisabled(previous)).toBe(true);
+    for (const again of [retry(), control('Refresh')]) {
+      expect(isDisabled(again)).toBe(true);
+      expect(reasonOf(again)).toBe('The emulator does not implement DescribeDBSubnetGroups.');
+    }
+    for (const again of [retry(), control('Refresh'), previous]) await act(async () => fireEvent.click(again));
+    expect(PAGE.findTable()?.findLoadingText()).toBeNull();
+    expect(inputsOf('DescribeDBSubnetGroups')).toHaveLength(reads);
+    // Creating a group is another operation, and stays available.
+    fireEvent.click(control(CREATE));
+    await waitFor(() => expect(router.state.location.pathname).toBe(CREATE_PATH));
+  });
+
+  it('an unsupported read after an accepted creation keeps the result apart from it', async () => {
+    hold();
+    await openForm();
+    await fill();
+    handlers.set('DescribeDBSubnetGroups', () => refused('NotImplemented', '', 501));
+    submit();
+    await expectEmptySlot(
+      '501 Not Implemented for DescribeDBSubnetGroups',
+      'CreateDBSubnetGroup succeeded. Could not refresh DB subnet groups.',
+    );
+    expect(isDisabled(retry())).toBe(true);
+    expect(flashes('success')).toEqual(['DB subnet group app-net created.']);
   });
 
   it('an engine that does not answer and an emulator that is not started have different words', async () => {
     handlers.set('DescribeDBSubnetGroups', () => Promise.reject(new TypeError('Failed to fetch')));
     const router = open(GROUPS);
-    await waitFor(() => expect(emptySlot()).toHaveTextContent(`The EmuForge engine at ${ENGINE} did not answer`));
+    await expectEmptySlot(`The EmuForge engine at ${ENGINE} did not answer`);
     connection = NOT_STARTED;
     await act(() => router.navigate(CREATE_PATH));
     await act(() => router.navigate(GROUPS));
-    await waitFor(() => expect(emptySlot()).toHaveTextContent('Not started on port 9581'));
+    await expectEmptySlot('Not started on port 9581');
     expect(within(emptySlot()).getByRole('link', { name: 'Connection status' })).toBeInTheDocument();
   });
 
@@ -907,7 +1053,7 @@ describe('the surfaces', () => {
     await waitFor(() =>
       expect(flashes('info')).toEqual([expect.stringContaining('Not Implemented for DeleteDBSubnetGroup')]),
     );
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(PAGE.findModal()).toBeNull();
     expect(reasonOf(control('Delete'))).toBe('The emulator does not implement DeleteDBSubnetGroup.');
     expect(names()).toEqual(['app-net']);
   });
@@ -918,9 +1064,9 @@ describe('the surfaces', () => {
     await openForm();
     await fill();
     submit();
-    expect(
-      await screen.findByText('The emulator answered 501 Not Implemented for CreateDBSubnetGroup.'),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(refusal()?.findContent().getElement()).toHaveTextContent('501 Not Implemented for CreateDBSubnetGroup.'),
+    );
     expect(isDisabled(submitButton())).toBe(true);
     submit();
     expect(inputsOf('CreateDBSubnetGroup')).toHaveLength(1);
@@ -938,7 +1084,7 @@ describe('a write in flight', () => {
     submit();
     await waitFor(() => expect(inputsOf('CreateDBSubnetGroup')).toEqual([FILLED]));
     submit();
-    fireEvent.submit(input(NAME).closest('form') as HTMLFormElement);
+    fireEvent.keyDown(input(NAME), { key: 'Enter', keyCode: 13 });
     expect(flashes('success')).toEqual([]);
     expect(router.state.location.pathname).toBe(CREATE_PATH);
     await act(async () => write.give(groupXml(group('app-net'))));
@@ -957,7 +1103,7 @@ describe('a write in flight', () => {
     const typed = dialog.getByRole('textbox', { name: confirmLabel('app-net') });
     fireEvent.keyDown(typed, { key: 'Enter', keyCode: 13 });
     fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(PAGE.findModal()).not.toBeNull();
     expect(flashes('success')).toEqual([]);
     await act(async () => write.give(''));
     await expectSuccess('DB subnet group app-net deleted.');
@@ -985,7 +1131,7 @@ describe('Cancel', () => {
     edit();
     cancel();
     await waitFor(() => expect(router.state.location.pathname).toBe(GROUPS));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(PAGE.findModal()).toBeNull();
   });
 
   it('asks before it discards, and sends nothing', async () => {
@@ -994,13 +1140,15 @@ describe('Cancel', () => {
     await choose(VPC, 'vpc-app');
     const dialog = async () => {
       cancel();
-      return within(await screen.findByRole('dialog', { name: 'Discard what you entered?' }));
+      const opened = await dialogOf();
+      expect(text(modal().findHeader().getElement())).toBe('Discard what you entered?');
+      return opened;
     };
     fireEvent.click((await dialog()).getByRole('button', { name: 'Keep editing' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await expectNoDialog();
     await dialog();
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape', code: 'Escape', keyCode: 27 });
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await expectNoDialog();
     expect(router.state.location.pathname).toBe(CREATE_PATH);
     expect(trigger(VPC)).toHaveTextContent('vpc-app');
     fireEvent.click((await dialog()).getByRole('button', { name: 'Discard' }));

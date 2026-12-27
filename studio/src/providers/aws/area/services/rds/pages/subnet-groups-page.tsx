@@ -13,7 +13,6 @@ import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
 import {
   actionFailureItem,
-  ReadFailure,
   readFailureState,
   useAnnouncer,
   type ReadFailureState,
@@ -25,9 +24,11 @@ import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
+import { RdsReadFailure } from '../components/db-snapshot-read-failure';
 import { RefusalAlert } from '../components/db-snapshot-refusal';
 import { StatusValue } from '../components/status';
 import { refreshGuidance, useAcceptedOperation } from '../db-snapshot-accepted';
+import { unsupportedControl } from '../db-snapshot-unsupported';
 import { CREATE_SUBNET_GROUP_PATH, CREATE_SUBNET_GROUP_TITLE, NONE, SUBNET_GROUPS_TITLE } from '../format';
 import { SUBNET_GROUP_OPERATIONS, zonesOf, type SubnetGroup } from '../subnet-group-api';
 import { SUBNET_GROUP_NAME_LABEL } from '../subnet-group-form';
@@ -195,8 +196,13 @@ export function SubnetGroupsPage({ connection }: { connection: AreaConnection })
   );
 
   const empty =
-    failureState !== undefined ? (
-      <ReadFailure state={failureState} guidance={refreshGuidance(accepted, SUBNET_GROUPS_TITLE)} onRetry={refresh} />
+    failure !== undefined && failureState !== undefined ? (
+      <RdsReadFailure
+        failure={failure}
+        state={failureState}
+        guidance={refreshGuidance(accepted, SUBNET_GROUPS_TITLE)}
+        onRetry={refresh}
+      />
     ) : (
       <Box textAlign="center" color="inherit">
         <SpaceBetween size="s">
@@ -246,6 +252,7 @@ export function SubnetGroupsPage({ connection }: { connection: AreaConnection })
                   iconName="refresh"
                   ariaLabel="Refresh"
                   loading={loading}
+                  {...unsupportedControl(failure)}
                   onClick={() => {
                     showPage(1);
                   }}
@@ -274,7 +281,7 @@ export function SubnetGroupsPage({ connection }: { connection: AreaConnection })
             currentPageIndex={currentPage}
             pagesCount={pagesCount}
             openEnd={openEnd}
-            disabled={loading}
+            disabled={loading || failure?.kind === 'not-implemented'}
             ariaLabels={{
               nextPageLabel: 'Next',
               previousPageLabel: 'Previous',
