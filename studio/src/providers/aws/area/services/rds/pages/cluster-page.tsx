@@ -85,10 +85,34 @@ function portText(port: number | undefined): string | undefined {
   return port === undefined ? undefined : String(port);
 }
 
+/** The labels of a host name (or an IPv4 address) or what brackets hold of an IPv6 address, then decimal digits. */
+const LABEL = '[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?';
+const HOST_AND_PORT = new RegExp(`^(?:${LABEL}(?:\\.${LABEL})*\\.?|\\[[0-9a-f:.]+\\]):([0-9]+)$`, 'i');
+
+/**
+ * The port of the cluster's writer endpoint, where the emulator listens. The cluster's own `Port` can be the engine's
+ * default, on which another database of the machine may answer, so it never stands in for a missing one. A port is
+ * read by its value: "028703" is 28703.
+ */
+function writerPort(endpoint: string | undefined): number | undefined {
+  const digits = HOST_AND_PORT.exec(endpoint ?? '')?.[1];
+  const port = Number(digits);
+  if (digits === undefined || port < 1 || port > 65535) {
+    return undefined;
+  }
+  // The URL parser refuses an IP address that is none ("[abc]", "256.0.0.1").
+  return URL.canParse(`http://${endpoint ?? ''}`) ? port : undefined;
+}
+
 function Connection({ cluster }: { cluster: DbCluster }) {
   return (
     <Container header={<Header variant="h2">Connection</Header>}>
-      <ComposeHostEndpoint kind="cluster" engine={cluster.engine} port={cluster.port} />
+      <ComposeHostEndpoint
+        kind="cluster"
+        engine={cluster.engine}
+        port={writerPort(cluster.endpoint)}
+        reportedPort={cluster.port}
+      />
       <SpaceBetween size="s">
         <Header variant="h3" description={CONNECTION_DESCRIPTION}>
           Reported by the emulator
