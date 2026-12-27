@@ -311,20 +311,21 @@ const tags = (Tags: object[] = TAGS, HasMoreTags = false) => ({ Tags, HasMoreTag
 async function showTags(answer: object = tags()) {
   await (await request(LIST_TAGS)).answer(answer);
 }
-/** The control that selects the tag `key` in its row. */
+/** The control that selects the tag `key`, in the row whose key cell holds it. */
 function tagSelection(key: string): HTMLInputElement | undefined {
   const table = wrapper().findTable();
-  return table
-    ?.findRows()
-    .map((_, row) =>
-      table
-        .findRowSelectionArea(row + 1)
-        ?.find<HTMLInputElement>('input')
-        ?.getElement(),
-    )
-    .find((input) => input?.getAttribute('aria-label') === `Select tag ${key}`);
+  if (table === null) return undefined;
+  // The first cell of a row holds its selection control. In a narrow table the key's cell holds the value below it.
+  const keyIn = (row: number) => table.findBodyCell(row, 2)?.find('.aws-area-value-name')?.getElement().textContent;
+  const row = table.findRows().findIndex((_, index) => keyIn(index + 1) === key) + 1;
+  if (row === 0) return undefined;
+  return present(table.findRowSelectionArea(row)?.findCheckbox(), `checkbox of ${key}`).findNativeInput().getElement();
 }
-const selectTag = (key: string) => fireEvent.click(present(tagSelection(key), `tag ${key}`));
+function selectTag(key: string) {
+  const selection = present(tagSelection(key), `tag ${key}`);
+  expect(selection).toHaveAccessibleName(`Select tag ${key}`);
+  fireEvent.click(selection);
+}
 
 /** Neither the actions nor the tags are on the page. An open dialog is no part of it. */
 function expectNothingOffered() {
@@ -602,7 +603,7 @@ describe('tags', () => {
     vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(ofPane(width));
     await openStream();
     await showTags();
-    expect(await waitFor(() => present(tagSelection('a'), 'tag a'))).toBeInTheDocument();
+    expect(await waitFor(() => present(tagSelection('a'), 'tag a'))).toHaveAccessibleName('Select tag a');
     expect(tableIn().find('table')?.getElement()).toHaveAccessibleName(name);
     expect(headerDescription('Tags')).toBe(name === 'Tags' ? undefined : 'Scroll sideways to see all columns.');
   });
