@@ -24,11 +24,68 @@ interface DocumentEditorProps {
   ref?: Ref<TextareaProps.Ref>;
 }
 
+/** The room kept above the field for its focus ring, in pixels. */
+const FIELD_CLEARANCE = 4;
+
+/** The sticky or fixed box drawn over the page or the dialog that holds `content`, at a point of the viewport. */
+function coverAt(content: HTMLElement, x: number, y: number): Element | undefined {
+  let element = document.elementFromPoint?.(x, y) ?? null;
+  while (element !== null && !element.contains(content)) {
+    if (['sticky', 'fixed'].includes(getComputedStyle(element).position)) {
+      return element;
+    }
+    element = element.parentElement;
+  }
+  return undefined;
+}
+
+/** What scrolls `content`: the dialog that holds it, or the page. */
+function scrollerOf(content: HTMLElement): Element | Window {
+  let element = content.parentElement;
+  while (element !== null && element !== document.body) {
+    if (['auto', 'scroll'].includes(getComputedStyle(element).overflowY)) {
+      return element;
+    }
+    element = element.parentElement;
+  }
+  return window;
+}
+
+/**
+ * Brings a field's error into view, and the top of the field with it where the view has room for both between what
+ * sticks to its edges. Where it has not, the error alone is brought to the middle, clear of those edges.
+ */
+function revealError(error: HTMLElement, field: HTMLElement) {
+  error.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'instant' });
+
+  const { left, width, top, height } = field.getBoundingClientRect();
+  if (Math.abs(height - field.offsetHeight) >= 1) {
+    // An opening dialog is drawn scaled, so what is measured now is not where it comes to rest.
+    return;
+  }
+  let clearTop = 0;
+  let cover = coverAt(field, left + width / 2, clearTop);
+  while (cover !== undefined && clearTop < window.innerHeight) {
+    clearTop = Math.max(clearTop + 1, cover.getBoundingClientRect().bottom);
+    cover = coverAt(field, left + width / 2, clearTop);
+  }
+  if (top >= clearTop) {
+    return;
+  }
+  const scroller = scrollerOf(field);
+  scroller.scrollBy({ top: top - clearTop - FIELD_CLEARANCE, behavior: 'instant' });
+  // Read after the move: a dialog's footer sticks to the bottom edge only while there is more of the dialog below.
+  const moved = error.getBoundingClientRect();
+  if (moved.bottom > window.innerHeight || coverAt(error, moved.left + moved.width / 2, moved.bottom - 1)) {
+    scroller.scrollBy({ top: field.getBoundingClientRect().top - top, behavior: 'instant' });
+  }
+}
+
 /**
  * A document's field, with its error. "Format JSON" and each submit say where the text goes wrong; from the next edit
  * on the error is its sentence alone, so that a screen reader is not told the whole error again at every key. The error
- * stands below a tall field, so each submit it stops brings it into view, one with the same text again too; the focus
- * stays where the caller left it.
+ * stands below a tall field, so each submit it stops brings it into view, one with the same text again too, with the
+ * field's top where both fit; the focus stays where the caller left it.
  */
 export function DocumentEditor({
   label,
@@ -53,15 +110,15 @@ export function DocumentEditor({
   }
 
   const errorRef = useRef<HTMLSpanElement>(null);
+  const fieldRef = useRef<HTMLDivElement>(null);
   const submitsSeen = useRef(submits);
   useLayoutEffect(() => {
     if (submitsSeen.current === submits) {
       return;
     }
     submitsSeen.current = submits;
-    if (!precededByError) {
-      // The middle of the page or the dialog is clear of what sticks to its edges.
-      errorRef.current?.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    if (!precededByError && errorRef.current !== null && fieldRef.current !== null) {
+      revealError(errorRef.current, fieldRef.current);
     }
   }, [submits, precededByError]);
 
@@ -89,21 +146,23 @@ export function DocumentEditor({
         </SpaceBetween>
       }
     >
-      <Textarea
-        ref={ref}
-        value={value}
-        onChange={({ detail }) => {
-          setFormatCurrent(false);
-          setSubmitsBeforeEdit(submits);
-          onChange(detail.value);
-        }}
-        disabled={disabled}
-        rows={rows}
-        resize="vertical"
-        spellcheck={false}
-        invalid={fieldError !== undefined}
-        styleClassNames={{ textarea: styles.document ?? '' }}
-      />
+      <div ref={fieldRef}>
+        <Textarea
+          ref={ref}
+          value={value}
+          onChange={({ detail }) => {
+            setFormatCurrent(false);
+            setSubmitsBeforeEdit(submits);
+            onChange(detail.value);
+          }}
+          disabled={disabled}
+          rows={rows}
+          resize="vertical"
+          spellcheck={false}
+          invalid={fieldError !== undefined}
+          styleClassNames={{ textarea: styles.document ?? '' }}
+        />
+      </div>
     </FormField>
   );
 }

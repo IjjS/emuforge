@@ -745,6 +745,37 @@ describe('the errors at the fields', () => {
     },
   );
 
+  it.each([
+    ['a valid document', '{"Statement": []}'],
+    ['an invalid document too', TRAILING_COMMA],
+  ])(
+    'Add, %s: each save the name stops brings the name’s error alone into view, the same name again too, and leaves the focus',
+    async (_, text) => {
+      given();
+      const modal = await openAdd();
+      type(documentField(modal), text);
+      const reveals = watchReveals(nameField(modal));
+      const save = saveButton(modal, 'Add policy');
+
+      for (const attempt of ['first', 'again, the error out of view and nothing edited']) {
+        documentField(modal).focus();
+        save.focus();
+        expect(reveals.take(), attempt).toEqual([]);
+        fireEvent.click(save);
+        expect(reveals.take(), attempt).toEqual([
+          { ownError: true, text: 'Enter a policy name.', block: 'center', focused: save },
+        ]);
+        expect(save).toHaveFocus();
+        expect(documentField(modal)).toHaveValue(text);
+      }
+
+      type(nameField(modal), 'fresh');
+      type(nameField(modal), '');
+      expect(reveals.take()).toEqual([]);
+      expect(engine.of('PutRolePolicy')).toEqual([]);
+    },
+  );
+
   function expectName(modal: HTMLElement, invalid: boolean) {
     if (invalid) {
       expect(nameField(modal)).toHaveAttribute('aria-invalid', 'true');
