@@ -12,11 +12,25 @@ export interface KmsKeyChoice {
   usage?: string;
   spec?: string;
   description?: string;
+  /** `KeyState`, given by a source with `references`. */
+  state?: string;
+  /** The alias ARN this choice stands for instead of its key's ARN, given by `references: 'key-or-alias'`. */
+  aliasArn?: string;
 }
 
 /** What the keys are narrowed to: a field that takes only keys of one spec names it, and the source's key holds it. */
 export interface KmsKeyNarrowing {
   spec?: 'SYMMETRIC_DEFAULT' | undefined;
+  /**
+   * How a field may name a key: by its ARN alone (`key`), or by that or by the ARN of one of its aliases
+   * (`key-or-alias`). With either, keys of every state are offered with their state; without, only Enabled keys are.
+   */
+  references?: 'key' | 'key-or-alias' | undefined;
+}
+
+interface KmsAlias {
+  name: string;
+  arn: string | undefined;
 }
 
 const clients = new Map<string, KMSClient>();
@@ -30,8 +44,8 @@ function kmsClient(endpoint: string): KMSClient {
   return client;
 }
 
-async function listAliases(client: KMSClient, signal: AbortSignal): Promise<Map<string, string[]>> {
-  const aliases = new Map<string, string[]>();
+async function listAliases(client: KMSClient, signal: AbortSignal): Promise<Map<string, KmsAlias[]>> {
+  const aliases = new Map<string, KmsAlias[]>();
   let marker: string | undefined;
   do {
     const input = marker === undefined ? {} : { Marker: marker };
@@ -44,11 +58,12 @@ async function listAliases(client: KMSClient, signal: AbortSignal): Promise<Map<
       const id = text(alias.TargetKeyId);
       const name = text(alias.AliasName);
       if (id === undefined || name === undefined) continue;
-      const names = aliases.get(id);
-      if (names === undefined) {
-        aliases.set(id, [name]);
+      const held = { name, arn: text(alias.AliasArn) };
+      const others = aliases.get(id);
+      if (others === undefined) {
+        aliases.set(id, [held]);
       } else {
-        names.push(name);
+        others.push(held);
       }
     }
     marker = text(page.NextMarker);
@@ -56,13 +71,14 @@ async function listAliases(client: KMSClient, signal: AbortSignal): Promise<Map<
   return aliases;
 }
 
+/** The choices one key gives: none when it is narrowed out, else the key and, by `key-or-alias`, each of its aliases. */
 async function describeKey(
   client: KMSClient,
   keyId: string,
-  aliases: readonly string[],
-  spec: string | undefined,
+  aliases: readonly KmsAlias[],
+  { spec, references }: KmsKeyNarrowing,
   signal: AbortSignal,
-): Promise<KmsKeyChoice | undefined> {
+): Promise<KmsKeyChoice[]> {
   const result = await sendRequest(
     'DescribeKey',
     (abortSignal) => client.send(new DescribeKeyCommand({ KeyId: keyId }), { abortSignal }),
@@ -70,22 +86,40 @@ async function describeKey(
   );
   const metadata = result.KeyMetadata;
   const arn = text(metadata?.Arn);
-  if (metadata?.KeyState !== 'Enabled' || arn === undefined) return undefined;
-  if (spec !== undefined && metadata.KeySpec !== spec) return undefined;
+  if (metadata === undefined || arn === undefined) return [];
+  if (references === undefined && metadata.KeyState !== 'Enabled') return [];
+  if (spec !== undefined && metadata.KeySpec !== spec) return [];
 
-  return withValues<KmsKeyChoice>(
-    { id: keyId, arn, aliases },
-    { usage: text(metadata.KeyUsage), spec: text(metadata.KeySpec), description: text(metadata.Description) },
+  const key = withValues<KmsKeyChoice>(
+    { id: keyId, arn, aliases: aliases.map(({ name }) => name) },
+    {
+      usage: text(metadata.KeyUsage),
+      spec: text(metadata.KeySpec),
+      description: text(metadata.Description),
+      state: references === undefined ? undefined : text(metadata.KeyState),
+    },
   );
+  if (references !== 'key-or-alias') return [key];
+  return [
+    key,
+    ...aliases.flatMap((alias) =>
+      alias.arn === undefined ? [] : [{ ...key, aliases: [alias.name], aliasArn: alias.arn }],
+    ),
+  ];
+}
+
+/** What a form sends for the choice: the alias ARN it stands for, else its key's ARN. */
+export function kmsKeyReference({ arn, aliasArn }: KmsKeyChoice): string {
+  return aliasArn ?? arn;
 }
 
 type KeyPage = Awaited<ReturnType<ChoiceSource<KmsKeyChoice>['read']>>;
 
 async function listKeys(
   client: KMSClient,
-  aliases: Map<string, string[]>,
+  aliases: Map<string, KmsAlias[]>,
   marker: string | undefined,
-  spec: string | undefined,
+  narrowing: KmsKeyNarrowing,
   signal: AbortSignal,
 ): Promise<KeyPage> {
   const items: KmsKeyChoice[] = [];
@@ -99,8 +133,7 @@ async function listKeys(
     for (const key of page.Keys ?? []) {
       const id = text(key.KeyId);
       if (id === undefined) continue;
-      const choice = await describeKey(client, id, aliases.get(id) ?? [], spec, signal);
-      if (choice !== undefined) items.push(choice);
+      items.push(...(await describeKey(client, id, aliases.get(id) ?? [], narrowing, signal)));
     }
     marker = text(page.NextMarker);
   } while (items.length === 0 && marker !== undefined);
@@ -111,33 +144,44 @@ async function listKeys(
     : {
         items,
         next,
-        readNext: (nextSignal) => listKeys(client, aliases, next, spec, nextSignal),
+        readNext: (nextSignal) => listKeys(client, aliases, next, narrowing, nextSignal),
       };
 }
 
 /**
  * Enabled KMS keys with their aliases, read again from the emulator on each opening. With a `spec` only the keys of
- * that key spec are offered, and the source's key says so, apart from the unnarrowed list's.
+ * that key spec are offered, and the source's key says so, apart from the unnarrowed list's. With `references` the
+ * choices carry the key's state, and by `key-or-alias` each alias is a choice of its own whose value is its ARN.
  */
 export function kmsKeyChoices(
   endpoint: string | undefined,
-  { spec }: KmsKeyNarrowing = {},
+  narrowing: KmsKeyNarrowing = {},
 ): ChoiceSource<KmsKeyChoice> {
+  const { spec, references } = narrowing;
   return {
-    key: spec === undefined ? ['aws', 'area', 'kms-key-choices'] : ['aws', 'area', 'kms-key-choices', spec],
+    key: ['aws', 'area', 'kms-key-choices', ...[spec, references].filter((part) => part !== undefined)],
     endpoint,
     operation: 'ListKeys',
     filtering: 'local',
     readAgainOnOpen: true,
     read: async (at, _text, token, signal) => {
       const client = kmsClient(at);
-      return listKeys(client, await listAliases(client, signal), token, spec, signal);
+      return listKeys(client, await listAliases(client, signal), token, narrowing, signal);
     },
     optionOf: (key) => {
-      const description = [...key.aliases, key.usage, key.spec, key.description].filter(Boolean).join(' · ');
+      const description = [
+        ...(key.aliasArn === undefined ? key.aliases : [key.aliasArn]),
+        key.state,
+        key.usage,
+        key.spec,
+        key.description,
+      ]
+        .filter(Boolean)
+        .join(' · ');
       return {
-        value: key.arn,
-        label: key.aliases[0] ?? key.id,
+        value: kmsKeyReference(key),
+        // Where aliases are choices of their own, the key is named by its id, so no two choices share a name.
+        label: (key.aliasArn === undefined && references === 'key-or-alias' ? undefined : key.aliases[0]) ?? key.id,
         ...(description === '' ? {} : { description }),
         tags: [key.id],
       };
