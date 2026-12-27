@@ -43,9 +43,6 @@ export const EDIT_RULE_TITLE = 'Edit rule';
 const SAVING = 'Saving changes';
 const MISSING_RULE = 'This rule is no longer among the rules shown for the group, so changes to it cannot be saved.';
 
-const CHANGED_RULE =
-  "This rule's direction, protocol or source type has changed since you started this edit, so your changes no longer apply to it. Cancel, then edit the rule again.";
-
 const PEER_KINDS: Record<StoredRulePeer['kind'], string> = {
   ipv4: 'IPv4 CIDR',
   ipv6: 'IPv6 CIDR',
@@ -62,9 +59,9 @@ export type RuleBlock =
   /** The rule was read without something an edit needs. */
   | { kind: 'incomplete' }
   /** The rule was read with another direction, protocol or kind of source, so its fields mean something else. */
-  | { kind: 'changed' };
+  | { kind: 'changed'; now: EditableRule };
 
-const BLOCK_WORDS = { missing: MISSING_RULE, incomplete: MISSING_DETAILS, changed: CHANGED_RULE };
+const BLOCK_WORDS = { missing: MISSING_RULE, incomplete: MISSING_DETAILS };
 
 export interface RuleEditorProps {
   group: Pick<SecurityGroup, 'id' | 'vpcId'>;
@@ -81,11 +78,39 @@ export interface RuleEditorProps {
   onCancel: () => void;
 }
 
+const sideOf = ({ egress }: EditableRule) => (egress ? 'Destination' : 'Source');
+
+/** What an edit cannot change and the rule now has otherwise, and what becomes of the draft. */
+function ChangedAlert({ rule, now }: { rule: EditableRule; now: EditableRule }) {
+  const facts = [
+    { label: 'Direction', was: directionText(rule), is: directionText(now) },
+    { label: 'Protocol', was: protocolText(rule.protocol), is: protocolText(now.protocol) },
+    { label: `${sideOf(now)} type`, was: PEER_KINDS[rule.peer.kind], is: PEER_KINDS[now.peer.kind] },
+  ];
+  return (
+    <Alert type="warning" statusIconAriaLabel="Warning" header="This rule has changed since you started this edit">
+      {facts
+        .filter(({ was, is }) => was !== is)
+        .map(({ label, was, is }) => (
+          <div key={label}>
+            {label} is now {is}. It was {was}.
+          </div>
+        ))}
+      <div>
+        This form still shows your original draft, which can no longer be saved. Cancel discards the draft. Then edit
+        the rule again to start from its current values.
+      </div>
+    </Alert>
+  );
+}
+
 function BlockAlert({
+  rule,
   block,
   connection,
   onRetry,
 }: {
+  rule: EditableRule;
   block: RuleBlock;
   connection: AreaConnection;
   onRetry: () => void;
@@ -111,6 +136,7 @@ function BlockAlert({
       </Alert>
     );
   }
+  if (block.kind === 'changed') return <ChangedAlert rule={rule} now={block.now} />;
   return (
     <Alert type="warning" statusIconAriaLabel="Warning">
       {BLOCK_WORDS[block.kind]}
@@ -147,7 +173,7 @@ export function RuleEditor({
   };
 
   const side = rule.egress ? 'destination' : 'source';
-  const sideLabel = rule.egress ? 'Destination' : 'Source';
+  const sideLabel = sideOf(rule);
   const { kind } = rule.peer;
   const bounds = boundsKind(rule.protocol);
 
@@ -218,7 +244,9 @@ export function RuleEditor({
                 </Link>
               </Alert>
             )}
-            {block !== undefined && !down && <BlockAlert block={block} connection={connection} onRetry={onRetry} />}
+            {block !== undefined && !down && (
+              <BlockAlert rule={rule} block={block} connection={connection} onRetry={onRetry} />
+            )}
           </div>
           <KeyValuePairs
             columns={2}

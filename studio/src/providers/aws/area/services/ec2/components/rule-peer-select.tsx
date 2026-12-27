@@ -2,7 +2,7 @@ import Box from '@cloudscape-design/components/box';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import { ChoiceSelect, NOT_IN_LIST } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
@@ -53,7 +53,8 @@ function Unreadable({ state }: { state: ReadFailureState }) {
  * is looked up in the list as the field appears, to be named before the list is opened, and is said to be missing once
  * the whole list has been read without it. The lookup and the opened list are one operation: once either is answered
  * with 501, neither asks again until a lost connection is back. While the connection is lost the field keeps the ID
- * chosen, cannot be opened and asks nothing; once it is back that ID is looked up again.
+ * chosen, cannot be opened and asks nothing; once it is back that ID is looked up again. Focus stays at the field
+ * through both, so the dialog around it keeps its keys.
  */
 export function RulePeerSelect<T extends { id: string }>({
   source,
@@ -83,6 +84,12 @@ export function RulePeerSelect<T extends { id: string }>({
     setKept(value === current ? undefined : value);
     setChosen(undefined);
   }
+
+  // Another control stands in the field while the connection is lost: focus that went with the last one moves to it.
+  const focused = useRef(false);
+  useLayoutEffect(() => {
+    if (focused.current) select.current?.focus();
+  }, [down]);
 
   const { source: available, failure: unavailable } = useUnavailableChoices(source, connection);
   // Under the source's own key, so what was found stays when the list becomes unavailable.
@@ -149,9 +156,18 @@ export function RulePeerSelect<T extends { id: string }>({
   }
 
   return (
-    <div>
+    <div
+      onFocus={() => {
+        focused.current = true;
+      }}
+      onBlur={({ target }) => {
+        // Still the active element when it is the window that lost focus.
+        focused.current = target === document.activeElement;
+      }}
+    >
       {down ? (
-        <Select disabled selectedOption={{ value, label: value }} options={[]} />
+        // Read-only, not disabled: a disabled control cannot hold focus.
+        <Select ref={select} readOnly selectedOption={{ value, label: value }} options={[]} />
       ) : (
         <ChoiceSelect<T>
           {...words}

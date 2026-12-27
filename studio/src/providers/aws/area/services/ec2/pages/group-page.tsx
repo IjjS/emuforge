@@ -1,5 +1,5 @@
 import Box from '@cloudscape-design/components/box';
-import Button from '@cloudscape-design/components/button';
+import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
 import Header from '@cloudscape-design/components/header';
@@ -9,7 +9,7 @@ import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState, type Ref } from 'react';
 
 import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
@@ -89,14 +89,27 @@ interface RulesProps {
   /** A save is in flight. */
   editPending: boolean;
   onEdit: (rule: EditableRule) => void;
+  editRef: Ref<ButtonProps.Ref>;
+  /** The selected row, kept by the visit: the table goes while the connection is lost. */
+  selectedId: string | undefined;
+  onSelect: (id: string | undefined) => void;
 }
 
-function Rules({ group, listing, connection, editUnavailable, editPending, onEdit }: RulesProps) {
+function Rules({
+  group,
+  listing,
+  connection,
+  editUnavailable,
+  editPending,
+  onEdit,
+  editRef,
+  selectedId,
+  onSelect,
+}: RulesProps) {
   const handleFollow = useFollow();
   const flash = usePageFlash();
   const pageSignal = usePageSignal();
   const remove = useDeleteRule(connection.engineOrigin);
-  const [selectedId, setSelectedId] = useState<string>();
   const [deleting, setDeleting] = useState<SecurityGroupRule & RuleToDelete>();
   const [pending, setPending] = useState(false);
   const { items, failure, refresh, currentPage, goToPage } = listing;
@@ -127,7 +140,7 @@ function Rules({ group, listing, connection, editUnavailable, editPending, onEdi
         if (signal.aborted) return;
         setPending(false);
         setDeleting(undefined);
-        setSelectedId(undefined);
+        onSelect(undefined);
         flash.show([{ type: 'success', content: `Deleted the rule ${rule.id}` }]);
       },
       (error: unknown) => {
@@ -229,7 +242,7 @@ function Rules({ group, listing, connection, editUnavailable, editPending, onEdi
         selectedItems={selected === undefined ? [] : [selected]}
         onSelectionChange={({ detail }) => {
           const [rule] = detail.selectedItems;
-          setSelectedId(rule === undefined ? undefined : keyOf(rule));
+          onSelect(rule === undefined ? undefined : keyOf(rule));
         }}
         ariaLabels={{
           selectionGroupLabel: 'Rule selection',
@@ -247,6 +260,7 @@ function Rules({ group, listing, connection, editUnavailable, editPending, onEdi
             actions={
               <SpaceBetween direction="horizontal" size="xs">
                 <Button
+                  ref={editRef}
                   disabled={editReason !== undefined || editPending}
                   disabledReason={editReason}
                   onClick={() => {
@@ -289,7 +303,7 @@ function Rules({ group, listing, connection, editUnavailable, editPending, onEdi
               pageLabel: (page) => `Page ${String(page)} of rules`,
             }}
             onChange={({ detail }) => {
-              setSelectedId(undefined);
+              onSelect(undefined);
               goToPage(detail.currentPageIndex);
             }}
           />
@@ -348,6 +362,7 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
   const reading = useSecurityGroup(connection.engineOrigin, id);
   const rules = useRuleListing(connection.engineOrigin, id);
   const [deleting, setDeleting] = useState<GroupTarget>();
+  const [selectedRule, setSelectedRule] = useState<string>();
   const [editing, setEditing] = useState<EditableRule>();
   const edit = useRuleEdit(connection.engineOrigin, id, pageSignal, () => setEditing(undefined));
   const { clearUnsupported } = edit;
@@ -425,7 +440,20 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
   else if (group === undefined || rules.items === undefined) editBlock = { kind: 'reading' };
   else if (latest === undefined) editBlock = { kind: 'missing' };
   else if (!isEditable(latest)) editBlock = { kind: 'incomplete' };
-  else if (editing !== undefined && !sharesFields(editing, latest)) editBlock = { kind: 'changed' };
+  else if (editing !== undefined && !sharesFields(editing, latest)) editBlock = { kind: 'changed', now: latest };
+
+  // A closed editor gives focus back to the button that opened it. When an outage took that button away, focus goes to
+  // the one in its place, or to the page's title while there are no rules to edit.
+  const editButton = useRef<ButtonProps.Ref>(null);
+  const title = useRef<HTMLSpanElement>(null);
+  const editorOpen = editing !== undefined && known !== undefined;
+  const wasOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (wasOpen.current && !editorOpen && document.activeElement === document.body) {
+      (editButton.current ?? title.current)?.focus();
+    }
+    wasOpen.current = editorOpen;
+  }, [editorOpen]);
 
   let details;
   if (outage !== undefined) {
@@ -498,7 +526,9 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
               </SpaceBetween>
             }
           >
-            <NameText name={name ?? id} />
+            <span ref={title} tabIndex={-1}>
+              <NameText name={name ?? id} />
+            </span>
           </Header>
         }
       >
@@ -515,6 +545,9 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
                 edit.clearRefusal();
                 setEditing(rule);
               }}
+              editRef={editButton}
+              selectedId={selectedRule}
+              onSelect={setSelectedRule}
             />
           )}
           {outage === undefined && group !== undefined && (
@@ -534,7 +567,7 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
         }}
         connection={connection}
       />
-      {editing !== undefined && known !== undefined && (
+      {editorOpen && (
         <RuleEditor
           key={editing.id}
           group={known}

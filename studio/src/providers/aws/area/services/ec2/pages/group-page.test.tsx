@@ -895,47 +895,101 @@ describe('"Edit rule" on a security group', () => {
     connection.change(connectedResult());
   }
 
-  it.each<[string, api.SecurityGroupRule, Record<string, string>]>([
-    ['protocol', { ...PLAIN, protocol: 'icmp', fromPort: 3, toPort: 4 }, { Protocol: 'ICMP' }],
-    ['protocol, its ports alike', { ...PLAIN, protocol: 'udp' }, { Protocol: 'UDP' }],
-    ['direction', { ...PLAIN, egress: true }, { Direction: 'Outbound', 'Destination type': 'IPv4 CIDR' }],
-    ['source type', { ...PLAIN, peer: { kind: 'ipv6', value: '::/0' } }, { 'Source type': 'IPv6 CIDR' }],
-  ])('another %s read for the rule → the draft cannot be saved; a fresh edit starts from it', async (_, now, shown) => {
-    await edit(PLAIN);
-    const before = pairs();
-    // A valid ICMP type too.
-    type('First port', '8');
-    expect(canSave()).toBe(true);
-    rereadAs(now);
-    await waitFor(() =>
-      expect(text(dialog().getElement())).toContain(
-        "This rule's direction, protocol or source type has changed since you started this edit",
-      ),
-    );
-    // The draft stays beside what it was typed for.
-    expect(pairs()).toEqual(before);
-    expect(field('First port').value).toBe('8');
-    expect(canSave()).toBe(false);
-    fireEvent.submit(dialog().findContent().find('form')?.getElement() as HTMLElement);
-    type('Description - optional', 'more');
-    expect(canSave()).toBe(false);
-    expect(api.modifySecurityGroupRule).not.toHaveBeenCalled();
+  const CHANGED = 'This rule has changed since you started this edit';
+  const OUTBOUND = { ...PLAIN, egress: true };
+  const IPV6 = { kind: 'ipv6' as const, value: '::/0' };
 
-    fireEvent.click(inDialog().getByRole('button', { name: 'Cancel' }));
-    await closed();
-    await openEditor('sgr-1');
-    expect(pairs()).toMatchObject(shown);
-    expect(field(now.protocol === 'icmp' ? 'Type' : 'First port').value).toBe(String(now.fromPort));
-    expect(field('Description - optional').value).toBe('');
-    type('Description - optional', 'fresh');
-    await saveAs({
-      protocol: now.protocol,
-      fromPort: now.fromPort as number,
-      toPort: now.toPort as number,
-      peer: now.peer as api.StoredRulePeer,
-      description: 'fresh',
-    });
-  });
+  it.each<[string, api.SecurityGroupRule, api.SecurityGroupRule, string[], Record<string, string>]>([
+    [
+      'protocol',
+      PLAIN,
+      { ...PLAIN, protocol: 'icmp', fromPort: 3, toPort: 4 },
+      ['Protocol is now ICMP. It was TCP.'],
+      { Protocol: 'ICMP' },
+    ],
+    [
+      'protocol, its ports alike',
+      PLAIN,
+      { ...PLAIN, protocol: 'udp' },
+      ['Protocol is now UDP. It was TCP.'],
+      { Protocol: 'UDP' },
+    ],
+    [
+      'direction',
+      PLAIN,
+      OUTBOUND,
+      ['Direction is now Outbound. It was Inbound.'],
+      { Direction: 'Outbound', 'Destination type': 'IPv4 CIDR' },
+    ],
+    [
+      'source type',
+      PLAIN,
+      { ...PLAIN, peer: IPV6 },
+      ['Source type is now IPv6 CIDR. It was IPv4 CIDR.'],
+      { 'Source type': 'IPv6 CIDR' },
+    ],
+    [
+      'destination type',
+      OUTBOUND,
+      { ...OUTBOUND, peer: IPV6 },
+      ['Destination type is now IPv6 CIDR. It was IPv4 CIDR.'],
+      { 'Destination type': 'IPv6 CIDR' },
+    ],
+    [
+      'direction, protocol and peer type',
+      PLAIN,
+      { ...OUTBOUND, protocol: 'udp', peer: IPV6 },
+      [
+        'Direction is now Outbound. It was Inbound.',
+        'Protocol is now UDP. It was TCP.',
+        'Destination type is now IPv6 CIDR. It was IPv4 CIDR.',
+      ],
+      { Direction: 'Outbound', Protocol: 'UDP', 'Destination type': 'IPv6 CIDR' },
+    ],
+  ])(
+    'another %s read for the rule → named, and no save; a fresh edit starts from it',
+    async (_, was, now, said, shown) => {
+      await edit(was);
+      const before = pairs();
+      // A valid ICMP type too.
+      type('First port', '8');
+      expect(canSave()).toBe(true);
+      rereadAs(now);
+      await waitFor(() => expect(text(dialog().getElement())).toContain(CHANGED));
+      // Every changed fact with its new value, and no other.
+      expect(
+        text(dialog().getElement()).match(
+          /(Direction|Protocol|(Source|Destination) type) is now [^.]+\. It was [^.]+\./g,
+        ),
+      ).toEqual(said);
+      expect(text(dialog().getElement())).toContain(
+        'This form still shows your original draft, which can no longer be saved. Cancel discards the draft.',
+      );
+      // The draft stays beside what it was typed for.
+      expect(pairs()).toEqual(before);
+      expect(field('First port').value).toBe('8');
+      expect(canSave()).toBe(false);
+      fireEvent.submit(dialog().findContent().find('form')?.getElement() as HTMLElement);
+      type('Description - optional', 'more');
+      expect(canSave()).toBe(false);
+      expect(api.modifySecurityGroupRule).not.toHaveBeenCalled();
+
+      fireEvent.click(inDialog().getByRole('button', { name: 'Cancel' }));
+      await closed();
+      await openEditor('sgr-1');
+      expect(pairs()).toMatchObject(shown);
+      expect(field(now.protocol === 'icmp' ? 'Type' : 'First port').value).toBe(String(now.fromPort));
+      expect(field('Description - optional').value).toBe('');
+      type('Description - optional', 'fresh');
+      await saveAs({
+        protocol: now.protocol,
+        fromPort: now.fromPort as number,
+        toPort: now.toPort as number,
+        peer: now.peer as api.StoredRulePeer,
+        description: 'fresh',
+      });
+    },
+  );
 
   it('a rule read with other values of the same fields → the draft stays over them and can be saved', async () => {
     await edit(PLAIN);
@@ -948,10 +1002,10 @@ describe('"Edit rule" on a security group', () => {
     };
     // Another protocol in between, then the first one again.
     rereadAs({ ...PLAIN, protocol: 'icmp', fromPort: 3, toPort: 4 });
-    await waitFor(() => expect(text(dialog().getElement())).toContain('has changed since you started this edit'));
+    await waitFor(() => expect(text(dialog().getElement())).toContain(CHANGED));
     rereadAs(now);
     await waitFor(() => expect(field('Last port').value).toBe('9000'));
-    expect(text(dialog().getElement())).not.toContain('has changed since you started this edit');
+    expect(text(dialog().getElement())).not.toContain(CHANGED);
     expect([field('First port').value, field('IPv4 CIDR').value]).toEqual(['8', '10.3.0.0/16']);
     await saveAs({ protocol: 'tcp', fromPort: 8, toPort: 9000, peer: now.peer, description: 'theirs' });
   });
@@ -1576,7 +1630,7 @@ describe('"Edit rule" on a security group', () => {
 
     /** The field during an outage: its reason and the ID alone, with nothing to open, wait for or press. */
     async function unavailableNow({ things, read }: Selector, id: string) {
-      expect(choiceField().isDisabled()).toBe(true);
+      expect(isDisabled(choiceField().findTrigger().getElement())).toBe(true);
       const lost = `Not started on port 9309The ${things} could not be read.`;
       expect(text(peerField().getElement())).toContain(lost);
       act(() => choiceField().openDropdown());
@@ -1609,7 +1663,7 @@ describe('"Edit rule" on a security group', () => {
         const fresh = hold(selector.read as unknown as () => Promise<{ choices: { id: string }[] }>);
         connection.change(connectedResult());
         await waitFor(() => expect(fresh).toHaveLength(1));
-        expect(choiceField().isDisabled()).toBe(false);
+        expect(isDisabled(choiceField().findTrigger().getElement())).toBe(false);
         openList();
         await waitFor(() => expect(fresh).toHaveLength(2));
         await answer(() => old[1]?.resolve({ choices: [{ id: 'late' }] }));
@@ -1674,6 +1728,135 @@ describe('"Edit rule" on a security group', () => {
         expect(canSave()).toBe(false);
       },
     );
+
+    const triggerElement = () => choiceField().findTrigger().getElement();
+    const press = (key: string, keyCode: number) =>
+      fireEvent.keyDown(document.activeElement as Element, { key, code: key, keyCode });
+
+    it.each(selectors.flatMap((selector) => [false, true].map((opened) => ({ ...selector, opened }))))(
+      '$things, focused (list open: $opened): an outage → focus stays at the field and Esc closes the dialog; nothing asked',
+      async ({ opened, ...selector }) => {
+        answers(selector, { choices: selector.choices });
+        await edit(ruleOf(selector));
+        await waitFor(() => expect(trigger()).toContain(nameOf(selector)));
+        act(() => triggerElement().focus());
+        if (opened) {
+          openList();
+          await optionShown(selector.next);
+          act(() => choiceField().findFilteringInput()?.focus());
+          expect(document.activeElement).not.toBe(triggerElement());
+        }
+        selector.read.mockClear();
+        connection.change(notStartedResult());
+        expect(document.activeElement).toBe(triggerElement());
+        for (const [key, code] of [
+          ['ArrowDown', 40],
+          ['Enter', 13],
+          [' ', 32],
+          ['d', 68],
+        ] as const) {
+          press(key, code);
+        }
+        await unavailableNow(selector, selector.start);
+        // Back and lost again: at the field still.
+        connection.change(connectedResult());
+        expect(document.activeElement).toBe(triggerElement());
+        await waitFor(() => expect(trigger()).toContain(nameOf(selector)));
+        connection.change(notStartedResult());
+        expect(document.activeElement).toBe(triggerElement());
+        press('Escape', 27);
+        await closed();
+        expect(document.activeElement).not.toBe(document.body);
+      },
+    );
+
+    it.each(selectors)('$things: an outage and a return take no focus from another field', async (selector) => {
+      answers(selector, { choices: selector.choices });
+      await edit(ruleOf(selector));
+      act(() => triggerElement().focus());
+      act(() => field('First port').focus());
+      connection.change(notStartedResult());
+      expect(field('First port')).toHaveFocus();
+      connection.change(connectedResult());
+      await settled();
+      expect(field('First port')).toHaveFocus();
+    });
+  });
+
+  describe('focus once the editor closes', () => {
+    const cancel = () => inDialog().getByRole('button', { name: 'Cancel' });
+    /** Opens the editor of `sgr-1` as a keyboard does, with focus on its button. */
+    async function editFocused() {
+      groupIs({ found: true, group: GROUP });
+      rulesAre({ 'sg-a|': { rules: [PLAIN, OUT_ALL] } });
+      open(PATH);
+      fireEvent.click(await screen.findByRole('radio', { name: 'sgr-1' }));
+      act(() => action('Edit rule').focus());
+      fireEvent.click(action('Edit rule'));
+      await waitFor(() => expect(PAGE.findModal()?.findContent().findKeyValuePairs()).not.toBeNull());
+      await waitFor(() => expect(dialog().getElement()).toContainElement(document.activeElement as HTMLElement));
+    }
+    async function close(how: string) {
+      if (how === 'Esc') fireEvent.keyDown(field('First port'), { key: 'Escape', code: 'Escape', keyCode: 27 });
+      else fireEvent.click(cancel());
+      await closed();
+    }
+
+    it.each(['Cancel', 'Esc'])('%s → on "Edit rule"', async (how) => {
+      await editFocused();
+      await close(how);
+      expect(action('Edit rule')).toHaveFocus();
+    });
+
+    it.each(['Cancel', 'Esc'])(
+      'an outage, back, %s → on "Edit rule", its rule still selected and ready to edit',
+      async (how) => {
+        await editFocused();
+        connection.change(notStartedResult());
+        await settled();
+        connection.change(connectedResult());
+        await waitFor(() => expect(rows()).toHaveLength(2));
+        await close(how);
+        expect(action('Edit rule')).toHaveFocus();
+        expect(screen.getByRole('radio', { name: 'sgr-1' })).toBeChecked();
+        expect(isDisabled(action('Edit rule'))).toBe(false);
+        fireEvent.click(action('Edit rule'));
+        await waitFor(() => expect(PAGE.findModal()).not.toBeNull());
+      },
+    );
+
+    it('the rule gone after an outage → on "Edit rule", which says to select one', async () => {
+      await editFocused();
+      rulesAre({ 'sg-a|': { rules: [OUT_ALL] } });
+      connection.change(notStartedResult());
+      connection.change(connectedResult());
+      await expectRows([ROW_OUT]);
+      await close('Cancel');
+      expect(action('Edit rule')).toHaveFocus();
+      expect(reasonOf(action('Edit rule'))).toBe('Select one rule.');
+    });
+
+    it('"Cancel" during an outage → on the page\'s title, and there once back', async () => {
+      await editFocused();
+      connection.change(notStartedResult());
+      await settled();
+      await close('Cancel');
+      const heading = screen.getByRole('heading', { level: 1 });
+      expect(heading).toContainElement(document.activeElement as HTMLElement);
+      connection.change(connectedResult());
+      await waitFor(() => expect(rows()).toHaveLength(2));
+      expect(heading).toContainElement(document.activeElement as HTMLElement);
+    });
+
+    it('the group gone after an outage → the editor closes, on the title', async () => {
+      await editFocused();
+      groupIs({ found: false });
+      connection.change(notStartedResult());
+      connection.change(connectedResult());
+      expect(await screen.findByText('Security group not found')).toBeInTheDocument();
+      await closed();
+      expect(screen.getByRole('heading', { level: 1 })).toContainElement(document.activeElement as HTMLElement);
+    });
   });
 
   it.each([
