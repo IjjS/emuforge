@@ -257,7 +257,7 @@ async function subscribe(ctx: Ctx, s: StudioCode, protocol: string, withTarget: 
       default:
         endpoint = g.name() + '@example.invalid';
     }
-    const deadLetterTargetArn = withTarget ? (await g.queue(fifo)).arn : undefined;
+    const deadLetterTargetArn = withTarget ? (await g.queue(queueFifo)).arn : undefined;
     const arn = await a.subscribe(
       s.endpoint,
       {
