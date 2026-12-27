@@ -7,8 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AreaConnection } from '../../components/emulator-line';
 import { creationDateText } from '../../components/format-date';
+import { HandOverNoteContext } from '../../components/page-flash';
 import AwsArea from '../../index';
+import { useClusterListing, useClusterRound } from './cluster-queries';
+import { acceptedNote } from './db-snapshot-accepted';
 import { useDbSnapshotListing } from './db-snapshot-queries';
+import { InstancePage } from './pages/instance-page';
 
 // The DB snapshot flows of issue 579 inside the area's layout. The test plays the engine behind the page's `fetch`, so
 // each case reads the whole request a screen sends.
@@ -154,11 +158,25 @@ const instancesXml = (items: readonly Instance[]) =>
     )
     .join('')}</DBInstances>`;
 
+/** One DB cluster, with the DB instances of `instances` that name it as its members. */
+const clusterXml = (cluster: string, instances: readonly Instance[]) =>
+  `<DBClusters><DBCluster>${tag('DBClusterIdentifier', cluster)}<Status>available</Status><Engine>aurora-postgresql</Engine><DBClusterMembers>${instances
+    .filter((instance) => instance.cluster === cluster)
+    .map(({ id }) => `<DBClusterMember>${tag('DBInstanceIdentifier', id)}</DBClusterMember>`)
+    .join('')}</DBClusterMembers></DBCluster></DBClusters>`;
+
+/** The cluster whose members a `DescribeDBInstances` asks for. */
+const memberFilter = (input: Input) => input['Filters.Filter.1.Values.Value.1'];
+
 /** The emulator's DB instances and DB snapshots, as every read finds them. */
 function hold({ instances = [], snapshots = [] }: { instances?: Instance[]; snapshots?: Snapshot[] }) {
   const held = { instances, snapshots };
-  handlers.set('DescribeDBInstances', ({ DBInstanceIdentifier: id }) => {
-    const found = held.instances.filter((instance) => id === undefined || instance.id === id);
+  handlers.set('DescribeDBInstances', (input) => {
+    const id = input.DBInstanceIdentifier;
+    const cluster = memberFilter(input);
+    const found = held.instances.filter(
+      (instance) => (id === undefined || instance.id === id) && (cluster === undefined || instance.cluster === cluster),
+    );
     return id !== undefined && found.length === 0
       ? refused('DBInstanceNotFound', `DBInstance ${id} not found.`, 404)
       : instancesXml(found);
@@ -191,11 +209,27 @@ function OtherListing() {
   return <output aria-label="Other listing">{items?.map(({ id, status }) => `${id} ${status}`).join(', ')}</output>;
 }
 
-function open(path: string, otherListing = false) {
+/** The DB cluster list and the page of the DB cluster `id`, read beside the routed page. */
+function OtherCluster({ id }: { id: string }) {
+  const { items } = useClusterListing(ENGINE);
+  const { value } = useClusterRound(ENGINE, id);
+  const members = value?.members?.ok === true ? value.members.instances : undefined;
+  return (
+    <>
+      <output aria-label="Other clusters">
+        {items?.map((cluster) => `${cluster.id}: ${cluster.members.map((member) => member.id).join(', ')}`).join('; ')}
+      </output>
+      <output aria-label="Other members">{members?.map((member) => member.id).join(', ')}</output>
+    </>
+  );
+}
+
+function open(path: string, otherListing = false, otherCluster?: string) {
   const router = createMemoryRouter([{ path: '/aws/*', element: <AreaWithStudioProps /> }], { initialEntries: [path] });
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       {otherListing && <OtherListing />}
+      {otherCluster !== undefined && <OtherCluster id={otherCluster} />}
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
@@ -205,10 +239,29 @@ function open(path: string, otherListing = false) {
 const PAGE = createWrapper(document.body);
 const text = (element: Element) => (element.textContent ?? '').replace(/\s+/g, ' ').trim();
 
+/** What each row of the page's table shows, its selection control left out. */
 function rows(): string[][] {
-  return (PAGE.findTable()?.findRows() ?? []).map((row) =>
-    [...row.getElement().querySelectorAll('td, th')].slice(1).map(text),
+  const table = PAGE.findTable();
+  const columns = (table?.findColumnHeaders() ?? []).slice(1);
+  return (table?.findRows() ?? []).map((_, row) =>
+    columns.map((_header, column) => text(table?.findBodyCell(row + 1, column + 2)?.getElement() as Element)),
   );
+}
+
+/** What the page's table shows in the place of its rows. */
+function emptySlot(): HTMLElement {
+  const slot = PAGE.findTable()?.findEmptySlot()?.getElement();
+  if (slot === undefined) throw new Error('The table shows no empty slot.');
+  return slot;
+}
+
+/** "Retry" of the read that failed in the page's table. */
+const retry = () => within(emptySlot()).getByRole('button', { name: 'Retry' });
+
+async function expectEmptySlot(...words: (string | RegExp)[]) {
+  await waitFor(() => {
+    for (const word of words) expect(emptySlot()).toHaveTextContent(word);
+  });
 }
 
 const names = () => rows().map(([name]) => name);
@@ -246,8 +299,42 @@ async function select(name: string) {
   fireEvent.click(await screen.findByRole('radio', { name }));
 }
 
-const dialogOf = async () => within(await screen.findByRole('dialog'));
+function modal() {
+  const found = PAGE.findModal();
+  if (found === null) throw new Error('No dialog is open.');
+  return found;
+}
+
+const dialogOf = async () => within(await waitFor(() => modal().getElement()));
 type Dialog = Awaited<ReturnType<typeof dialogOf>>;
+
+const expectNoDialog = () => waitFor(() => expect(PAGE.findModal()).toBeNull());
+const dialogText = () => modal().findContent().getElement();
+
+/** The reason of a refused submission, inside its open dialog. */
+async function expectRefusal(...words: string[]) {
+  await waitFor(() => {
+    const reason = modal().findContent().findAlert()?.findContent().getElement();
+    for (const word of words) expect(reason).toHaveTextContent(word);
+  });
+}
+
+async function expectFieldError(label: string, error: string) {
+  await waitFor(() => {
+    const named = modal()
+      .findContent()
+      .findAllFormFields()
+      .find((each) => each.findLabel()?.getElement().textContent === label);
+    expect(named?.findError()?.getElement()).toHaveTextContent(error);
+  });
+}
+
+async function expectTagKeyError(row: number, error: string) {
+  await waitFor(() => {
+    const key = modal().findContent().findAttributeEditor()?.findRow(row)?.findField(1);
+    expect(key?.findError()?.getElement()).toHaveTextContent(error);
+  });
+}
 
 const field = (dialog: Dialog, name: string) => dialog.getByRole<HTMLInputElement>('textbox', { name });
 const CONFIRM = 'To confirm, type “delete” in the field.';
@@ -360,14 +447,12 @@ describe('the DB snapshot list', () => {
     });
     open(SNAPSHOTS);
     let dialog = await openSnapshotDelete(name);
-    expect(dialog.getByText(/^Delete DB snapshot .*This cannot be undone\.$/)).toHaveTextContent(
-      `Delete DB snapshot ${name}? This cannot be undone.`,
-    );
+    expect(dialogText()).toHaveTextContent(`Delete DB snapshot ${name}? This cannot be undone.`);
     const label = `Enter ${name} to confirm.`;
     enter(dialog, label, name.toUpperCase());
     expect(dialog.getByRole('button', { name: 'Delete' })).toBeDisabled();
     submit(dialog, 'Cancel');
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await expectNoDialog();
     expect(inputsOf('DeleteDBSnapshot')).toEqual([]);
 
     dialog = await openSnapshotDelete(name);
@@ -376,7 +461,7 @@ describe('the DB snapshot list', () => {
     await expectSuccess(`DB snapshot ${name} deleted.`);
     expect(inputsOf('DeleteDBSnapshot')).toEqual([{ DBSnapshotIdentifier: name }]);
     await expectNames(['kept']);
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(PAGE.findModal()).toBeNull();
   });
 
   it('keeps a refused delete open with its reason', async () => {
@@ -386,7 +471,7 @@ describe('the DB snapshot list', () => {
     const dialog = await openSnapshotDelete('old');
     enter(dialog, 'Enter old to confirm.', 'old');
     submit(dialog, 'Delete');
-    expect(await dialog.findByText(/DBSnapshot old not found\./)).toHaveTextContent('DBSnapshotNotFound');
+    await expectRefusal('DBSnapshotNotFound', 'DBSnapshot old not found.');
     expect(field(dialog, 'Enter old to confirm.')).toHaveValue('old');
     expect(flashes('success')).toEqual([]);
   });
@@ -433,15 +518,15 @@ describe('the DB snapshot list', () => {
     enter(dialog, 'Enter old to confirm.', 'old');
     submit(dialog, 'Delete');
     const guidance = 'DeleteDBSnapshot succeeded. Could not refresh DB snapshots.';
-    expect(await screen.findByText(guidance)).toBeInTheDocument();
+    await expectEmptySlot(guidance);
     expect(flashes('success')).toEqual(['DB snapshot old deleted.']);
     hold({ snapshots: [snapshot('kept')] });
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(retry());
     await expectNames(['kept']);
     handlers.set('DescribeDBSnapshots', () => refused('InternalFailure', 'broke'));
     fireEvent.click(control('Refresh'));
-    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument();
-    expect(screen.queryByText(guidance)).toBeNull();
+    await expectEmptySlot('InternalFailure: broke');
+    expect(emptySlot()).not.toHaveTextContent(guidance);
   });
 });
 
@@ -453,14 +538,14 @@ describe('taking a DB snapshot', () => {
     hold({ instances: [cluster === undefined ? { id: 'app-db' } : { id: 'app-db', cluster }] });
     const router = open(DETAIL);
     let dialog = await openTake();
-    expect(screen.getByRole('dialog')).toHaveTextContent('Take a snapshot of app-db.');
+    expect(dialogText()).toHaveTextContent('Take a snapshot of app-db.');
     enter(dialog, NAME, 'never-sent');
     submit(dialog, 'Cancel');
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await expectNoDialog();
 
     dialog = await openTake();
     submit(dialog, 'Take DB snapshot');
-    expect(await dialog.findByText('Enter a value for DB snapshot name.')).toBeInTheDocument();
+    await expectFieldError(NAME, 'Enter a value for DB snapshot name.');
     expect(field(dialog, NAME)).toHaveFocus();
     enter(dialog, NAME, 'Before-Upgrade');
 
@@ -476,11 +561,11 @@ describe('taking a DB snapshot', () => {
     addTag(0, 'team', 'studio');
     addTag(1, '', 'orphan');
     submit(dialog, 'Take DB snapshot');
-    expect(await dialog.findByText('Enter a key.')).toBeInTheDocument();
+    await expectTagKeyError(2, 'Enter a key.');
     const second = () => dialog.getAllByRole('textbox', { name: /^Key/ })[1] as HTMLElement;
     expect(second()).toHaveFocus();
     fireEvent.change(second(), { target: { value: 'team' } });
-    expect(await dialog.findByText('This key is already used.')).toBeInTheDocument();
+    await expectTagKeyError(2, 'This key is already used.');
     submit(dialog, 'Take DB snapshot');
     expect(inputsOf('CreateDBSnapshot')).toEqual([]);
 
@@ -539,11 +624,10 @@ describe('taking a DB snapshot', () => {
     const dialog = await openTake();
     enter(dialog, NAME, 'fresh');
     submit(dialog, 'Take DB snapshot');
-    expect(await screen.findByText('CreateDBSnapshot succeeded. Could not refresh DB snapshots.')).toBeInTheDocument();
-    expect(PAGE.findTable()?.findEmptySlot()?.getElement()).toHaveTextContent(/InternalFailure: broke/);
+    await expectEmptySlot('CreateDBSnapshot succeeded. Could not refresh DB snapshots.', 'InternalFailure: broke');
     expect(flashes('success')).toEqual(['Snapshot requested for app-db.']);
     hold({ snapshots: [snapshot('fresh')] });
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(retry());
     await expectNames(['fresh']);
   });
 
@@ -562,7 +646,7 @@ describe('taking a DB snapshot', () => {
     submit(dialog, 'Add tag');
     enter(dialog, 'Key', 'team');
     submit(dialog, 'Take DB snapshot');
-    expect(await dialog.findByText(new RegExp(`Refused by ${code}\\.`))).toBeInTheDocument();
+    await expectRefusal(`${code}: Refused by ${code}.`);
     expect(router.state.location.pathname).toBe(DETAIL);
     expect(flashes('success')).toEqual([]);
     expect(field(dialog, NAME)).toHaveValue('taken');
@@ -585,11 +669,11 @@ describe('deleting a DB instance', () => {
       open(path);
       const dialog = await openInstanceDelete(path);
       const warning = 'app-db is deleted from the local emulator with no final snapshot. This cannot be undone.';
-      expect(screen.getByRole('dialog')).toHaveTextContent(warning);
+      expect(dialogText()).toHaveTextContent(warning);
       takeFinal(dialog, 'not-sent');
-      expect(screen.getByRole('dialog')).not.toHaveTextContent(warning);
+      expect(dialogText()).not.toHaveTextContent(warning);
       fireEvent.click(dialog.getByRole('checkbox', { name: 'Take a final DB snapshot' }));
-      expect(screen.getByRole('dialog')).toHaveTextContent(warning);
+      expect(dialogText()).toHaveTextContent(warning);
       expect(dialog.queryByRole('textbox', { name: FINAL_NAME })).toBeNull();
       enter(dialog, CONFIRM, 'delete');
       submit(dialog, 'Delete');
@@ -604,10 +688,10 @@ describe('deleting a DB instance', () => {
       takeFinal(dialog, '');
       enter(dialog, CONFIRM, 'delete');
       submit(dialog, 'Delete');
-      expect(await dialog.findByText('Enter a value for Final DB snapshot name.')).toBeInTheDocument();
+      await expectFieldError(FINAL_NAME, 'Enter a value for Final DB snapshot name.');
       expect(field(dialog, FINAL_NAME)).toHaveFocus();
       enter(dialog, FINAL_NAME, 'App-Final');
-      expect(screen.getByRole('dialog')).toHaveTextContent(
+      expect(dialogText()).toHaveTextContent(
         'Delete app-db and request final DB snapshot App-Final? This cannot be undone.',
       );
       enter(dialog, CONFIRM, 'Delete');
@@ -637,8 +721,12 @@ describe('deleting a DB instance', () => {
         takeFinal(dialog, 'kept');
         enter(dialog, CONFIRM, 'delete');
         submit(dialog, 'Delete');
-        expect(await dialog.findByText(new RegExp(message))).toHaveTextContent(code);
-        await screen.findAllByText(/InternalFailure/);
+        await expectRefusal(code, message);
+        await waitFor(() =>
+          expect(
+            path === INSTANCES ? emptySlot() : PAGE.findContentLayout()?.findContent().getElement(),
+          ).toHaveTextContent('InternalFailure: broke'),
+        );
         expect(field(dialog, FINAL_NAME)).toHaveValue('kept');
         expect(field(dialog, CONFIRM)).toHaveValue('delete');
         expect(flashes('success')).toEqual([]);
@@ -647,7 +735,7 @@ describe('deleting a DB instance', () => {
         hold({ instances: [{ id: 'app-db' }] });
         fireEvent.click(control('Refresh'));
         const again = await openInstanceDelete(path);
-        expect(again.queryByText(new RegExp(message))).toBeNull();
+        expect(modal().findContent().findAlert()).toBeNull();
         expect(field(again, CONFIRM)).toHaveValue('');
       },
     );
@@ -676,17 +764,15 @@ describe('deleting a DB instance', () => {
         submit(dialog, 'Delete');
         const result = 'Deleting app-db. Final DB snapshot App-Final requested.';
         await expectSuccess(result);
-        expect(
-          await screen.findByText('DeleteDBInstance succeeded. Could not refresh DB instances.'),
-        ).toBeInTheDocument();
+        await expectEmptySlot('DeleteDBInstance succeeded. Could not refresh DB instances.');
         expect(flashes('success')).toEqual([result]);
         await waitFor(() =>
           expect(screen.getByLabelText('Other listing')).toHaveTextContent('earlier available, App-Final available'),
         );
 
         hold({ snapshots: held.snapshots });
-        fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-        expect(await screen.findByText('No DB instances')).toBeInTheDocument();
+        fireEvent.click(retry());
+        await expectEmptySlot('No DB instances');
         expect(flashes('success')).toEqual([result]);
 
         await act(() => router.navigate(SNAPSHOTS));
@@ -694,17 +780,77 @@ describe('deleting a DB instance', () => {
         expect(rows()[1]?.slice(3, 5)).toEqual(['manual', 'app-db']);
       },
     );
+
+    it(`from ${place} names the final snapshot of a member gone before its cluster, membership and snapshots are read again`, async () => {
+      const held = hold({
+        instances: [
+          { id: 'app-db', cluster: 'app-aur' },
+          { id: 'app-db-2', cluster: 'app-aur' },
+        ],
+        snapshots: [snapshot('earlier')],
+      });
+      handlers.set('DescribeDBClusters', () => clusterXml('app-aur', held.instances));
+      const clusters = later();
+      const members = later();
+      const snapshots = later();
+      handlers.set('DeleteDBInstance', () => {
+        const read = handlers.get('DescribeDBInstances') as Handler;
+        held.instances = held.instances.filter(({ id }) => id !== 'app-db');
+        handlers.set('DescribeDBInstances', (input) =>
+          memberFilter(input) === undefined ? read(input) : members.answer,
+        );
+        handlers.set('DescribeDBClusters', () => clusters.answer);
+        handlers.set('DescribeDBSnapshots', () => snapshots.answer);
+        return '';
+      });
+      open(path, true, 'app-aur');
+      const other = (name: string) => screen.getByLabelText(`Other ${name}`).textContent;
+      const others = () => ['clusters', 'members', 'listing'].map(other);
+      const before = ['app-aur: app-db, app-db-2', 'app-db, app-db-2', 'earlier available'];
+      await waitFor(() => expect(others()).toEqual(before));
+      const dialog = await openInstanceDelete(path);
+      takeFinal(dialog, 'App-Final');
+      enter(dialog, CONFIRM, 'delete');
+      submit(dialog, 'Delete');
+
+      // The DB instance is gone from the list while every other read waits.
+      const result = 'Deleting app-db. Final DB snapshot App-Final requested.';
+      await expectSuccess(result);
+      await expectNames(['app-db-2']);
+      expect(others()).toEqual(before);
+      expect(flashes('success')).toEqual([result]);
+
+      await act(async () => clusters.give(clusterXml('app-aur', held.instances)));
+      await waitFor(() => expect(others()).toEqual(['app-aur: app-db-2', ...before.slice(1)]));
+      await act(async () => members.give(instancesXml(held.instances)));
+      await waitFor(() => expect(others()).toEqual(['app-aur: app-db-2', 'app-db-2', 'earlier available']));
+      await act(async () => snapshots.give(snapshotsXml([...held.snapshots, snapshot('App-Final')])));
+      await waitFor(() => expect(other('listing')).toBe('earlier available, App-Final available'));
+      expect(names()).toEqual(['app-db-2']);
+      expect(flashes('success')).toEqual([result]);
+    });
   }
 });
+
+/** The area's notice, an alert above the page. */
+async function expectNotice(resources: string) {
+  await waitFor(() =>
+    expect(PAGE.findAlert()?.findHeader()?.getElement()).toHaveTextContent(
+      `These ${resources} are in your local emulator`,
+    ),
+  );
+}
 
 describe('the surfaces', () => {
   it('the inventory has its notice, title, entry, crumbs and links', async () => {
     const read = later();
     handlers.set('DescribeDBSnapshots', () => read.answer);
     const router = open(SNAPSHOTS);
-    expect(await screen.findByText('These DB snapshots are in your local emulator')).toBeInTheDocument();
-    expect(screen.getByText('Loading DB snapshots')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1, name: /^DB snapshots/ })).toBeInTheDocument();
+    await expectNotice('DB snapshots');
+    expect(PAGE.findTable()?.findLoadingText()?.getElement()).toHaveTextContent('Loading DB snapshots');
+    const title = PAGE.findTable()?.findHeaderSlot()?.findHeader()?.findHeadingText().getElement();
+    expect(title).toHaveTextContent(/^DB snapshots$/);
+    expect(title?.closest('h1')).not.toBeNull();
     expect(
       PAGE.findBreadcrumbGroup()
         ?.findBreadcrumbLinks()
@@ -714,9 +860,8 @@ describe('the surfaces', () => {
     expect(PAGE.findSideNavigation()?.findActiveLink()?.getElement()).toHaveAttribute('href', SNAPSHOTS);
 
     await act(async () => read.give(snapshotsXml([])));
-    expect(await screen.findByText('No DB snapshots found.')).toBeInTheDocument();
-    const empty = PAGE.findTable()?.findEmptySlot()?.getElement() as HTMLElement;
-    fireEvent.click(within(empty).getByRole('link', { name: 'DB instances' }));
+    await expectEmptySlot('No DB snapshots found.');
+    fireEvent.click(within(emptySlot()).getByRole('link', { name: 'DB instances' }));
     await waitFor(() => expect(router.state.location.pathname).toBe(INSTANCES));
   });
 
@@ -731,50 +876,79 @@ describe('the surfaces', () => {
       refused('EmulatorUnavailable', 'refused to connect', 502),
       ['The emulator did not answer', 'refused to connect'],
     ],
-    [
-      'an unsupported read',
-      refused('NotImplemented', '', 501),
-      ['Not implemented by the emulator', '501 Not Implemented for DescribeDBSnapshots'],
-    ],
     ['the service', refused('InternalFailure', 'broke'), ['Could not load DB snapshots.', 'InternalFailure: broke']],
   ])('a list failure of %s has its own words and a retry', async (_, failure, words) => {
     handlers.set('DescribeDBSnapshots', () => failure);
     open(SNAPSHOTS);
-    const first = await screen.findByRole('button', { name: 'Retry' });
+    await expectEmptySlot(...words);
     const reads = inputsOf('DescribeDBSnapshots').length;
-    fireEvent.click(first);
+    fireEvent.click(retry());
     await waitFor(() => expect(inputsOf('DescribeDBSnapshots').length).toBeGreaterThan(reads));
-    const retry = await screen.findByRole('button', { name: 'Retry' });
-    for (const word of words) expect(PAGE.findTable()?.findEmptySlot()?.getElement()).toHaveTextContent(word);
+    await expectEmptySlot(...words);
+    expect(isDisabled(control('Refresh'))).toBe(false);
     hold({ snapshots: [snapshot('back')] });
-    fireEvent.click(retry);
+    fireEvent.click(retry());
     await expectNames(['back']);
+  });
+
+  it('an unsupported read is named, and every control that would send it again stays, unavailable', async () => {
+    handlers.set('DescribeDBSnapshots', ({ Marker }) =>
+      Marker === undefined ? snapshotsXml([snapshot('Nightly')], 'page-2') : refused('NotImplemented', '', 501),
+    );
+    open(SNAPSHOTS);
+    await expectNames(['Nightly']);
+    fireEvent.click(PAGE.findPagination()?.findNextPageButton().getElement() as HTMLElement);
+    await expectEmptySlot('Not implemented by the emulator', '501 Not Implemented for DescribeDBSnapshots');
+    const reads = inputsOf('DescribeDBSnapshots').length;
+    const previous = PAGE.findPagination()?.findPreviousPageButton().getElement() as HTMLElement;
+    expect(isDisabled(previous)).toBe(true);
+    for (const again of [retry(), control('Refresh')]) {
+      expect(isDisabled(again)).toBe(true);
+      expect(reasonOf(again)).toBe('The emulator does not implement DescribeDBSnapshots.');
+    }
+    for (const again of [retry(), control('Refresh'), previous]) await act(async () => fireEvent.click(again));
+    expect(PAGE.findTable()?.findLoadingText()).toBeNull();
+    expect(inputsOf('DescribeDBSnapshots')).toHaveLength(reads);
+  });
+
+  it('an unsupported read after an accepted snapshot keeps the result apart from it', async () => {
+    hold({ instances: [{ id: 'app-db' }] });
+    handlers.set('DescribeDBSnapshots', () => refused('NotImplemented', '', 501));
+    open(DETAIL);
+    const dialog = await openTake();
+    enter(dialog, NAME, 'fresh');
+    submit(dialog, 'Take DB snapshot');
+    await expectEmptySlot(
+      '501 Not Implemented for DescribeDBSnapshots',
+      'CreateDBSnapshot succeeded. Could not refresh DB snapshots.',
+    );
+    expect(isDisabled(retry())).toBe(true);
+    expect(flashes('success')).toEqual(['Snapshot requested for app-db.']);
   });
 
   it('an engine that does not answer and an emulator that is not started have different words', async () => {
     handlers.set('DescribeDBSnapshots', () => Promise.reject(new TypeError('Failed to fetch')));
     const first = open(SNAPSHOTS);
-    const empty = () => PAGE.findTable()?.findEmptySlot()?.getElement();
-    await waitFor(() => expect(empty()).toHaveTextContent(`The EmuForge engine at ${ENGINE} did not answer`));
+    await expectEmptySlot(`The EmuForge engine at ${ENGINE} did not answer`);
     connection = NOT_STARTED;
     await act(() => first.navigate(INSTANCES));
     await act(() => first.navigate(SNAPSHOTS));
-    await waitFor(() => expect(empty()).toHaveTextContent('Not started on port 9573'));
-    expect(within(empty() as HTMLElement).getByRole('link', { name: 'Connection status' })).toBeInTheDocument();
+    await expectEmptySlot('Not started on port 9573');
+    expect(within(emptySlot()).getByRole('link', { name: 'Connection status' })).toBeInTheDocument();
   });
 
   it('an unsupported CreateDBSnapshot is named and its control stays, unavailable', async () => {
     hold({ instances: [{ id: 'app-db' }] });
     handlers.set('CreateDBSnapshot', () => refused('NotImplemented', '', 501));
     open(DETAIL);
-    expect(await screen.findByText('These DB instances are in your local emulator')).toBeInTheDocument();
+    await expectNotice('DB instances');
     const dialog = await openTake();
     enter(dialog, NAME, 'fresh');
     submit(dialog, 'Take DB snapshot');
     await waitFor(() =>
       expect(flashes('info')).toEqual([expect.stringContaining('Not Implemented for CreateDBSnapshot')]),
     );
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(PAGE.findModal()).toBeNull();
     expect(isDisabled(control('Take DB snapshot'))).toBe(true);
     expect(reasonOf(control('Take DB snapshot'))).toBe('The emulator does not implement CreateDBSnapshot.');
   });
@@ -789,7 +963,7 @@ describe('the surfaces', () => {
     await waitFor(() =>
       expect(flashes('info')).toEqual([expect.stringContaining('Not Implemented for DeleteDBSnapshot')]),
     );
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(PAGE.findModal()).toBeNull();
     expect(reasonOf(control('Delete'))).toBe('The emulator does not implement DeleteDBSnapshot.');
     expect(names()).toEqual(['old']);
   });
@@ -807,10 +981,51 @@ describe('the surfaces', () => {
       await waitFor(() =>
         expect(flashes('info')).toEqual([expect.stringContaining('Not Implemented for DeleteDBInstance')]),
       );
-      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(PAGE.findModal()).toBeNull();
       expect(reasonOf(control('Delete'))).toBe('The emulator does not implement DeleteDBInstance.');
     },
   );
+});
+
+describe('a DB instance opened by an accepted restore', () => {
+  it('says the restore succeeded beside each failed read, until the DB instance is read', async () => {
+    const restore = 'RestoreDBInstanceFromDBSnapshot';
+    const guidance = `${restore} succeeded. Could not refresh DB instance.`;
+    const fail = () => handlers.set('DescribeDBInstances', () => refused('InternalFailure', 'broke'));
+    const content = () => PAGE.findContentLayout()?.findContent().getElement();
+    const expectFailure = () => waitFor(() => expect(content()).toHaveTextContent('InternalFailure: broke'));
+    const page = <InstancePage connection={CONNECTED} params={{ id: 'app-db' }} />;
+    const router = createMemoryRouter([
+      {
+        path: '*',
+        element: <HandOverNoteContext.Provider value={acceptedNote(restore)}>{page}</HandOverNoteContext.Provider>,
+      },
+    ]);
+    fail();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+    await expectFailure();
+    expect(content()).toHaveTextContent(guidance);
+
+    const reads = inputsOf('DescribeDBInstances').length;
+    fireEvent.click(control('Retry'));
+    await waitFor(() => expect(inputsOf('DescribeDBInstances').length).toBeGreaterThan(reads));
+    await expectFailure();
+    expect(content()).toHaveTextContent(guidance);
+
+    hold({ instances: [{ id: 'app-db', status: 'creating' }] });
+    fireEvent.click(control('Retry'));
+    await waitFor(() => expect(content()).toHaveTextContent('DB instance details'));
+    expect(content()).not.toHaveTextContent(guidance);
+
+    fail();
+    fireEvent.click(control('Refresh'));
+    await expectFailure();
+    expect(content()).not.toHaveTextContent(guidance);
+  });
 });
 
 describe('a write in flight', () => {
@@ -846,7 +1061,7 @@ describe('a write in flight', () => {
     submit(dialog, button);
     fireEvent.keyDown(field(dialog, last), { key: 'Enter', keyCode: 13 });
     submit(dialog, 'Cancel');
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(PAGE.findModal()).not.toBeNull();
     expect(flashes('success')).toEqual([]);
     await act(async () => write.give(''));
     await expectSuccess(result);

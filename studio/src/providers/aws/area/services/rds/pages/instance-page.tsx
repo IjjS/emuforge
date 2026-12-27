@@ -27,7 +27,7 @@ import { ProtectionValue } from '../components/protection-value';
 import { ResourceTags, type ResourceTagsRef } from '../components/resource-tags';
 import { SourceEvents, type SourceEventsRef } from '../components/source-event-history';
 import { StatusValue } from '../components/status';
-import { acceptedNote } from '../db-snapshot-accepted';
+import { acceptedNote, refreshGuidance, useAcceptedOperation } from '../db-snapshot-accepted';
 import { clusterHref, engineText, instanceHref, INSTANCES_PATH, INSTANCES_WORD, NONE } from '../format';
 import { MODIFY_INSTANCE, type InstanceChanges } from '../modify-api';
 import { useClusterSignIn, useInstance, useInstanceAction, useModifyInstance } from '../queries';
@@ -334,6 +334,8 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
   const reading = useInstance(connection.engineOrigin, id);
   const { value: read, failure, loading, refresh } = reading;
   if (awaitingModifiedRead && !loading) setAwaitingModifiedRead(false);
+  // The write that led here, until the DB instance is first read.
+  const [accepted] = useAcceptedOperation(read);
   // The old identifier can disappear while the rename is waiting for its write response.
   const instance = read?.found === true ? read.instance : renaming && read?.found === false ? editing : undefined;
   const failureState = failure === undefined ? undefined : readFailureState(failure, connection, 'DB instance');
@@ -482,7 +484,7 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
   if (failureState !== undefined) {
     content = (
       <Container>
-        <ReadFailure state={failureState} onRetry={refresh} />
+        <ReadFailure state={failureState} guidance={refreshGuidance(accepted, 'DB instance')} onRetry={refresh} />
       </Container>
     );
   } else if (read === undefined) {
