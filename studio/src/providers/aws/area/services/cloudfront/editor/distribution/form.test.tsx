@@ -271,13 +271,19 @@ function tag(key: string, value: string, index = 0) {
   fireEvent.change(text, { target: { value } });
 }
 
-// Every render of a Cloudscape control looks for a theme class in the whole document. When no element has it, jsdom
-// matches the selector against every node. The class collection gives the same first match without that walk.
-function keepClassLookups() {
+const THEME_CLASSES = new Map([
+  ['.awsui-visual-refresh', 'awsui-visual-refresh'],
+  ['.awsui-one-theme', 'awsui-one-theme'],
+]);
+
+// Every render of a Cloudscape control looks for its two theme classes in the whole document. When no element has
+// them, jsdom matches the selector against every node. The class collection gives the same first match without that
+// walk. Every other selector goes to the document unchanged.
+function keepThemeLookups() {
   const query = document.querySelector.bind(document);
   vi.spyOn(document, 'querySelector').mockImplementation((selector: string) => {
-    const name = /^\.([\w-]+)$/.exec(selector)?.[1];
-    return name === undefined ? query(selector) : (document.getElementsByClassName(name)[0] ?? null);
+    const theme = THEME_CLASSES.get(selector);
+    return theme === undefined ? query(selector) : (document.getElementsByClassName(theme)[0] ?? null);
   });
 }
 
@@ -420,7 +426,7 @@ it('omits both unset path behavior flags on Create', async () => {
 });
 
 it('composes all configured sections into a rich untagged request with exact quantities', async () => {
-  keepClassLookups();
+  keepThemeLookups();
   await openCreate();
   // Each change renders the whole form, so the settings come before the rows that make it larger.
   choose('Enabled', 'false');
