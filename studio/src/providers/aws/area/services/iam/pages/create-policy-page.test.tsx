@@ -39,6 +39,7 @@ function connectedResult(): CheckResult {
 
 let nextPort = 9350;
 let connection: AreaConnection;
+let client: QueryClient;
 
 function Area() {
   const { pathname } = useLocation();
@@ -93,7 +94,7 @@ function open() {
   const router = createMemoryRouter([{ path: '/aws/*', element: <Area /> }], {
     initialEntries: ['/aws/iam/policies/create'],
   });
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />
@@ -164,22 +165,40 @@ function cancel() {
 const TRAILING_COMMA = '{"Statement": [],}';
 const TRAILING_COMMA_ERROR = 'Enter the policy as one JSON value. Line 1, column 18.';
 
+/** The two submits of a case: each with the document's error already shown before it. */
+const ATTEMPTS = [
+  ['first', undefined],
+  ['again, the error out of view and nothing edited', TRAILING_COMMA_ERROR],
+] as const;
+
 /**
- * Watches what is brought into view from here on. For each time: whether it is the error the field names as its own,
- * the error's text at that moment, where it is put, and what has the focus.
+ * Models the scroll around `field` from here on, for jsdom lays nothing out: a view of 400 px, at the top of what it
+ * scrolls, where the error the field names as its own stands from 900 to 920 px and everything else at the top. What
+ * is brought into view is moved to the view's middle and noted: whether it is that error, its text at that moment,
+ * where it is asked to be put, and what has the focus.
  */
-function watchReveals(field: HTMLElement) {
+function modelScroll(field: HTMLElement) {
+  const [viewHeight, errorTop, errorHeight] = [400, 900, 20];
   const reveals: { ownError: boolean; text: string | null; block: unknown; focused: Element | null }[] = [];
+  let scrolled = 0;
+  const ownError = () => {
+    const described = (field.getAttribute('aria-describedby') ?? '').split(' ');
+    return createWrapper(document.body)
+      .findAllFormFields()
+      .flatMap((formField) => formField.findError()?.getElement() ?? [])
+      .find((error) => described.some((id) => document.getElementById(id)?.contains(error)));
+  };
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return ownError()?.contains(this) ? new DOMRect(0, errorTop - scrolled, 300, errorHeight) : new DOMRect();
+  });
   const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
     configurable: true,
     value(this: HTMLElement, options?: ScrollIntoViewOptions) {
-      const described = (field.getAttribute('aria-describedby') ?? '').split(' ');
-      const error = described
-        .map((id) => document.getElementById(id))
-        .find((element) => element?.contains(this) === true);
+      const isOwnError = ownError()?.contains(this) === true;
+      scrolled = isOwnError ? errorTop + errorHeight / 2 - viewHeight / 2 : 0;
       reveals.push({
-        ownError: error !== undefined,
+        ownError: isOwnError,
         text: this.textContent,
         block: options?.block,
         focused: document.activeElement,
@@ -196,7 +215,27 @@ function watchReveals(field: HTMLElement) {
   return {
     /** What was brought into view since the last call. */
     take: () => reveals.splice(0),
+    /** Scrolls back to the top, away from the error. */
+    leaveError: () => {
+      scrolled = 0;
+    },
+    /** The field's own error: its text, and whether the whole of it is in the view. */
+    error: () => {
+      const error = ownError();
+      const box = error?.getBoundingClientRect();
+      return {
+        text: error?.textContent,
+        inView: box !== undefined && box.top >= 0 && box.bottom <= viewHeight,
+      };
+    },
   };
+}
+
+/** Waits for the end of every save begun, which counts as begun from the click on: what was sent is known then. */
+async function savesEnded() {
+  await waitFor(() => {
+    expect(client.isMutating()).toBe(0);
+  });
 }
 
 describe('"Create policy"', () => {
@@ -353,21 +392,28 @@ describe('"Create policy"', () => {
     await opened();
     type(nameField(), 'p-new');
     type(documentField(), TRAILING_COMMA);
-    const reveals = watchReveals(documentField());
+    const view = modelScroll(documentField());
+    const { location } = router.state;
 
-    for (const attempt of ['first', 'again, the error out of view and nothing edited']) {
+    for (const [attempt, shown] of ATTEMPTS) {
+      view.leaveError();
       nameField().focus();
-      expect(reveals.take(), attempt).toEqual([]);
+      expect(view.error(), attempt).toEqual({ text: shown, inView: false });
+      expect(view.take(), attempt).toEqual([]);
+
       submit();
-      expect(reveals.take(), attempt).toEqual([
+      expect(view.take(), attempt).toEqual([
         { ownError: true, text: TRAILING_COMMA_ERROR, block: 'center', focused: documentField() },
       ]);
-      expect(documentField()).toHaveFocus();
-      expect(documentField()).toHaveValue(TRAILING_COMMA);
-      expect(nameField()).toHaveValue('p-new');
-      expect(router.state.location.pathname).toBe('/aws/iam/policies/create');
+      expect(view.error(), attempt).toEqual({ text: TRAILING_COMMA_ERROR, inView: true });
+      await savesEnded();
+      expect(createPolicy, attempt).not.toHaveBeenCalled();
+      expect(documentField(), attempt).toHaveFocus();
+      expect(documentField(), attempt).toHaveValue(TRAILING_COMMA);
+      expect(nameField(), attempt).toHaveValue('p-new');
+      expect(router.state.location, attempt).toEqual(location);
+      expect(router.state.location.pathname, attempt).toBe('/aws/iam/policies/create');
     }
-    expect(createPolicy).not.toHaveBeenCalled();
   });
 
   it('focuses the first field to correct: name, path, description, document, tag; the document’s error comes into view in its turn alone', async () => {
@@ -377,7 +423,7 @@ describe('"Create policy"', () => {
     type(descriptionField(), 'd'.repeat(1001));
     type(documentField(), TRAILING_COMMA);
     addTag('aws:team', '');
-    const reveals = watchReveals(documentField());
+    const view = modelScroll(documentField());
 
     submit();
     expect(nameField()).toHaveFocus();
@@ -388,15 +434,17 @@ describe('"Create policy"', () => {
     submit();
     expect(descriptionField()).toHaveFocus();
     type(descriptionField(), 'made in studio');
-    expect(reveals.take()).toEqual([]);
+    expect(view.take()).toEqual([]);
 
     submit();
     expect(documentField()).toHaveFocus();
-    expect(reveals.take().map(({ ownError, text }) => [ownError, text])).toEqual([[true, TRAILING_COMMA_ERROR]]);
+    expect(view.take().map(({ ownError, text }) => [ownError, text])).toEqual([[true, TRAILING_COMMA_ERROR]]);
     type(documentField(), DOC_A);
     submit();
-    expect(tagEditor().findRow(1)?.findField(1)?.getElement().querySelector('input')).toHaveFocus();
-    expect(reveals.take()).toEqual([]);
+    expect(
+      tagEditor().findRow(1)?.findField(1)?.findControl()?.findInput()?.findNativeInput().getElement(),
+    ).toHaveFocus();
+    expect(view.take()).toEqual([]);
     expect(createPolicy).not.toHaveBeenCalled();
   });
 

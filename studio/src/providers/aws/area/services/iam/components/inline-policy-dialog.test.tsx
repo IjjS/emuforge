@@ -2,7 +2,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useMemo, useRef } from 'react';
-import { MemoryRouter } from 'react-router';
+import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
@@ -192,6 +192,8 @@ let nextPort = 9650;
 let engine: FakeEngine;
 let connection: AreaConnection;
 let flashes: FlashResult[];
+let client: QueryClient;
+let router: ReturnType<typeof createMemoryRouter>;
 
 beforeEach(() => {
   engine = new FakeEngine();
@@ -232,13 +234,14 @@ function Page({ name }: { name: string }) {
 
 /** The role's page, once its table "Permissions policies" is shown. */
 async function openRole(name: string) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  router = createMemoryRouter([{ path: '*', element: <Page name={name} /> }], {
+    initialEntries: [`/aws/iam/roles/details/${name}`],
+  });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <MemoryRouter initialEntries={[`/aws/iam/roles/details/${name}`]}>
-      <QueryClientProvider client={client}>
-        <Page name={name} />
-      </QueryClientProvider>
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
   );
   await screen.findByRole('heading', { level: 2, name: 'Permissions policies' });
 }
@@ -334,22 +337,40 @@ function saveButton(modal: HTMLElement, name: 'Add policy' | 'Save changes'): HT
 const TRAILING_COMMA = '{"Statement": [],}';
 const TRAILING_COMMA_ERROR = 'Enter the policy as one JSON value. Line 1, column 18.';
 
+/** The two submits of a case: each with the document's error already shown before it. */
+const ATTEMPTS = [
+  ['first', undefined],
+  ['again, the error out of view and nothing edited', TRAILING_COMMA_ERROR],
+] as const;
+
 /**
- * Watches what is brought into view from here on. For each time: whether it is the error the field names as its own,
- * the error's text at that moment, where it is put, and what has the focus.
+ * Models the scroll around `field` from here on, for jsdom lays nothing out: a view of 400 px, at the top of what it
+ * scrolls, where the error the field names as its own stands from 900 to 920 px and everything else at the top. What
+ * is brought into view is moved to the view's middle and noted: whether it is that error, its text at that moment,
+ * where it is asked to be put, and what has the focus.
  */
-function watchReveals(field: HTMLElement) {
+function modelScroll(field: HTMLElement) {
+  const [viewHeight, errorTop, errorHeight] = [400, 900, 20];
   const reveals: { ownError: boolean; text: string | null; block: unknown; focused: Element | null }[] = [];
+  let scrolled = 0;
+  const ownError = () => {
+    const described = (field.getAttribute('aria-describedby') ?? '').split(' ');
+    return createWrapper(document.body)
+      .findAllFormFields()
+      .flatMap((formField) => formField.findError()?.getElement() ?? [])
+      .find((error) => described.some((id) => document.getElementById(id)?.contains(error)));
+  };
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return ownError()?.contains(this) ? new DOMRect(0, errorTop - scrolled, 300, errorHeight) : new DOMRect();
+  });
   const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
     configurable: true,
     value(this: HTMLElement, options?: ScrollIntoViewOptions) {
-      const described = (field.getAttribute('aria-describedby') ?? '').split(' ');
-      const error = described
-        .map((id) => document.getElementById(id))
-        .find((element) => element?.contains(this) === true);
+      const isOwnError = ownError()?.contains(this) === true;
+      scrolled = isOwnError ? errorTop + errorHeight / 2 - viewHeight / 2 : 0;
       reveals.push({
-        ownError: error !== undefined,
+        ownError: isOwnError,
         text: this.textContent,
         block: options?.block,
         focused: document.activeElement,
@@ -366,7 +387,27 @@ function watchReveals(field: HTMLElement) {
   return {
     /** What was brought into view since the last call. */
     take: () => reveals.splice(0),
+    /** Scrolls back to the top, away from the error. */
+    leaveError: () => {
+      scrolled = 0;
+    },
+    /** The field's own error: its text, and whether the whole of it is in the view. */
+    error: () => {
+      const error = ownError();
+      const box = error?.getBoundingClientRect();
+      return {
+        text: error?.textContent,
+        inView: box !== undefined && box.top >= 0 && box.bottom <= viewHeight,
+      };
+    },
   };
+}
+
+/** Waits for the end of every save begun, which counts as begun from the click on: what was sent is known then. */
+async function savesEnded() {
+  await waitFor(() => {
+    expect(client.isMutating()).toBe(0);
+  });
 }
 
 /** The focus is on the dialog's refusal, named by its words. */
@@ -726,22 +767,30 @@ describe('the errors at the fields', () => {
       given();
       const modal = await openReady();
       type(documentField(modal), TRAILING_COMMA);
-      const reveals = watchReveals(documentField(modal));
+      const view = modelScroll(documentField(modal));
       const save = saveButton(modal, saveName);
+      const { location } = router.state;
 
-      for (const attempt of ['first', 'again, the error out of view and nothing edited']) {
+      for (const [attempt, shown] of ATTEMPTS) {
+        view.leaveError();
         documentField(modal).focus();
         save.focus();
-        expect(reveals.take(), attempt).toEqual([]);
+        expect(view.error(), attempt).toEqual({ text: shown, inView: false });
+        expect(view.take(), attempt).toEqual([]);
+
         fireEvent.click(save);
-        expect(reveals.take(), attempt).toEqual([
+        expect(view.take(), attempt).toEqual([
           { ownError: true, text: TRAILING_COMMA_ERROR, block: 'center', focused: save },
         ]);
-        expect(save).toHaveFocus();
-        expect(documentField(modal)).toHaveValue(TRAILING_COMMA);
-        expect(screen.getByRole('dialog')).toBe(modal);
+        expect(view.error(), attempt).toEqual({ text: TRAILING_COMMA_ERROR, inView: true });
+        await savesEnded();
+        expect(engine.of('PutRolePolicy'), attempt).toEqual([]);
+        expect(screen.getByRole('dialog'), attempt).toBe(modal);
+        expect(save, attempt).toHaveFocus();
+        expect(documentField(modal), attempt).toHaveValue(TRAILING_COMMA);
+        expect(router.state.location, attempt).toEqual(location);
+        expect(router.state.location.pathname, attempt).toBe('/aws/iam/roles/details/app');
       }
-      expect(engine.of('PutRolePolicy')).toEqual([]);
     },
   );
 
@@ -754,25 +803,36 @@ describe('the errors at the fields', () => {
       given();
       const modal = await openAdd();
       type(documentField(modal), text);
-      const reveals = watchReveals(nameField(modal));
+      const NAME_ERROR = 'Enter a policy name.';
+      const view = modelScroll(nameField(modal));
       const save = saveButton(modal, 'Add policy');
+      const { location } = router.state;
 
-      for (const attempt of ['first', 'again, the error out of view and nothing edited']) {
+      for (const [attempt, shown] of [
+        ['first', undefined],
+        ['again, the error out of view and nothing edited', NAME_ERROR],
+      ] as const) {
+        view.leaveError();
         documentField(modal).focus();
         save.focus();
-        expect(reveals.take(), attempt).toEqual([]);
+        expect(view.error(), attempt).toEqual({ text: shown, inView: false });
+        expect(view.take(), attempt).toEqual([]);
+
         fireEvent.click(save);
-        expect(reveals.take(), attempt).toEqual([
-          { ownError: true, text: 'Enter a policy name.', block: 'center', focused: save },
-        ]);
-        expect(save).toHaveFocus();
-        expect(documentField(modal)).toHaveValue(text);
+        expect(view.take(), attempt).toEqual([{ ownError: true, text: NAME_ERROR, block: 'center', focused: save }]);
+        expect(view.error(), attempt).toEqual({ text: NAME_ERROR, inView: true });
+        await savesEnded();
+        expect(engine.of('PutRolePolicy'), attempt).toEqual([]);
+        expect(screen.getByRole('dialog'), attempt).toBe(modal);
+        expect(save, attempt).toHaveFocus();
+        expect(documentField(modal), attempt).toHaveValue(text);
+        expect(router.state.location, attempt).toEqual(location);
+        expect(router.state.location.pathname, attempt).toBe('/aws/iam/roles/details/app');
       }
 
       type(nameField(modal), 'fresh');
       type(nameField(modal), '');
-      expect(reveals.take()).toEqual([]);
-      expect(engine.of('PutRolePolicy')).toEqual([]);
+      expect(view.take()).toEqual([]);
     },
   );
 

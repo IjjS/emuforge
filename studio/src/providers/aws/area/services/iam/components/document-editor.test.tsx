@@ -409,12 +409,12 @@ describe('the error of the document editor in view', () => {
   const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
   it('is brought there by a submit, not by "Format JSON", an edit or a submit of a valid text', () => {
-    render(<Submitted />);
+    const { container } = render(<Submitted />);
     const field = screen.getByRole('textbox', { name: 'Policy document' });
     const reveals = watchReveals(field);
 
     press('Format JSON');
-    expect(screen.getByText(TRAILING_COMMA_ERROR)).toBeInTheDocument();
+    expect(documentFormField(container)?.findError()?.getElement().textContent).toBe(TRAILING_COMMA_ERROR);
     expect(reveals.take()).toEqual([]);
     press('Submit');
     expect(reveals.take().map(({ ownError, text }) => [ownError, text])).toEqual([[true, TRAILING_COMMA_ERROR]]);
@@ -425,10 +425,10 @@ describe('the error of the document editor in view', () => {
   });
 
   it('is left where it is while a field above is corrected first, until the next submit', () => {
-    const { rerender } = render(<Submitted precededByError />);
+    const { container, rerender } = render(<Submitted precededByError />);
     const reveals = watchReveals(screen.getByRole('textbox', { name: 'Policy document' }));
     press('Submit');
-    expect(screen.getByText(TRAILING_COMMA_ERROR)).toBeInTheDocument();
+    expect(documentFormField(container)?.findError()?.getElement().textContent).toBe(TRAILING_COMMA_ERROR);
     rerender(<Submitted />);
     expect(reveals.take()).toEqual([]);
     press('Submit');
@@ -492,7 +492,8 @@ describe('the error of the document editor in view', () => {
     if (focused) field.focus();
     const focus = document.activeElement;
     for (const attempt of ['first', 'again, the error out of view and nothing edited']) {
-      top = 200;
+      // Below the view, the error with it.
+      top = height;
       press('Submit');
       expect({ fieldTop: top, errorBottom: top + 400 }, attempt).toEqual({ fieldTop, errorBottom });
       expect(document.activeElement, attempt).toBe(focus);
