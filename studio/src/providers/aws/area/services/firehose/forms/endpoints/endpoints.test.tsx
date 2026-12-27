@@ -717,6 +717,7 @@ describe('the backup mode', () => {
     ['AllData', 'FailedDataOnly'],
   ] as const)('of an HTTP endpoint goes from %s to %s', async (from, to) => {
     const { submit } = open(HTTP, { ...HELD_HTTP, S3BackupMode: from });
+    expect(screen.queryByText(/cannot be (changed back|turned off) here/)).not.toBeInTheDocument();
     await choose('S3 backup mode', to);
     expect(submit()).toStrictEqual({ S3BackupMode: to });
   });
@@ -726,13 +727,15 @@ describe('the backup mode', () => {
     ['SNOWFLAKE', 'FailedDataOnly', 'AllData'],
   ] as const)('of %s is turned on and never off', async (kind, failed, all) => {
     const enabling = open(FAMILIES[kind], { ...HELD[kind], S3BackupMode: failed });
-    expect(screen.getByText('Once enabled, S3 backup cannot be turned off here.')).toBeInTheDocument();
+    const warning = `Once saved as ${all}, it cannot be changed back here.`;
+    expect(screen.getByText(warning)).toBeInTheDocument();
     await choose('S3 backup mode', all);
     expect(enabling.submit()).toStrictEqual({ S3BackupMode: all });
     enabling.unmount();
 
     open(FAMILIES[kind], { ...HELD[kind], S3BackupMode: all });
     expect(optionsOf('S3 backup mode')).toEqual([all]);
+    expect(screen.getByText(warning)).toBeInTheDocument();
   });
 });
 
