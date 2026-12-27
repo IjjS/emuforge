@@ -147,3 +147,11 @@ export function listInSight(field: HTMLElement): boolean {
   const { top, bottom, left, right } = list.getBoundingClientRect();
   return top >= seen.top && bottom <= seen.bottom && left >= 0 && right <= document.documentElement.clientWidth;
 }
+
+/** Whether what stands around the choices of the open list takes more of it than they do, while they need more room. */
+export function choicesCrowded(field: HTMLElement): boolean {
+  const options = field.querySelector('[role="listbox"]');
+  const list = options?.closest('[role="dialog"]');
+  if (options === null || list === null || list === undefined) return false;
+  return options.scrollHeight > options.clientHeight && options.clientHeight < list.clientHeight / 2;
+}
