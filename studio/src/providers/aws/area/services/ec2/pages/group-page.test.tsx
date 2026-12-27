@@ -1783,6 +1783,150 @@ describe('"Edit rule" on a security group', () => {
     });
   });
 
+  describe('focus while the editor is open', () => {
+    const onTitle = () => {
+      expect(inDialog().getByRole('heading', { name: 'Edit rule' })).toContainElement(
+        document.activeElement as HTMLElement,
+      );
+    };
+    const focus = (element: HTMLElement) => {
+      act(() => element.focus());
+      expect(element).toHaveFocus();
+    };
+    const link = () => inDialog().getByRole('link', { name: 'Connection status' });
+    const retry = () => inDialog().getByRole('button', { name: 'Retry' });
+    async function escapes() {
+      fireEvent.keyDown(document.activeElement as Element, { key: 'Escape', code: 'Escape', keyCode: 27 });
+      await closed();
+      expect(api.modifySecurityGroupRule).not.toHaveBeenCalled();
+    }
+
+    it.each([
+      ['the emulator', notStartedResult],
+      ['the engine', () => ({ kind: 'engine-unreachable', checkedAt: Date.now() }) as CheckResult],
+    ])('on "Save changes", %s lost → on the title, there still once back; Esc closes', async (_, lost) => {
+      await edit(PLAIN);
+      type('First port', '8001');
+      focus(save());
+      connection.change(lost());
+      expect(canSave()).toBe(false);
+      onTitle();
+      connection.change(connectedResult());
+      await waitFor(() => expect(canSave()).toBe(true));
+      onTitle();
+      expect(field('First port').value).toBe('8001');
+      await escapes();
+    });
+
+    it('on "Save changes", lost → Esc closes during the outage', async () => {
+      await edit(PLAIN);
+      type('First port', '8001');
+      focus(save());
+      connection.change(notStartedResult());
+      await escapes();
+    });
+
+    it('on "Connection status", back → on the title; Esc closes', async () => {
+      await edit(PLAIN);
+      connection.change(notStartedResult());
+      focus(link());
+      connection.change(connectedResult());
+      await waitFor(() => expect(inDialog().queryByRole('link', { name: 'Connection status' })).toBeNull());
+      onTitle();
+      await escapes();
+    });
+
+    /** The editor with its reading failed and focus on "Retry". */
+    async function failed() {
+      await edit(PLAIN);
+      connection.change(notStartedResult());
+      vi.mocked(api.listSecurityGroupRules).mockRejectedValue(
+        other('InternalError', 'rules broke', 'DescribeSecurityGroupRules'),
+      );
+      connection.change(connectedResult());
+      await waitFor(() => expect(text(dialog().getElement())).toContain('rules broke'));
+      focus(retry());
+    }
+
+    it.each(['answered', 'failed again'])(
+      '"Retry" pressed → on the title while it reads and once it is %s; Esc closes',
+      async (how) => {
+        await failed();
+        const reads = hold(api.listSecurityGroupRules);
+        fireEvent.click(retry());
+        await waitFor(() => expect(reads).toHaveLength(1));
+        await waitFor(() => expect(text(dialog().getElement())).toContain('Reading the rule again.'));
+        onTitle();
+        if (how === 'answered') {
+          await answer(() => reads[0]?.resolve({ rules: [PLAIN] }));
+          await waitFor(() => expect(text(dialog().getElement())).not.toContain('Reading the rule again.'));
+        } else {
+          await answer(() => reads[0]?.reject(other('InternalError', 'still broke', 'DescribeSecurityGroupRules')));
+          await waitFor(() => expect(text(dialog().getElement())).toContain('still broke'));
+        }
+        onTitle();
+        await escapes();
+      },
+    );
+
+    it('on "Retry", lost → on the title', async () => {
+      await failed();
+      connection.change(notStartedResult());
+      onTitle();
+      await escapes();
+    });
+
+    it.each(['First port', 'Description - optional', 'Cancel', 'Close'])(
+      'on "%s" → there through an outage, a failed reading, "Retry" and a return',
+      async (name) => {
+        await edit(PLAIN);
+        const control = () => inDialog().queryByRole('button', { name }) ?? field(name);
+        focus(control());
+        connection.change(notStartedResult());
+        await settled();
+        expect(control()).toHaveFocus();
+        vi.mocked(api.listSecurityGroupRules).mockRejectedValue(
+          other('InternalError', 'rules broke', 'DescribeSecurityGroupRules'),
+        );
+        connection.change(connectedResult());
+        await waitFor(() => expect(text(dialog().getElement())).toContain('rules broke'));
+        expect(control()).toHaveFocus();
+        rulesAre({ 'sg-a|': { rules: [PLAIN] } });
+        fireEvent.click(retry());
+        await waitFor(() => expect(text(dialog().getElement())).not.toContain('rules broke'));
+        await settled();
+        expect(control()).toHaveFocus();
+      },
+    );
+
+    it.each(['First port', 'Save changes'])(
+      'a save sent from "%s" → focus there while it is in flight, through an outage too; refused → on the reason',
+      async (from) => {
+        const calls = hold(api.modifySecurityGroupRule);
+        await edit(PLAIN);
+        type('First port', '8001');
+        const control = from === 'First port' ? field(from) : save();
+        focus(control);
+        fireEvent.submit(dialog().findContent().find('form')?.getElement() as HTMLElement);
+        await waitFor(() => expect(calls).toHaveLength(1));
+        expect(control).toHaveFocus();
+        expect(field('First port')).toHaveAttribute('readonly');
+        expect(isDisabled(save())).toBe(true);
+        connection.change(notStartedResult());
+        await settled();
+        expect(control).toHaveFocus();
+        connection.change(connectedResult());
+        await settled();
+        expect(control).toHaveFocus();
+        await answer(() => calls[0]?.reject(other('InvalidParameterValue', 'refused')));
+        await waitFor(() => expect(document.activeElement).toHaveTextContent('InvalidParameterValue: refused'));
+        expect(dialog().getElement()).toContainElement(document.activeElement as HTMLElement);
+        expect(field('First port')).not.toHaveAttribute('readonly');
+        expect(calls).toHaveLength(1);
+      },
+    );
+  });
+
   describe('focus once the editor closes', () => {
     const cancel = () => inDialog().getByRole('button', { name: 'Cancel' });
     /** Opens the editor of `sgr-1` as a keyboard does, with focus on its button. */
