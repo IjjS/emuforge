@@ -11,7 +11,8 @@ import type { BackupModes, DeliveryDraft } from './delivery';
 import { FieldGroup } from './parts';
 import { setterOf } from './texts';
 
-export const BACKUP_GUIDANCE = 'Once enabled, S3 backup cannot be turned off here.';
+/** Names the one mode the emulator refuses to leave: a stream always has a backup mode, so none is "off". */
+const backupGuidance = (permanent: string) => `Once saved as ${permanent}, it cannot be changed back here.`;
 
 /** The settings the three families share. They stand under the path of their family, as the API nests them. */
 export function DeliveryFields<Mode extends string>({
@@ -49,7 +50,7 @@ export function DeliveryFields<Mode extends string>({
         <FixedField
           path={`${path}.S3BackupMode`}
           label="S3 backup mode"
-          constraint={permanent === undefined ? undefined : BACKUP_GUIDANCE}
+          constraint={permanent === undefined ? undefined : backupGuidance(permanent)}
           options={settled ? options.filter(({ value }) => value === permanent) : options}
           start={start.S3BackupMode}
           value={draft.S3BackupMode}
