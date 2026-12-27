@@ -20,6 +20,7 @@ import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
 import { ACTION_OPERATIONS, isCode, OPERATIONS, type ClusterSignIn, type DbInstance } from '../api';
 import { ComposeHostEndpoint } from '../components/compose-host-endpoint';
+import { RdsReadFailure } from '../components/db-snapshot-read-failure';
 import { TakeDbSnapshotAction } from '../components/db-snapshot-take';
 import { InstanceActions } from '../components/instance-actions';
 import { ModifyInstanceDialog } from '../components/modify-instance-dialog';
@@ -27,7 +28,8 @@ import { ProtectionValue } from '../components/protection-value';
 import { ResourceTags, type ResourceTagsRef } from '../components/resource-tags';
 import { SourceEvents, type SourceEventsRef } from '../components/source-event-history';
 import { StatusValue } from '../components/status';
-import { acceptedNote, refreshGuidance, useAcceptedOperation } from '../db-snapshot-accepted';
+import { acceptedNote, refreshGuidance, useAcceptedOperation, useHeldAfterRestore } from '../db-snapshot-accepted';
+import { unsupportedControl } from '../db-snapshot-unsupported';
 import { clusterHref, engineText, instanceHref, INSTANCES_PATH, INSTANCES_WORD, NONE } from '../format';
 import { MODIFY_INSTANCE, type InstanceChanges } from '../modify-api';
 import { useClusterSignIn, useInstance, useInstanceAction, useModifyInstance } from '../queries';
@@ -336,6 +338,7 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
   if (awaitingModifiedRead && !loading) setAwaitingModifiedRead(false);
   // The write that led here, until the DB instance is first read.
   const [accepted] = useAcceptedOperation(read);
+  const held = useHeldAfterRestore(failure);
   // The old identifier can disappear while the rename is waiting for its write response.
   const instance = read?.found === true ? read.instance : renaming && read?.found === false ? editing : undefined;
   const failureState = failure === undefined ? undefined : readFailureState(failure, connection, 'DB instance');
@@ -482,9 +485,10 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
 
   let content;
   if (failureState !== undefined) {
+    const shown = { state: failureState, guidance: refreshGuidance(accepted, 'DB instance'), onRetry: refresh };
     content = (
       <Container>
-        <ReadFailure state={failureState} guidance={refreshGuidance(accepted, 'DB instance')} onRetry={refresh} />
+        {held === undefined ? <ReadFailure {...shown} /> : <RdsReadFailure failure={held} {...shown} />}
       </Container>
     );
   } else if (read === undefined) {
@@ -528,8 +532,10 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
                 <Button
                   iconName="refresh"
                   ariaLabel="Refresh"
+                  // A held read is left out; without the tags and events beside it there is nothing else to read.
+                  {...(tagged === undefined ? unsupportedControl(held) : {})}
                   onClick={() => {
-                    refresh();
+                    if (held === undefined) refresh();
                     signIn.refresh();
                     tagsRef.current?.refresh();
                     eventsRef.current?.refresh();

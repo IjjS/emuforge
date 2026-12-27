@@ -22,9 +22,11 @@ import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal, type TokenListing } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import { ACTION_OPERATIONS, OPERATIONS, type DbInstance } from '../api';
+import { RdsReadFailure } from '../components/db-snapshot-read-failure';
 import { InstanceActions } from '../components/instance-actions';
 import { StatusValue } from '../components/status';
-import { refreshGuidance, useAcceptedOperation } from '../db-snapshot-accepted';
+import { refreshGuidance, useAcceptedOperation, useHeldAfterRestore } from '../db-snapshot-accepted';
+import { unsupportedControl } from '../db-snapshot-unsupported';
 import {
   clusterHref,
   CREATE_INSTANCE_PATH,
@@ -89,6 +91,7 @@ export function InstanceListPage({ connection }: { connection: AreaConnection })
   const state = bodyState(listing, connection);
   const loaded = items !== undefined;
   const [accepted, accept] = useAcceptedOperation(items);
+  const held = useHeldAfterRestore(listing.failure);
 
   const handleRetry = useCallback(() => {
     refresh();
@@ -231,9 +234,12 @@ export function InstanceListPage({ connection }: { connection: AreaConnection })
       </Box>
     );
   } else if (state.kind === 'failure') {
-    empty = (
-      <ReadFailure state={state.failure} guidance={refreshGuidance(accepted, INSTANCES_WORD)} onRetry={handleRetry} />
-    );
+    const shown = {
+      state: state.failure,
+      guidance: refreshGuidance(accepted, INSTANCES_WORD),
+      onRetry: handleRetry,
+    };
+    empty = held === undefined ? <ReadFailure {...shown} /> : <RdsReadFailure failure={held} {...shown} />;
   }
 
   return (
@@ -263,7 +269,13 @@ export function InstanceListPage({ connection }: { connection: AreaConnection })
             counter={items === undefined ? undefined : counterText(items.length, listing.openEnd)}
             actions={
               <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" loading={listing.loading} onClick={refresh} />
+                <Button
+                  iconName="refresh"
+                  ariaLabel="Refresh"
+                  loading={listing.loading}
+                  {...unsupportedControl(held)}
+                  onClick={refresh}
+                />
                 <InstanceActions
                   instance={selected === undefined ? undefined : actionTarget(selected)}
                   pending={pending}
