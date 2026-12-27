@@ -235,6 +235,7 @@ const SETTING_NAMES: Record<TopicSetting['name'], string> = {
  * changes it. A failed read, or a topic shown while the connection was not connected, is read again once the connection
  * is connected again, so after an emulator restart the page shows "Topic not found". The details and the tabs stay while
  * the same topic is read again, with what is selected, open and typed in them; "Settings" starts from its loading state.
+ * They stay too, below the named refusal, when `GetTopicAttributes` answered 501 to another reader than the page.
  */
 export function TopicPage({ connection, params }: ScreenPageProps) {
   useShowsResources('topics');
@@ -325,10 +326,9 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
     setSeenConnected(connected);
     if (connected && (failure !== undefined || wasDown)) {
       setWasDown(false);
-      if (!operationUnavailable) {
-        refresh();
-        setReconnections((current) => current + 1);
-      }
+      // Sends nothing once `GetTopicAttributes` answered 501; what the tab of a kept topic shows is read all the same.
+      refresh();
+      setReconnections((current) => current + 1);
     }
   }
   // The mounted "Subscriptions" tab reads its own list again; the rest of what it shows is read again here.
@@ -557,13 +557,13 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
   };
 
   let content;
-  if (operationUnavailable) {
+  if (operationUnavailable && topic === undefined) {
     content = (
       <Container>
         <TopicOperationUnavailable operation={OPERATIONS.getTopicAttributes} />
       </Container>
     );
-  } else if (failureState !== undefined) {
+  } else if (failureState !== undefined && !operationUnavailable) {
     content = (
       <Container>
         {inSettings && failure?.kind === 'access-denied' ? (
@@ -589,6 +589,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
   } else {
     content = (
       <SpaceBetween size="l">
+        {operationUnavailable && <TopicOperationUnavailable operation={OPERATIONS.getTopicAttributes} />}
         <TopicDetails topic={topic} />
         <TopicTabs
           topic={topic}
@@ -641,6 +642,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
                   loading={reading.loading && topic !== undefined}
                   loadingText={READING}
                   disabled={operationUnavailable}
+                  disabledReason={notImplementedReason(OPERATIONS.getTopicAttributes)}
                   onClick={handleRefresh}
                 />
                 {topic !== undefined && (
