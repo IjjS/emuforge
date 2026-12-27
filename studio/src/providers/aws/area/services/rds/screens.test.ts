@@ -48,6 +48,16 @@ describe("RDS's screens", () => {
     expect(screenAt(path).navigation.activeHref).toBe(path);
   });
 
+  it('the restore of a DB snapshot below its list, whose entry stays active', () => {
+    const path = '/aws/rds/db-snapshots/restore/{id}';
+    expect(title(path, { id: 'rds:app-db' })).toBe('Restore DB snapshot');
+    expect(crumbs(path, { id: 'rds:app-db' })).toEqual([
+      { text: 'DB snapshots', href: '/aws/rds/db-snapshots' },
+      { text: 'Restore DB snapshot' },
+    ]);
+    expect(screenAt(path).navigation.activeHref).toBe('/aws/rds/db-snapshots');
+  });
+
   it('every screen has a path below /aws/rds, a title, crumbs and a navigation, and no path twice', () => {
     const paths: string[] = [];
     for (const screen of SCREENS) {
