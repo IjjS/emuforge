@@ -1213,14 +1213,18 @@ describe('the page with its own actions and tags', () => {
     await waitFor(() => dialog());
   }
 
-  function expectMissing() {
-    expect(
-      screen.getByText((_, element) => element?.role === 'status' && element.textContent === NOT_FOUND),
-    ).toBeVisible();
+  function expectNothingOffered() {
     for (const name of ['Send test records', 'Stream encryption', 'Delete', 'Edit tags', 'Remove tags']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     }
     expect(createWrapper().findTable()).toBeNull();
+  }
+
+  function expectMissing() {
+    expect(
+      screen.getByText((_, element) => element?.role === 'status' && element.textContent === NOT_FOUND),
+    ).toBeVisible();
+    expectNothingOffered();
   }
 
   const missed = () => waitFor(() => expectMissing());
@@ -1284,8 +1288,24 @@ describe('the page with its own actions and tags', () => {
     },
   ];
 
-  /** Send the write, and let the read that says the stream is missing be answered before it. */
-  async function sendThenMiss({ operation, fill, submit }: Write) {
+  /** Press the page's own `name`, which an open dialog hides, and return the description read it starts. */
+  async function readAgain(name: 'Refresh' | 'Retry'): Promise<Sent> {
+    const reads = requests(DESCRIBE).length;
+    fireEvent.click(screen.getByRole('button', { name, hidden: true }));
+    return request(DESCRIBE, reads + 1);
+  }
+
+  /** Refresh in vain: the failure takes the place of the missing stream, and still nothing is offered. */
+  async function failToRefresh() {
+    await (await readAgain('Refresh')).answer(refusal('InternalFailure', 'broken'), 400);
+    const alert = await screen.findByRole('alert', { hidden: true });
+    expect(alert).toHaveTextContent('Could not load delivery stream.');
+    expect(alert).toHaveTextContent('InternalFailure: broken');
+    expect(document.body).not.toHaveTextContent(NOT_FOUND);
+    expectNothingOffered();
+  }
+
+  async function openWithTag() {
     const page = open(streamPath('orders'), { composed: true });
     page.connect(connected('one'));
     await waitFor(() => expect(requests(DESCRIBE).some((each) => !each.aborted())).toBe(true));
@@ -1293,12 +1313,16 @@ describe('the page with its own actions and tags', () => {
     await waitFor(() => expect(requests(TAGS).some((each) => !each.aborted())).toBe(true));
     await present(requests(TAGS).at(-1), TAGS).answer({ Tags: [{ Key: 'env', Value: 'test' }], HasMoreTags: false });
     await screen.findByRole('checkbox', { name: 'Select tag env' });
+    return page;
+  }
+
+  /** Send the write, and let the read that says the stream is missing be answered before it. */
+  async function sendThenMiss({ operation, fill, submit }: Write) {
+    const page = await openWithTag();
     await fill();
     fireEvent.click(inDialog(submit));
     const write = await request(operation);
-    const reads = requests(DESCRIBE).length;
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh', hidden: true }));
-    await (await request(DESCRIBE, reads + 1)).answer(MISSING, 400);
+    await (await readAgain('Refresh')).answer(MISSING, 400);
     await missed();
     return { ...page, write };
   }
@@ -1309,6 +1333,69 @@ describe('the page with its own actions and tags', () => {
     await missed();
     expect(createWrapper().findModal()).toBeNull();
     expect(screen.getByRole('link', { name: 'Delivery streams' })).toHaveAttribute('href', STREAMS_PATH);
+  });
+
+  it('shows the tags when the first read of the stream fails', async () => {
+    open(streamPath('orders'), { composed: true });
+    await (await describeOf('orders')).answer(refusal('InternalFailure', 'broken'), 400);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load delivery stream.');
+    await (await request(TAGS)).answer({ Tags: [{ Key: 'env', Value: 'test' }], HasMoreTags: false });
+    expect(await screen.findByRole('checkbox', { name: 'Select tag env' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit tags' })).toBeEnabled();
+  });
+
+  it('holds a tag draft back from a missing stream through a failed refresh until it is found', async () => {
+    await openWithTag();
+    await openFrom('Edit tags');
+    enter('Value of env', 'draft');
+    const expectHeld = () => {
+      expectNothingOffered();
+      expect(within(dialog()).getByRole('textbox', { name: 'Value of env' })).toHaveValue('draft');
+      expect(inDialog('Save tags')).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(inDialog('Save tags'));
+      fireEvent.submit(present(dialog().querySelector('form'), 'form'));
+      expect(requests('TagDeliveryStream')).toHaveLength(0);
+    };
+
+    await (await readAgain('Refresh')).answer(MISSING, 400);
+    await missed();
+    expectHeld();
+    await failToRefresh();
+    expectHeld();
+    const found = await readAgain('Retry');
+    expect(await screen.findByText('Loading delivery stream…')).toBeInTheDocument();
+    expectHeld();
+
+    await found.answer(description('orders'));
+    await waitFor(() => expect(inDialog('Save tags')).not.toHaveAttribute('aria-disabled'));
+    expect(within(dialog()).getByRole('textbox', { name: 'Value of env' })).toHaveValue('draft');
+    expect(createWrapper().findTable()).not.toBeNull();
+    fireEvent.click(inDialog('Save tags'));
+    const save = await request('TagDeliveryStream');
+    expect(save.body).toEqual({ DeliveryStreamName: 'orders', Tags: [{ Key: 'env', Value: 'draft' }] });
+    await save.answer({});
+    await closed();
+    expect(shownFlash()).toContain('Tags saved for orders.');
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
+  });
+
+  it.each(WRITES)('shows how $operation ended after a missing stream could not be read again', async (sending) => {
+    const { address, write } = await sendThenMiss(sending);
+    await failToRefresh();
+    await write.answer(sending.accepted);
+    expect(requests(sending.operation)).toHaveLength(1);
+    if (sending.listed !== undefined) {
+      await waitFor(() => expect(address()).toBe(STREAMS_PATH));
+      expect(shownFlash()).toContain(sending.listed);
+      return;
+    }
+    if (sending.result !== undefined) {
+      await waitFor(() => expect(dialog()).toHaveTextContent(String(sending.result)));
+      fireEvent.click(inDialog('Close'));
+    }
+    await closed();
+    expect(shownFlash()).toContain(sending.flash ?? '');
+    expectNothingOffered();
   });
 
   it.each(WRITES)('shows how $operation ended when the stream went missing first', async (sending) => {
