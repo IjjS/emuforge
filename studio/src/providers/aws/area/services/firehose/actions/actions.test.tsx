@@ -729,6 +729,65 @@ describe('tags', () => {
     expect(detail()).toBe('orders 1');
   });
 
+  it('offers no edit while the tags are not read, and offers it again once they are', async () => {
+    const expectNoEdit = () => {
+      expect(isDisabled(pageButton('Edit tags'))).toBe(true);
+      expect(pageButton('Edit tags')).toHaveAccessibleDescription('The tags are not loaded.');
+      fireEvent.click(pageButton('Edit tags'));
+      expect(wrapper().findModal()).toBeNull();
+    };
+    await openStream();
+    expectNoEdit();
+    await (await request(LIST_TAGS)).answer(refusal('InternalFailure', 'Broken.'), 400);
+    expect(await screen.findByText('Could not load tags.')).toBeVisible();
+    expectNoEdit();
+    expect(detail()).toBe('orders 1');
+
+    fireEvent.click(button('Retry'));
+    await (await request(LIST_TAGS, 2)).answer(tags());
+    await waitFor(() => expect(tagRows()).toHaveLength(3));
+    await openFrom('Edit tags');
+    expect(input('Value of a')).toHaveValue('1');
+    press('Cancel');
+    await closed();
+
+    refreshPage();
+    await (await request(DESCRIBE, 2)).answer(description('orders'));
+    await (await request(LIST_TAGS, 3)).drop();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/The EmuForge engine at .* did not answer/);
+    expectNoEdit();
+    expect(detail()).toBe('orders 1');
+
+    // A stream without tags is read all the same.
+    fireEvent.click(button('Retry'));
+    await (await request(LIST_TAGS, 4)).answer(tags([]));
+    expect(await screen.findByText('No tags')).toBeVisible();
+    await openFrom('Edit tags');
+    expect(input('Key 1')).toHaveValue('');
+    expect(requests(TAG)).toHaveLength(0);
+  });
+
+  it('keeps the edit that is pending when the tags cannot be read, and shows how it ends', async () => {
+    await openStream();
+    await showTags();
+    await waitFor(() => expect(tagRows()).toHaveLength(3));
+    await openFrom('Edit tags');
+    enter('Value of a', 'new');
+    press('Save tags');
+    const save = await request(TAG);
+    refreshPage();
+    await (await request(LIST_TAGS, 2)).answer(refusal('InternalFailure', 'Broken.'), 400);
+    expect(await screen.findByText('Could not load tags.')).toBeInTheDocument();
+    expect(input('Value of a')).toHaveValue('new');
+    await save.answer({});
+    await closed();
+    expect(flashText()).toContain('Tags saved for orders.');
+    await (await request(LIST_TAGS, 3)).answer(tags([{ Key: 'a', Value: 'new' }]));
+    await waitFor(() => expect(tagRows()).toEqual([['a', 'new']]));
+    expect(isDisabled(pageButton('Edit tags'))).toBe(false);
+    expect(requests(TAG)).toHaveLength(1);
+  });
+
   it('keeps the latest of overlapping reads, and the acceptance when the reread fails', async () => {
     await openStream();
     await showTags();

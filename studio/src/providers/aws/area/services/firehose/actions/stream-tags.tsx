@@ -117,7 +117,8 @@ function TagsOfStream({ connection, name, refreshes, missing = false }: StreamTa
   const selectedTags = (items ?? []).filter(({ key }) => selected.includes(key));
   const removeReason =
     unavailableReason(removal.failure) ?? (selectedTags.length === 0 ? 'Select the tags to remove.' : undefined);
-  const editReason = unavailableReason(save.failure) ?? (listing.loading ? 'The tags are not loaded.' : undefined);
+  // The dialog starts from the tags shown, so without them a saved value could be replaced unseen.
+  const editReason = unavailableReason(save.failure) ?? (items === undefined ? 'The tags are not loaded.' : undefined);
 
   // The closing dialog gives focus back to "Remove tags", which an accepted removal leaves with nothing to remove.
   const heading = useRef<HTMLSpanElement>(null);
