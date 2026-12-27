@@ -108,6 +108,11 @@ function LocalFilterText({ text, onChange }: { text: string; onChange: (text: st
   return null;
 }
 
+/** Brings `element` into view by the shortest way, where the document can scroll (one without a layout cannot). */
+function scrollToNearest(element: Partial<Pick<HTMLElement, 'scrollIntoView'>> | null | undefined): void {
+  element?.scrollIntoView?.({ block: 'nearest' });
+}
+
 /** An option as Cloudscape takes it, without the heading the source named for it. */
 function withoutGroup(option: SelectProps.Option & { group?: string }): SelectProps.Option {
   const rest = { ...option };
@@ -190,14 +195,16 @@ export function useChoiceField<T>(
 
   // "Load more" leaves the list while its page is read. Focus moves as it is pressed, never when the page arrives, to
   // where Cloudscape puts it after "Retry": the filter, or the list of a field without one. Both stand before "Retry".
-  // The page may have been scrolled since the list opened: the browser brings what takes the focus into view, clear of
-  // Studio's bar by the page's own scroll padding.
+  // The page may have been scrolled since the list opened: what takes the focus is brought into view by the shortest way,
+  // clear of Studio's bar by the page's own scroll padding. The browser's own scroll on focus is left out: it moves the
+  // page too far for a key and not at all for a pointer.
   const handleLoadMore = () => {
     const field = fieldRef.current;
     const target =
       field?.querySelector<HTMLElement>('input[role="combobox"]') ??
       field?.querySelector<HTMLElement>('[role="listbox"]');
-    target?.focus();
+    target?.focus({ preventScroll: true });
+    scrollToNearest(target);
     choices.loadMore();
   };
   const items = choices.choices ?? [];

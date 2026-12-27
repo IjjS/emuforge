@@ -17,7 +17,13 @@ import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { ChoiceSelect } from '../../../components/choice-select';
 import { DiscardDialog, type DiscardAnswer } from '../../../components/discard-dialog';
 import { noQueuesText, queueChoices, type QueueItem } from '../../../components/queue-topic-choices';
-import { actionFailureItem, CodeAndMessage, ReadFailure, readFailureState } from '../../../components/failure-states';
+import {
+  actionFailureItem,
+  CodeAndMessage,
+  ReadFailure,
+  readFailureState,
+  useAnnouncer,
+} from '../../../components/failure-states';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
@@ -313,6 +319,17 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
   const topicFifo = read?.found === true ? read.topic.fifo : undefined;
   const deliveryProtocol = deliveryProtocolOf(form.protocol);
   const topicFailure = topic.failure === undefined ? undefined : readFailureState(topic.failure, connection, 'topic');
+  // A failed read of the topic is said once, as the topic's page says it; "Retry" shows the loading state between, so a
+  // read that fails again is said again. Kept from the previous render, as React's own pattern for it.
+  const [announcement, announce] = useAnnouncer();
+  const [seenFailureLine, setSeenFailureLine] = useState<string>();
+  const failureLine = topicFailure?.firstText;
+  if (failureLine !== seenFailureLine) {
+    setSeenFailureLine(failureLine);
+    if (failureLine !== undefined) {
+      announce(failureLine);
+    }
+  }
   let content: ReactNode;
   if (topicFailure !== undefined && topic.failure?.kind === 'not-implemented') {
     // `ReadFailure`'s layout, its "Retry" unavailable: asking again cannot succeed.
@@ -461,13 +478,16 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
   // The topic is named only once it is found: nothing before says that there is one to subscribe to.
   const found = topicFailure === undefined && read?.found === true;
   return (
-    <SpaceBetween size="l">
-      <Header variant="h1" description={found ? `Choose an endpoint for ${name}.` : undefined}>
-        {CREATE_SUBSCRIPTION_TITLE}
-      </Header>
-      {content}
-      {/* Mounted only while it asks, so nothing of it is in the page before "Cancel" is pressed. */}
-      {asking && <DiscardDialog visible onAnswer={handleDiscardAnswer} />}
-    </SpaceBetween>
+    <>
+      <SpaceBetween size="l">
+        <Header variant="h1" description={found ? `Choose an endpoint for ${name}.` : undefined}>
+          {CREATE_SUBSCRIPTION_TITLE}
+        </Header>
+        {content}
+        {/* Mounted only while it asks, so nothing of it is in the page before "Cancel" is pressed. */}
+        {asking && <DiscardDialog visible onAnswer={handleDiscardAnswer} />}
+      </SpaceBetween>
+      {announcement}
+    </>
   );
 }
