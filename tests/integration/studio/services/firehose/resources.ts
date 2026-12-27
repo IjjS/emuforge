@@ -124,7 +124,7 @@ export async function cluster(w: World, serverless = false) {
           }
         : {
             Provisioned: {
-              KafkaVersion: '3.6.0',
+              KafkaVersion: '3.8.x',
               NumberOfBrokerNodes: 1,
               BrokerNodeGroupInfo: {
                 ClientSubnets: [SubnetId],

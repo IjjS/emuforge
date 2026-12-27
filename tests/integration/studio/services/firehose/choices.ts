@@ -1,5 +1,5 @@
 import { expect, type StudioCode } from '../../support/request-check';
-import { type Data, type World } from './direct';
+import { until, type Data, type World } from './direct';
 import { database, table, services, domain, cluster, topic, redshift, collections } from './resources';
 import { root } from './requests';
 
@@ -326,6 +326,12 @@ export async function choices(w: World, studio: StudioCode, slug: string) {
     const ids = raw.collectionSummaries!.map((c) => c.id!);
     expect(ids).toEqual(expect.arrayContaining([a.id, b.id]));
     await b.remove();
+    // DeleteCollection returns while the endpoint still resolves.
+    await until(async () => {
+      const page = await w.aoss.listCollections({ maxResults: 50 });
+      const remaining = page.collectionSummaries?.map((item) => item.id);
+      return remaining?.includes(a.id) && !remaining.includes(b.id) && !page.nextToken ? true : undefined;
+    });
     const held = await w.aoss.batchGetCollection({ ids }),
       result = await search.batchGetCollection(e, ids, s);
     expect(result.endpoints).toEqual(new Map(held.collectionDetails!.map((c) => [c.id, c.collectionEndpoint])));

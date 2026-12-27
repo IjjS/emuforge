@@ -31,7 +31,10 @@ export function screens(page: Page) {
     await expect(value(1)).toHaveText(d.DeliveryStreamStatus);
     await expect(value(2)).toHaveText('Direct PUT → Amazon S3');
     await expect(value(3)).toHaveText(d.VersionId);
-    await expect(value(4)).toContainText(d.DeliveryStreamARN);
+    // The ARN spans its own KeyValuePairs block after the three compact fields.
+    const arn = ui.findKeyValuePairs().findItems().get(1);
+    await expect(page.locator(arn.findLabel().toSelector()).nth(1)).toHaveText('Delivery stream ARN');
+    await expect(page.locator(arn.findValue().toSelector()).nth(1)).toContainText(d.DeliveryStreamARN);
   }
   async function changed(d: Data) {
     await title(d.DeliveryStreamName);

@@ -123,6 +123,8 @@ export async function settings(w: World, slug: string, variant = '', editing = f
       delta.S3BackupUpdate = { Prefix: 'changed/' };
     }
     if (slug === 'partition') {
+      config.Prefix = 'data/!{partitionKeyFromQuery:customer}/';
+      config.ErrorOutputPrefix = 'errors/!{firehose:error-output-type}/';
       config.BufferingHints = buffer(64, 60);
       config.DynamicPartitioningConfiguration = { Enabled: true, RetryOptions: { DurationInSeconds: 500 } };
       delta.DynamicPartitioningConfiguration = { Enabled: true, RetryOptions: { DurationInSeconds: 60 } };
@@ -198,7 +200,7 @@ export async function settings(w: World, slug: string, variant = '', editing = f
     if (slug === 'processors-lambda')
       config.ProcessingConfiguration = {
         Enabled: true,
-        Processors: [processor('Lambda', { LambdaArn: await w.fn(), RoleArn: RoleARN })],
+        Processors: [processor('Lambda', { LambdaArn: await w.fn(), NumberOfRetries: '5', RoleArn: RoleARN })],
       };
     if (slug === 'processors-parameters')
       config.ProcessingConfiguration = {
@@ -248,7 +250,9 @@ export async function settings(w: World, slug: string, variant = '', editing = f
       delta,
       common(true),
       { CloudWatchLoggingOptions: await w.logging('new') },
-      ice ? { S3Configuration: { ...next, Prefix: 'changed/' } } : { S3Update: { Prefix: 'changed/' } },
+      ice
+        ? { S3Configuration: { ...config.S3Configuration, ...next, Prefix: 'changed/' } }
+        : { S3Update: { Prefix: 'changed/' } },
     );
     if (!splunk) delta.RoleARN = next.RoleARN;
     if (hasSecret) delta.SecretsManagerConfiguration = await secret('new', next.RoleARN);
@@ -361,7 +365,7 @@ export async function settings(w: World, slug: string, variant = '', editing = f
     const cat = await catalog(),
       db = await database(w);
     const iceberg = async (id: string) => {
-      const DestinationTableName = variant === 'new' ? name + 'new' : (await table(w, db.Name, id)).Name;
+      const DestinationTableName = variant === 'new' && !id ? name + 'new' : (await table(w, db.Name, id)).Name;
       return {
         CatalogConfiguration: { CatalogARN: cat.ResourceArn, WarehouseLocation: 's3://' + name + '/wh' + id },
         AppendOnly: !id,
@@ -398,7 +402,12 @@ export async function settings(w: World, slug: string, variant = '', editing = f
     }
     if (editing && slug === 'iceberg')
       Object.assign(delta, await iceberg('alt'), {
-        S3Configuration: { ...(await alternate()), Prefix: 'new/', CompressionFormat: 'GZIP' },
+        S3Configuration: {
+          ...config.S3Configuration,
+          ...(await alternate()),
+          Prefix: 'new/',
+          CompressionFormat: 'GZIP',
+        },
       });
     if (slug === 'iceberg-logs') {
       delta.CloudWatchLoggingOptions = config.CloudWatchLoggingOptions;
