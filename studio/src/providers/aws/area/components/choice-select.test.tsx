@@ -1042,13 +1042,14 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
   // jsdom has no layout: a case states where the field and its list stand, and reads what the page is asked to do.
   type Edges = [top: number, bottom: number];
   const WINDOW = 800;
-  let places: Partial<Record<'trigger' | 'filter' | 'list', Edges>>;
+  let places: Partial<Record<'trigger' | 'filter' | 'list' | 'choice', Edges>>;
   let movesOfPage: () => (number | undefined)[];
 
   function placeOf(element: Element): Edges {
     if (element.matches('button[aria-haspopup][aria-expanded]')) return places.trigger ?? [0, 0];
     if (element.matches('input[role="combobox"]')) return places.filter ?? [0, 0];
     if (element.matches('[role="dialog"], [role="listbox"]')) return places.list ?? [0, 0];
+    if (element.matches('[role="option"]')) return places.choice ?? [0, 0];
     return [0, 0];
   }
 
@@ -1259,6 +1260,67 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
       expect(holder('sent')).toHaveFocus();
       expect(chosen).toEqual([thing('a')]);
     });
+
+    it.each([
+      ['still in the list → it stays open', [340, 384] as Edges, true],
+      ['under what stands below the choices → it closes to its field', [384, 428] as Edges, false],
+    ])('the choice the keyboard is on %s', async (...given) => {
+      const [, choice, open] = given;
+      await openOnChoice();
+      select().findFilteringInput()?.findNativeInput().keydown(40);
+      places = { trigger: [60, 100], filter: [104, 134], list: [104, 388], choice };
+      await turn();
+      expect(isOpen()).toBe(open);
+      expect(open ? holder('sent') : select().findTrigger().getElement()).toHaveFocus();
+      expect(triggerText()).toContain('a');
+    });
+
+    it.each(['the filter', 'the reason'])(
+      'a further page refused at length, then the choices left without room, the focus in %s → closes to its field, keeps the choice and opens again',
+      async (focused) => {
+        vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(256);
+        places = { trigger: [150, 210] };
+        read
+          .mockResolvedValueOnce({ items: [thing('a')], next: 'tok-1' })
+          .mockRejectedValueOnce(new RequestError({ kind: 'other', operation: 'ListThings', code: 'Broken' }));
+        open();
+        const pressAndRelease = () => {
+          press();
+          fireEvent.mouseUp(select().findTrigger().getElement());
+        };
+        pressAndRelease();
+        await waitFor(() => expectOptions({ a: 'a' }));
+        select().selectOptionByValue('a');
+        pressAndRelease();
+        // The choices keep one line's height until the window grows.
+        let room = 50;
+        vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+          return this.matches('[role="listbox"], .aws-area-choice-failure') ? 600 : 0;
+        });
+        vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+          return this.matches('[role="listbox"]') ? room : 0;
+        });
+        const footer = select().findDropdownFooter()?.getElement();
+        if (footer === undefined) throw new Error('no footer');
+        createWrapper(footer).findButton()?.click();
+        const reason = await screen.findByRole('region', { name: /The things could not be loaded: Broken/ });
+        if (focused === 'the reason') act(() => reason.focus());
+        places = { trigger: [60, 100], filter: [104, 134], list: [104, 380] };
+        await turn();
+        expect(isOpen()).toBe(true);
+        expect(focused === 'the reason' ? reason : holder('sent')).toHaveFocus();
+
+        room = 0;
+        await turn();
+        expect(isOpen()).toBe(false);
+        expect(select().findTrigger().getElement()).toHaveFocus();
+        expect(triggerText()).toContain('a');
+        enter();
+        expect(shown()).toEqual(['a']);
+        expect(holder('sent')).toHaveFocus();
+        expect(chosen).toEqual([thing('a')]);
+      },
+    );
   });
 
   describe('a further page', () => {
