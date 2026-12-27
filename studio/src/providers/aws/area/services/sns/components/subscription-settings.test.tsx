@@ -989,15 +989,7 @@ describe('subscription settings, the options and the dead-letter queue (issue 68
       headerButton(1).click();
       await waitFor(() => expect(editor()).toBeNull());
 
-      const reopen = PAGE.findTabs()
-        ?.findTabContent()
-        ?.findTable()
-        ?.findHeaderSlot()
-        ?.findHeader()
-        ?.findActions()
-        ?.findButton();
-      expect(reopen?.getElement()).toHaveTextContent('Subscription settings');
-      reopen?.click();
+      settingsOpener().click();
       await expectOffered();
       deadLetter().selectOptionByValue(queueArn(listed));
       writeButton('save-dead-letter').click();

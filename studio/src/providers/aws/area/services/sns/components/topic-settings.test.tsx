@@ -307,7 +307,35 @@ function LaterReader() {
 
 describe('GetTopicAttributes answered 501 to another reader of the topic (issue 546)', () => {
   const REASON = 'Not implemented by the emulator: GetTopicAttributes.';
+  /** The attribute settings by their place in the tab; each case asserts the name of what it finds. */
+  const SECTIONS = { 'Display name': 0, 'Access policy': 1, 'Encryption key': 2 } as const;
+  type Label = keyof typeof SECTIONS;
+  const editOf = (label: Label) => {
+    const header = settingsContent()?.findAllContainers()[SECTIONS[label]]?.findHeader()?.findHeader();
+    expect(header?.findHeadingText().getElement()).toHaveTextContent(label);
+    const edit = header?.findActions()?.findButton();
+    expect(edit?.getElement()).toHaveTextContent('Edit');
+    return edit;
+  };
+  const openEditor = async (label: Label) => {
+    await waitFor(() => {
+      expect(editOf(label)?.isDisabled()).toBe(false);
+    });
+    editOf(label)?.click();
+  };
   const settingsForm = () => settingsContent()?.findForm();
+  const editorField = (index: number) => settingsForm()?.findContent()?.findAllFormFields()[index];
+  /** The text control of the open editor's field `index`, which has the label `label`. */
+  const draftOf = (index: number, label: string) => {
+    const formField = editorField(index);
+    expect(formField?.findLabel()?.getElement()).toHaveTextContent(label);
+    const control = formField?.findControl();
+    const native = control?.findTextarea()?.findNativeTextarea() ?? control?.findInput()?.findNativeInput();
+    if (!native) {
+      throw new Error(`Missing the control of ${label}`);
+    }
+    return native.getElement();
+  };
   const saveButton = () => settingsForm()?.findActions()?.findAllButtons()[1];
   const refuseElsewhere = async () => {
     vi.mocked(api.getTopic).mockRejectedValue(unavailable('GetTopicAttributes'));
@@ -332,28 +360,26 @@ describe('GetTopicAttributes answered 501 to another reader of the topic (issue 
     expect(api.setTopicSetting).not.toHaveBeenCalled();
   };
 
-  it.each(['Display name', 'Access policy'])(
+  it.each(['Display name', 'Access policy'] as const)(
     '%s being edited → the draft stays and cannot be saved, with the reason; "Cancel" leaves "Edit" unavailable',
     async (label) => {
       open(<LaterReader />);
-      const field = await editAttribute(label);
+      await openEditor(label);
+      const field = draftOf(0, label);
       setField(field, 'draft');
       await refuseElsewhere();
-      expect(screen.getByRole('textbox', { name: label })).toBe(field);
+      expect(draftOf(0, label)).toBe(field);
+      expect(field).toHaveAccessibleName(label);
       expect(field).toHaveValue('draft');
       expect(field).toBeEnabled();
       expectSaveUnavailable();
       expect(field).toHaveValue('draft');
 
-      settingsForm()?.findActions()?.findButton()?.click();
+      const cancel = settingsForm()?.findActions()?.findAllButtons()[0];
+      expect(cancel?.getElement()).toHaveTextContent('Cancel');
+      cancel?.click();
       expect(settingsForm()).toBeNull();
-      const edit = settingsContent()
-        ?.findAllContainers()
-        .map((container) => container.findHeader()?.findHeader())
-        .find((header) => header?.findHeadingText().getElement().textContent === label)
-        ?.findActions()
-        ?.findButton();
-      expect(edit?.getElement()).toHaveTextContent('Edit');
+      const edit = editOf(label);
       expect(edit?.isDisabled()).toBe(true);
       expect(edit?.getElement()).toHaveAccessibleDescription(REASON);
       expect(edit?.getElement()).toHaveFocus();
@@ -366,12 +392,19 @@ describe('GetTopicAttributes answered 501 to another reader of the topic (issue 
     vi.stubGlobal('fetch', answerKms);
     try {
       open(<LaterReader />);
-      await chooseKey('beta');
+      await openEditor('Encryption key');
+      const select = () => editorField(0)?.findControl()?.findSelect();
+      const chosen = () => select()?.findTrigger().getElement();
+      select()?.openDropdown();
+      await waitFor(() => {
+        expect(select()?.findDropdown().findOptionByValue(keyArn('beta'))).not.toBeNull();
+      });
+      select()?.selectOptionByValue(keyArn('beta'));
       expect(saveButton()?.isDisabled()).toBe(false);
       await refuseElsewhere();
-      expect(await keyShown()).toContain('alias/beta');
+      expect(chosen()).toHaveTextContent('alias/beta');
       expectSaveUnavailable();
-      expect(await keyShown()).toContain('alias/beta');
+      expect(chosen()).toHaveTextContent('alias/beta');
     } finally {
       vi.unstubAllGlobals();
     }
@@ -379,8 +412,15 @@ describe('GetTopicAttributes answered 501 to another reader of the topic (issue 
 
   it('a tag being edited → its draft stays and is saved: the tags are read and written on their own', async () => {
     open(<LaterReader />);
-    setField(await editTag(), 'blue');
+    await waitFor(() => {
+      expect(tagsTable()?.findRows()).toHaveLength(TAGS.length);
+    });
+    const edit = tagsTable()?.findBodyCell(1, 1)?.findButton();
+    expect(edit?.getElement()).toHaveAccessibleName('Edit tag color');
+    edit?.click();
+    setField(draftOf(1, 'Value'), 'blue');
     await refuseElsewhere();
+    expect(draftOf(1, 'Value')).toHaveValue('blue');
     expect(saveButton()?.isDisabled()).toBe(false);
     saveButton()?.click();
     await waitFor(() => {

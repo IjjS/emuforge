@@ -1722,13 +1722,21 @@ describe('GetTopicAttributes answered 501, across the topic page and "Create sub
     });
     vi.mocked(api.getSubscriptionSettings).mockReset().mockResolvedValue({});
     const router = open(pathOf(ARN));
-    await loaded();
     const table = () => tabContent()?.findTable();
     const actions = () => table()?.findHeaderSlot()?.findHeader()?.findActions()?.findAllButtons() ?? [];
     await waitFor(() => {
       expect(table()?.findRows()).toHaveLength(1);
     });
-    expect(actions().at(-1)?.isDisabled()).toBe(false);
+    expect(text(pageContent()?.findContainer()?.findHeader()?.findHeader()?.findHeadingText().getElement())).toBe(
+      'Topic details',
+    );
+    expect(actions().map((action) => text(action.findTextRegion()?.getElement()))).toEqual([
+      'Subscription settings',
+      'Allow delivery',
+      'Delete',
+      'Create subscription',
+    ]);
+    expect(actions()[3]?.isDisabled()).toBe(false);
     table()?.findRowSelectionArea(1)?.click();
     actions()[0]?.click();
     await waitFor(() => {
@@ -1741,11 +1749,13 @@ describe('GetTopicAttributes answered 501, across the topic page and "Create sub
       create?.click();
       expect(router.state.location.pathname).toBe(pathOf(ARN));
     };
-    expectNotFollowed(actions().at(-1));
+    expectNotFollowed(actions()[3]);
     // "Subscription settings" and "Delete" of the selected subscription, and "Delete" of the topic.
     expect(actions()[0]?.isDisabled()).toBe(false);
     expect(actions()[2]?.isDisabled()).toBe(false);
-    expect(pageActions()?.findAllButtons()[1]?.isDisabled()).toBe(false);
+    const deleteTopic = pageActions()?.findAllButtons()[1];
+    expect(text(deleteTopic?.getElement())).toBe('Delete');
+    expect(deleteTopic?.isDisabled()).toBe(false);
 
     // The list is still read again, here by a reconnection; the empty one has the action too.
     vi.mocked(api.listSubscriptions).mockResolvedValue({ subscriptions: [] });
@@ -1761,20 +1771,15 @@ describe('GetTopicAttributes answered 501, across the topic page and "Create sub
       expect(activeTab()).toBe('Settings');
       expect(text(table()?.findEmptySlot()?.getElement())).toBe('No tags');
     });
-    const edits = (tabContent()?.findAllContainers() ?? []).flatMap((container) => {
-      const header = container.findHeader()?.findHeader();
+    // The attribute settings stand first in the tab, in this order.
+    for (const [index, label] of ['Display name', 'Access policy', 'Encryption key'].entries()) {
+      const header = tabContent()?.findAllContainers()[index]?.findHeader()?.findHeader();
+      expect(text(header?.findHeadingText().getElement())).toBe(label);
       const edit = header?.findActions()?.findButton();
-      return header && edit?.getElement().textContent.startsWith('Edit') ? [{ header, edit }] : [];
-    });
-    expect(edits.map(({ header }) => text(header.findHeadingText().getElement()))).toEqual([
-      'Display name',
-      'Access policy',
-      'Encryption key',
-    ]);
-    for (const { edit } of edits) {
-      expect(edit.isDisabled()).toBe(true);
-      expect(edit.getElement()).toHaveAccessibleDescription(REASON);
-      edit.click();
+      expect(edit?.getElement()).toHaveTextContent('Edit');
+      expect(edit?.isDisabled()).toBe(true);
+      expect(edit?.getElement()).toHaveAccessibleDescription(REASON);
+      edit?.click();
     }
     expect(tabContent()?.findForm()).toBeNull();
     expect(text(actions()[0]?.getElement())).toBe('Add tag');
