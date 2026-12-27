@@ -28,7 +28,7 @@ import { StatusValue } from '../components/status';
 import { refreshGuidance, useAcceptedOperation } from '../db-snapshot-accepted';
 import { DB_SNAPSHOT_OPERATIONS, type DbSnapshot } from '../db-snapshot-api';
 import { useDbSnapshotActions, useDbSnapshotListing } from '../db-snapshot-queries';
-import { DB_SNAPSHOTS_TITLE, engineText, INSTANCES_PATH, NONE } from '../format';
+import { DB_SNAPSHOTS_TITLE, engineText, INSTANCES_PATH, NONE, restoreDbSnapshotHref } from '../format';
 
 // The DB snapshots of DB instances (issue 579): every type in one list, whoever made them, a page of
 // `DescribeDBSnapshots` at a time in the API's order. A source may no longer exist, so it is a name and not a link.
@@ -130,12 +130,10 @@ export function DbSnapshotsPage({ connection }: { connection: AreaConnection }) 
 
   const rows = items ?? [];
   const selected = rows.find(({ id }) => id === selectedId);
-  let deleteReason: string | undefined;
-  if (deleteUnavailable) {
-    deleteReason = `The emulator does not implement ${DB_SNAPSHOT_OPERATIONS.delete}.`;
-  } else if (selected === undefined) {
-    deleteReason = 'Select one DB snapshot.';
-  }
+  const selectReason = selected === undefined ? 'Select one DB snapshot.' : undefined;
+  const deleteReason = deleteUnavailable
+    ? `The emulator does not implement ${DB_SNAPSHOT_OPERATIONS.delete}.`
+    : selectReason;
 
   const handleDelete = async (id: string) => {
     if (inFlight.current) return;
@@ -233,6 +231,14 @@ export function DbSnapshotsPage({ connection }: { connection: AreaConnection }) 
                     showPage(1);
                   }}
                 />
+                <Button
+                  disabled={selectReason !== undefined}
+                  {...(selectReason === undefined ? {} : { disabledReason: selectReason })}
+                  {...(selected === undefined ? {} : { href: restoreDbSnapshotHref(selected.id) })}
+                  onFollow={handleFollow}
+                >
+                  Restore
+                </Button>
                 <Button
                   ariaHaspopup="dialog"
                   disabled={deleteReason !== undefined}

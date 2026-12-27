@@ -1,6 +1,7 @@
 import type { ServiceScreen } from '../../screens';
 import { CLUSTER_SCREENS } from './cluster-screens';
 import { CREATE_SCREENS } from './create-screens';
+import { DB_RESTORE_SCREENS } from './db-restore-screens';
 import { DB_SNAPSHOT_SCREENS } from './db-snapshot-screens';
 import { INSTANCE_PATTERN, INSTANCES_PATH, INSTANCES_TITLE } from './format';
 import { INSTANCES_NAVIGATION } from './navigation';
@@ -36,4 +37,5 @@ export const SCREENS: readonly ServiceScreen[] = [
   ...CREATE_SCREENS,
   ...CLUSTER_SCREENS,
   ...DB_SNAPSHOT_SCREENS,
+  ...DB_RESTORE_SCREENS,
 ];
