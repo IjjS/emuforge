@@ -1,8 +1,8 @@
 /* The words of a failed page under the choices of an open list with little room (issue 891): the whole reason, which
    scrolls inside its own box when it is long, so it always leaves room for the choices above it and for "Retry". The box
    grows with the window's height from three lines, "Retry" among them. Words that scroll have "Retry" on a line below,
-   and at the least two and a half lines, where the cut line says that more follows. The area's own element in the list's
-   footer; it sets no colour, spacing or font. */
+   and at the least two and a half lines, where the cut line says that more follows; scrolled to their end, they do not
+   scroll the page. The area's own element in the list's footer; it sets no colour, spacing or font. */
 .aws-area-choice-failure {
   max-block-size: max(3lh, 25dvh - 1lh);
   overflow: auto;
@@ -11,4 +11,5 @@
 
 .aws-area-choice-failure[role='region'] {
   max-block-size: max(2.5lh, 25dvh - 2lh);
+  overscroll-behavior: contain;
 }

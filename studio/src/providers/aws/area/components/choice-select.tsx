@@ -11,6 +11,7 @@ import { flushSync } from 'react-dom';
 
 import type { RequestFailure } from '../../../../lib/aws/request';
 import {
+  choiceInSight,
   choicesCrowded,
   clearOfBars,
   ignoreRelease,
@@ -273,11 +274,13 @@ export function useChoiceField<T>(
     trigger.addEventListener('mousedown', () => (pressed.current = true), { signal, capture: true });
     window.addEventListener('mouseup', () => (pressed.current = false), { signal });
 
-    // Cloudscape does not fit an open list to a window of another size. One that is no longer wholly in sight closes to
-    // its field, to be opened again with the room there is now. It is looked at once the page has its new layout.
+    // Cloudscape does not fit an open list to a window of another size. One that is no longer wholly in sight, or shows no
+    // choice any more, closes to its field, to be opened again with the room there is now. It is looked at once the page
+    // has its new layout.
     let frame = 0;
     const closeOutOfSight = () => {
-      if (trigger.getAttribute('aria-expanded') !== 'true' || listInSight(field)) return;
+      if (trigger.getAttribute('aria-expanded') !== 'true') return;
+      if (listInSight(field) && choiceInSight(field)) return;
       // Cloudscape closes the list as its field takes the focus.
       trigger.focus({ preventScroll: true });
     };

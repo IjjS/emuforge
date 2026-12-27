@@ -10,6 +10,9 @@ import { MOBILE_BAR_SELECTOR } from './area-flash';
 /** The height a list is given below its field where the window has it: its filter, some choices and "Load more". */
 const USABLE_ROOM = 240;
 
+/** The height of a choice of one line, the least of the list in which a choice can be read. */
+const ROW = 44;
+
 /** The part of the window the page is seen in: below the bars fixed over it, Studio's and the area's own. */
 function seenArea(): { top: number; bottom: number } {
   // Studio states its bar's height as the page's scroll padding.
@@ -146,6 +149,24 @@ export function listInSight(field: HTMLElement): boolean {
   const seen = seenArea();
   const { top, bottom, left, right } = list.getBoundingClientRect();
   return top >= seen.top && bottom <= seen.bottom && left >= 0 && right <= document.documentElement.clientWidth;
+}
+
+/**
+ * Whether a choice can be read in the open list: the one the keyboard is on, or any while it is on none. The list keeps
+ * the height it opened with, so what stands under the choices takes their room as it grows with the window. Of a choice
+ * of several lines the first counts, which holds its name.
+ */
+export function choiceInSight(field: HTMLElement): boolean {
+  const options = field.querySelector('[role="listbox"]');
+  if (options === null) return true;
+  const current = field.querySelector('[aria-activedescendant]')?.getAttribute('aria-activedescendant') ?? '';
+  const choice = current === '' ? null : document.getElementById(current);
+  if (choice === null) return options.clientHeight >= Math.min(options.scrollHeight, ROW);
+  const { top, height } = choice.getBoundingClientRect();
+  if (height === 0) return true;
+  const list = options.getBoundingClientRect();
+  // Parts of a pixel are left out of account.
+  return top >= list.top - 1 && top + Math.min(height, ROW) <= list.bottom + 1;
 }
 
 /** Whether what stands around the choices of the open list takes more of it than they do, while they need more room. */
