@@ -722,6 +722,17 @@ describe('"Edit rule" on a security group', () => {
   const inDialog = () => within(dialog().getElement());
   const field = (label: string) => inDialog().getByLabelText<HTMLInputElement>(label);
   const type = (label: string, value: string) => fireEvent.change(field(label), { target: { value } });
+  function formField(label: string) {
+    const fields = dialog().findContent().findAllFormFields();
+    const found = fields.find((each) => text(each.findLabel()?.getElement() as HTMLElement) === label);
+    if (found === undefined) throw new Error(`Missing the field ${label}`);
+    return found;
+  }
+  /** What the field `label` says is wrong with it, or `undefined`. */
+  function errorOf(label: string) {
+    const error = formField(label).findError();
+    return error === null ? undefined : text(error.getElement());
+  }
   const save = () => inDialog().getByRole('button', { name: 'Save changes' });
   const canSave = () => !isDisabled(save());
   const closed = () => waitFor(() => expect(PAGE.findModal()).toBeNull());
@@ -877,6 +888,164 @@ describe('"Edit rule" on a security group', () => {
     expect(canSave()).toBe(true);
   });
 
+  /** The connection lost and back, with `rule` as the group's rule from then on. */
+  function rereadAs(rule: api.SecurityGroupRule) {
+    rulesAre({ 'sg-a|': { rules: [rule] } });
+    connection.change(notStartedResult());
+    connection.change(connectedResult());
+  }
+
+  it.each<[string, api.SecurityGroupRule, Record<string, string>]>([
+    ['protocol', { ...PLAIN, protocol: 'icmp', fromPort: 3, toPort: 4 }, { Protocol: 'ICMP' }],
+    ['protocol, its ports alike', { ...PLAIN, protocol: 'udp' }, { Protocol: 'UDP' }],
+    ['direction', { ...PLAIN, egress: true }, { Direction: 'Outbound', 'Destination type': 'IPv4 CIDR' }],
+    ['source type', { ...PLAIN, peer: { kind: 'ipv6', value: '::/0' } }, { 'Source type': 'IPv6 CIDR' }],
+  ])('another %s read for the rule → the draft cannot be saved; a fresh edit starts from it', async (_, now, shown) => {
+    await edit(PLAIN);
+    const before = pairs();
+    // A valid ICMP type too.
+    type('First port', '8');
+    expect(canSave()).toBe(true);
+    rereadAs(now);
+    await waitFor(() =>
+      expect(text(dialog().getElement())).toContain(
+        "This rule's direction, protocol or source type has changed since you started this edit",
+      ),
+    );
+    // The draft stays beside what it was typed for.
+    expect(pairs()).toEqual(before);
+    expect(field('First port').value).toBe('8');
+    expect(canSave()).toBe(false);
+    fireEvent.submit(dialog().findContent().find('form')?.getElement() as HTMLElement);
+    type('Description - optional', 'more');
+    expect(canSave()).toBe(false);
+    expect(api.modifySecurityGroupRule).not.toHaveBeenCalled();
+
+    fireEvent.click(inDialog().getByRole('button', { name: 'Cancel' }));
+    await closed();
+    await openEditor('sgr-1');
+    expect(pairs()).toMatchObject(shown);
+    expect(field(now.protocol === 'icmp' ? 'Type' : 'First port').value).toBe(String(now.fromPort));
+    expect(field('Description - optional').value).toBe('');
+    type('Description - optional', 'fresh');
+    await saveAs({
+      protocol: now.protocol,
+      fromPort: now.fromPort as number,
+      toPort: now.toPort as number,
+      peer: now.peer as api.StoredRulePeer,
+      description: 'fresh',
+    });
+  });
+
+  it('a rule read with other values of the same fields → the draft stays over them and can be saved', async () => {
+    await edit(PLAIN);
+    type('First port', '8');
+    const now = {
+      ...PLAIN,
+      toPort: 9000,
+      peer: { kind: 'ipv4' as const, value: '10.3.0.0/16' },
+      description: 'theirs',
+    };
+    // Another protocol in between, then the first one again.
+    rereadAs({ ...PLAIN, protocol: 'icmp', fromPort: 3, toPort: 4 });
+    await waitFor(() => expect(text(dialog().getElement())).toContain('has changed since you started this edit'));
+    rereadAs(now);
+    await waitFor(() => expect(field('Last port').value).toBe('9000'));
+    expect(text(dialog().getElement())).not.toContain('has changed since you started this edit');
+    expect([field('First port').value, field('IPv4 CIDR').value]).toEqual(['8', '10.3.0.0/16']);
+    await saveAs({ protocol: 'tcp', fromPort: 8, toPort: 9000, peer: now.peer, description: 'theirs' });
+  });
+
+  describe('the rules read answered with 501 and the group read failing', () => {
+    const NO_RULES = new RequestError({ kind: 'not-implemented', operation: 'DescribeSecurityGroupRules' });
+    const BROKE = other('InternalError', 'group broke', 'DescribeSecurityGroups');
+    const asked = () => [
+      vi.mocked(api.getSecurityGroup).mock.calls.length,
+      vi.mocked(api.listSecurityGroupRules).mock.calls.length,
+    ];
+    const pageRetry = () => screen.getByRole('button', { name: 'Retry' });
+    const dialogRetry = () => inDialog().getByRole('button', { name: 'Retry' });
+
+    function bothFail() {
+      vi.mocked(api.getSecurityGroup).mockReset().mockRejectedValue(BROKE);
+      vi.mocked(api.listSecurityGroupRules).mockReset().mockRejectedValue(NO_RULES);
+    }
+    /** Both fail from the reading of a connection that is back. */
+    async function bothFailUnderDialog() {
+      bothFail();
+      connection.change(notStartedResult());
+      await settled();
+      vi.mocked(api.getSecurityGroup).mockClear();
+      vi.mocked(api.listSecurityGroupRules).mockClear();
+      connection.change(connectedResult());
+      await waitFor(() => expect(text(dialog().getElement())).toContain('group broke'));
+      await settled();
+      expect(asked()).toEqual([1, 1]);
+    }
+
+    /** `retry` twice, the group read failing once more and then answered: the rules are not asked for again. */
+    async function retryGroupAlone(retry: () => HTMLElement) {
+      fireEvent.click(retry());
+      await waitFor(() => expect(asked()[0]).toBe(2));
+      await settled();
+      groupIs({ found: true, group: { ...GROUP, description: 'read again' } });
+      fireEvent.click(retry());
+      expect(await screen.findByText('read again')).toBeInTheDocument();
+      await settled();
+      expect(asked()).toEqual([3, 1]);
+      expect(text(table().getElement())).toContain('501 Not Implemented for DescribeSecurityGroupRules');
+    }
+
+    it('"Retry" on the page → the group alone, until a lost connection is back', async () => {
+      bothFail();
+      open(PATH);
+      await waitFor(() => expect(text(document.body)).toContain('group broke'));
+      await settled();
+      await retryGroupAlone(pageRetry);
+      rulesAre({ 'sg-a|': { rules: [PLAIN] } });
+      connection.change(notStartedResult());
+      connection.change(connectedResult());
+      await expectRows([['Inbound', 'TCP', '8000 - 8100', '10.1.0.0/16', '-', 'sgr-1']]);
+    });
+
+    it('"Retry" in "Edit rule" → the group alone, and the rules then named as what is missing', async () => {
+      await edit(PLAIN);
+      type('First port', '8001');
+      await bothFailUnderDialog();
+      await retryGroupAlone(dialogRetry);
+      expect(text(dialog().getElement())).toContain('501 Not Implemented for DescribeSecurityGroupRules');
+      expect(inDialog().queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(field('First port').value).toBe('8001');
+      expect(canSave()).toBe(false);
+    });
+
+    it('"Retry" in "Add tag" → the group alone, and the tag can be saved', async () => {
+      groupIs({ found: true, group: GROUP });
+      rulesAre({ 'sg-a|': { rules: [PLAIN] } });
+      open(PATH);
+      fireEvent.click(await screen.findByRole('button', { name: 'Add tag' }));
+      await waitFor(() => expect(dialog().findHeader().getElement()).toHaveTextContent('Add tag'));
+      type('Key', 'team');
+      await bothFailUnderDialog();
+      await retryGroupAlone(dialogRetry);
+      expect(field('Key').value).toBe('team');
+      expect(isDisabled(inDialog().getByRole('button', { name: 'Save tag' }))).toBe(false);
+    });
+
+    it('the first answer of the connection check → the group alone', async () => {
+      connection.value = { result: undefined, engineOrigin: ENGINE };
+      bothFail();
+      open(PATH);
+      await waitFor(() => expect(text(document.body)).toContain('group broke'));
+      await settled();
+      groupIs({ found: true, group: GROUP });
+      connection.change(connectedResult());
+      expect(await screen.findByText('Security group details')).toBeInTheDocument();
+      await settled();
+      expect(asked()).toEqual([2, 1]);
+    });
+  });
+
   // What the emulator answers a page left open over its restart: it holds neither the group nor a rule of it.
   const MALFORMED = other('InvalidGroupId.Malformed', 'Invalid id: "sg-a"', 'DescribeSecurityGroups');
   function restart() {
@@ -980,7 +1149,7 @@ describe('"Edit rule" on a security group', () => {
         type('Last port', last);
         expect(canSave()).toBe(false);
       }
-      expect(inDialog().getByText('The last port cannot be below the first.')).toBeInTheDocument();
+      expect(errorOf('Last port')).toBe('The last port cannot be below the first.');
       type('First port', '0');
       type('Last port', '65535');
       expect(canSave()).toBe(true);
@@ -1048,11 +1217,12 @@ describe('"Edit rule" on a security group', () => {
     expect(inDialog().getByText(/^Up to 255 characters: letters, digits, spaces and/)).toBeInTheDocument();
     type('Description - optional', 'x'.repeat(256));
     expect(canSave()).toBe(false);
-    expect(inDialog().getByText('A description can have up to 255 characters.')).toBeInTheDocument();
+    expect(errorOf('Description - optional')).toBe('A description can have up to 255 characters.');
     type('Description - optional', 'a|b');
     expect(canSave()).toBe(false);
-    expect(inDialog().getByText(/^A description can hold letters/)).toBeInTheDocument();
+    expect(errorOf('Description - optional')).toMatch(/^A description can hold letters/);
     type('Description - optional', '');
+    expect(errorOf('Description - optional')).toBeUndefined();
     await saveAs({
       protocol: 'tcp',
       fromPort: 8000,
@@ -1070,7 +1240,7 @@ describe('"Edit rule" on a security group', () => {
     await edit(rule);
     type(label, '');
     expect(canSave()).toBe(false);
-    expect(inDialog().getByText('Enter a CIDR block.')).toBeInTheDocument();
+    expect(errorOf(label)).toBe('Enter a CIDR block.');
     type(label, to);
     rulesAre({ 'sg-a|': { rules: [{ ...rule, peer: { kind, value: stored } }] } });
     await saveAs({ protocol: 'tcp', fromPort: 8000, toPort: 8100, peer: { kind, value: to } });
@@ -1404,33 +1574,104 @@ describe('"Edit rule" on a security group', () => {
 
     const retryButton = () => choiceField().findErrorRecoveryButton();
 
+    /** The field during an outage: its reason and the ID alone, with nothing to open, wait for or press. */
+    async function unavailableNow({ things, read }: Selector, id: string) {
+      expect(choiceField().isDisabled()).toBe(true);
+      const lost = `Not started on port 9309The ${things} could not be read.`;
+      expect(text(peerField().getElement())).toContain(lost);
+      act(() => choiceField().openDropdown());
+      await settled();
+      expect(choiceField().findDropdown().findOpenDropdown()).toBeNull();
+      expect(text(peerField().getElement())).not.toContain('Loading');
+      expect(trigger()).toBe(id);
+      expect(retryButton()).toBeNull();
+      expect(fieldRetry()).toBeNull();
+      expect(inDialog().getByRole('link', { name: 'Connection status' })).toHaveAttribute('href', '/');
+      expect(read).not.toHaveBeenCalled();
+    }
+    const peerField = () => formField('Source');
+
     it.each(selectors)(
-      '$things: an open list is read again when the connection is back, a late answer dropped',
+      '$things: an outage with the lookup and the open list unanswered → unavailable at once, nothing asked; back → read afresh, the old answers dropped',
       async (selector) => {
-        const calls = hold(selector.read as unknown as () => Promise<{ choices: { id: string }[] }>);
+        const old = hold(selector.read as unknown as () => Promise<{ choices: { id: string }[] }>);
         await edit(ruleOf(selector));
+        type('First port', '8001');
         openList();
         // The lookup and the opened list.
-        await waitFor(() => expect(calls).toHaveLength(2));
+        await waitFor(() => expect(old).toHaveLength(2));
+        selector.read.mockClear();
         connection.change(notStartedResult());
-        // The list alone: nothing is looked up during the outage.
-        await waitFor(() => expect(calls).toHaveLength(3));
-        await answer(() =>
-          calls[2]?.reject(
-            new RequestError({ kind: 'emulator-did-not-answer', operation: selector.operation, message: '' }),
-          ),
-        );
-        await waitFor(() => expect(listText()).toContain('Not started on port 9309'));
+        await unavailableNow(selector, selector.start);
+        await answer(() => old[0]?.resolve({ choices: [{ id: selector.start, name: 'late' } as { id: string }] }));
+        await unavailableNow(selector, selector.start);
+
+        const fresh = hold(selector.read as unknown as () => Promise<{ choices: { id: string }[] }>);
         connection.change(connectedResult());
-        await waitFor(() => expect(calls).toHaveLength(5));
+        await waitFor(() => expect(fresh).toHaveLength(1));
+        expect(choiceField().isDisabled()).toBe(false);
+        openList();
+        await waitFor(() => expect(fresh).toHaveLength(2));
+        await answer(() => old[1]?.resolve({ choices: [{ id: 'late' }] }));
+        expect(optionOf('late')).toBeNull();
+        expect(trigger()).toBe(selector.start);
         await answer(() => {
-          for (const call of calls.slice(3)) call.resolve({ choices: [{ id: selector.next }] });
+          for (const call of fresh) call.resolve({ choices: selector.choices });
         });
         await optionShown(selector.next);
-        await answer(() => {
-          for (const call of calls.slice(0, 2)) call.resolve({ choices: [{ id: 'late' }] });
-        });
         expect(optionOf('late')).toBeNull();
+        expect(trigger()).toContain(nameOf(selector));
+        expect(selector.tokens()).toEqual([undefined, undefined]);
+        expect(field('First port').value).toBe('8001');
+      },
+    );
+
+    it.each(selectors)(
+      '$things: an outage after a failed lookup and a failed list → neither "Retry" stays; back → both recover',
+      async (selector) => {
+        selector.read.mockRejectedValue(other('InternalError', 'broke', selector.operation));
+        await edit(ruleOf(selector));
+        await waitFor(() => expect(fieldRetry()).not.toBeNull());
+        openList();
+        await waitFor(() => expect(retryButton()).not.toBeNull());
+        selector.read.mockClear();
+        connection.change(notStartedResult());
+        await unavailableNow(selector, selector.start);
+        expect(text(dialog().getElement())).not.toContain('InternalError');
+        answers(selector, { choices: selector.choices });
+        connection.change(connectedResult());
+        await waitFor(() => expect(trigger()).toContain(nameOf(selector)));
+        openList();
+        await optionShown(selector.next);
+        expect(selector.read).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it.each(selectors)(
+      '$things: an ID chosen before an outage stays chosen, and only a fresh list says what it is',
+      async (selector) => {
+        answers(selector, { choices: selector.choices });
+        await edit(ruleOf(selector));
+        openList();
+        await optionShown(selector.next);
+        await choose(selector.next);
+        const name = selector.choices.find(({ id }) => id === selector.next)?.name as string;
+        expect(trigger()).toContain(name);
+        selector.read.mockClear();
+        connection.change(notStartedResult());
+        await unavailableNow(selector, selector.next);
+        answers(selector, { choices: selector.choices.filter(({ id }) => id !== selector.next) });
+        connection.change(connectedResult());
+        await waitFor(() => expect(trigger()).toContain("Not in the emulator's list"));
+        expect(trigger()).toContain(selector.next);
+        expect(trigger()).not.toContain(name);
+        // The rule's own can be chosen back, which leaves nothing to save.
+        await waitFor(() => expect(canSave()).toBe(true));
+        openList();
+        await optionShown(selector.start);
+        await choose(selector.start);
+        expect(trigger()).toContain(nameOf(selector));
+        expect(canSave()).toBe(false);
       },
     );
   });
