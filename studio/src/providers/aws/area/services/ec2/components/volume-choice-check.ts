@@ -18,8 +18,10 @@ export interface VolumeChoice<T> {
   missing: boolean;
   /** Why the check could not be made; `retry` repeats it. */
   failure: RequestFailure | undefined;
-  /** The check was answered with 501: the choices cannot be read over this connection. */
+  /** The check or the field's own list was answered with 501: neither is read again over this connection. */
   refused: UnavailableRead | undefined;
+  /** Tells that the field's own list was answered with 501, which ends the check too. */
+  refuse: (failure: UnavailableRead) => void;
   choose: (value: T | undefined) => void;
   retry: () => void;
 }
@@ -35,6 +37,7 @@ async function findChoice<T>(
   for (;;) {
     const match = page.items.find((item) => source.optionOf(item).value === wanted);
     if (match !== undefined || page.next === undefined) return match;
+    signal.throwIfAborted();
     const { next, readNext } = page;
     page = await (readNext?.(signal) ?? source.read(endpoint, '', next, signal));
     // As in the field's own list, a further page that comes back empty is the end, whatever token it carries.
@@ -62,7 +65,8 @@ export function useVolumeChoice<T>(source: ChoiceSource<T>, visit: number): Volu
   const refused = refusal?.visit === visit ? refusal.failure : undefined;
 
   const query = useQuery({
-    queryKey: [...key, 'previous', wanted, endpoint, mount, visit, generation],
+    // A refusal leaves the key of the check, so one still under way is dropped before its next page.
+    queryKey: [...key, 'previous', wanted, endpoint, mount, visit, generation, refused !== undefined],
     queryFn: async ({ signal }) => ({
       match: await findChoice(source, endpoint ?? noEndpoint(), wanted, signal),
     }),
@@ -88,6 +92,9 @@ export function useVolumeChoice<T>(source: ChoiceSource<T>, visit: number): Volu
     missing: held.missing,
     failure,
     refused,
+    refuse: (next) => {
+      setRefusal({ failure: next, visit });
+    },
     choose: (next) => {
       setHeld({ value: next, visit, missing: false });
     },
