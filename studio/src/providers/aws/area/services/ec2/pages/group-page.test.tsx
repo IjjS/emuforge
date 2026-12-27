@@ -1781,6 +1781,102 @@ describe('"Edit rule" on a security group', () => {
       await settled();
       expect(field('First port')).toHaveFocus();
     });
+
+    const filter = () => choiceField().findFilteringInput()?.findNativeInput().getElement();
+    const listOpen = () => triggerElement().getAttribute('aria-expanded') === 'true';
+    const listButton = (name: string) =>
+      within(choiceField().findDropdown().getElement()).queryByRole('button', { name });
+    /** The editor with a draft, its list opened on a first page of several and focus on "Load more". */
+    async function atLoadMore(selector: Selector) {
+      const [first, second] = selector.choices as [{ id: string }, { id: string }];
+      answers(selector, { choices: [first, second], nextToken: 'c-2' });
+      await edit(ruleOf(selector));
+      await waitFor(() => expect(trigger()).toContain(nameOf(selector)));
+      type('First port', '8001');
+      openList();
+      await optionShown(second.id);
+      await waitFor(() => expect(listButton('Load more')).not.toBeNull());
+      act(() => listButton('Load more')?.focus());
+      expect(listButton('Load more')).toHaveFocus();
+    }
+    /** Esc once for the list, with the draft kept, and once for the editor. */
+    async function escapesTwice() {
+      press('Escape', 27);
+      await settled();
+      expect(listOpen()).toBe(false);
+      expect(triggerElement()).toHaveFocus();
+      expect(field('First port').value).toBe('8001');
+      press('Escape', 27);
+      await closed();
+      expect(api.modifySecurityGroupRule).not.toHaveBeenCalled();
+    }
+
+    it.each(
+      selectors.flatMap((selector) =>
+        (['while it reads', 'once it is read', 'once it failed'] as const).map((when) => ({ ...selector, when })),
+      ),
+    )(
+      '$things: "Load more" pressed → focus stays in the list through connection checks; Esc $when closes the list, then the editor',
+      async ({ when, ...selector }) => {
+        await atLoadMore(selector);
+        const reads = hold<Answered>(selector.read as unknown as (...args: never[]) => Promise<Answered>);
+        fireEvent.click(listButton('Load more') as HTMLElement);
+        await waitFor(() => expect(reads).toHaveLength(1));
+        await waitFor(() => expect(listButton('Load more')).toBeNull());
+        await waitFor(() => expect(filter()).toHaveFocus());
+        const checked = async () => {
+          connection.change(connectedResult());
+          await settled();
+          expect(filter()).toHaveFocus();
+          expect(listOpen()).toBe(true);
+        };
+        await checked();
+        const [, , third] = selector.choices as [{ id: string }, { id: string }, { id: string }];
+        if (when === 'once it is read') {
+          await answer(() => reads[0]?.resolve({ choices: [third] }));
+          await optionShown(third.id);
+          await checked();
+        } else if (when === 'once it failed') {
+          await answer(() => reads[0]?.reject(other('InternalError', 'broke', selector.operation)));
+          await waitFor(() => expect(listText()).toContain('InternalError: broke'));
+          await checked();
+        }
+        await escapesTwice();
+      },
+    );
+
+    it.each(selectors)(
+      '$things: "Load more" gone in the very render of a connection check → focus in the list, never on the title',
+      async (selector) => {
+        await atLoadMore(selector);
+        hold(selector.read as unknown as (...args: never[]) => Promise<Answered>);
+        await act(async () => {
+          listButton('Load more')?.click();
+          connection.change(connectedResult());
+          await Promise.resolve();
+        });
+        await settled();
+        connection.change(connectedResult());
+        expect(listButton('Load more')).toBeNull();
+        expect(filter()).toHaveFocus();
+        await escapesTwice();
+      },
+    );
+
+    it.each(selectors)('$things: Esc on "Load more" itself closes the list alone', async (selector) => {
+      await atLoadMore(selector);
+      await escapesTwice();
+    });
+
+    it.each(selectors)('$things: Esc on "Retry" in the list closes the list alone', async (selector) => {
+      await atLoadMore(selector);
+      selector.read.mockRejectedValue(other('InternalError', 'broke', selector.operation));
+      fireEvent.click(listButton('Load more') as HTMLElement);
+      await waitFor(() => expect(listButton('Retry')).not.toBeNull());
+      act(() => listButton('Retry')?.focus());
+      expect(listButton('Retry')).toHaveFocus();
+      await escapesTwice();
+    });
   });
 
   describe('focus while the editor is open', () => {
