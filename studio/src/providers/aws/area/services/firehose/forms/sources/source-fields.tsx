@@ -225,7 +225,7 @@ export function DatabaseFields({ path, start, draft, onChange }: GroupProps<Data
       />
       <FixedField
         path={`${path}.SSLMode`}
-        label="SSL mode"
+        label="SSL mode - optional"
         options={SSL_MODES}
         start={start.SSLMode}
         value={draft.SSLMode}

@@ -10,6 +10,7 @@ import {
   type MSKSourceConfiguration,
 } from '@aws-sdk/client-firehose';
 
+import { sourceLabel } from '../../pages/list/labels';
 import {
   errorsOf,
   groupInput,
@@ -32,13 +33,16 @@ import { textListErrors, textListInput, type TextLimits, type TextListDraft } fr
 /** The member of a create that carries a destination: "IcebergDestinationConfiguration". */
 export type DestinationMember = Extract<keyof CreateDeliveryStreamInput, `${string}DestinationConfiguration`>;
 
+/** Labelled as the list and the detail page name a source, with the value sent in the description. */
 export const SOURCE_TYPES = fixedOptions<DeliveryStreamType>({
-  [DeliveryStreamType.DirectPut]: 'Takes the records sent to the stream with PutRecord and PutRecordBatch.',
-  [DeliveryStreamType.KinesisStreamAsSource]: 'Names a Kinesis data stream to read the records from.',
-  [DeliveryStreamType.MSKAsSource]: 'Names a topic of an MSK cluster to read the records from.',
+  [DeliveryStreamType.DirectPut]:
+    'Sends DirectPut. Takes the records sent to the stream with PutRecord and PutRecordBatch.',
+  [DeliveryStreamType.KinesisStreamAsSource]:
+    'Sends KinesisStreamAsSource. Names a Kinesis data stream to read the records from.',
+  [DeliveryStreamType.MSKAsSource]: 'Sends MSKAsSource. Names a topic of an MSK cluster to read the records from.',
   [DeliveryStreamType.DatabaseAsSource]:
-    'Names a MySQL or PostgreSQL database to read changes from. Needs an Iceberg destination.',
-});
+    'Sends DatabaseAsSource. Names a MySQL or PostgreSQL database to read changes from. Needs an Iceberg destination.',
+}).map((option) => ({ ...option, label: sourceLabel(option.value) }));
 
 export const CONNECTIVITIES = fixedOptions<Connectivity>({
   [Connectivity.PRIVATE]: 'Asks for the private bootstrap brokers of the cluster.',
