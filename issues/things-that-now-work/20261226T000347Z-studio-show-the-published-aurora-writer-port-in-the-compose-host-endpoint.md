@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: plan
 Issue-Key: studio|rds.cluster-compose-host-endpoint|bug
-Issue-Check-Ids:
+Issue-Check-Ids: studio.rds-compose-host-endpoints-match-describe
 Issue-Commit: b9aae09a3b05db070dc455bb8af918039a850a43
 
 # Show the published Aurora writer port in the Compose host endpoint
