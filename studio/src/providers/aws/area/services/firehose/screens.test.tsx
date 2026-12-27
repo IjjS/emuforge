@@ -250,8 +250,9 @@ async function choose(label: string, value: string, scope?: HTMLElement) {
 function chooseRadio(label: string, value: string, name: string | RegExp) {
   const options = present(createWrapper(field(label).getElement()).findRadioGroup(), `Radio group ${label}`);
   act(() => present(options.findInputByValue(value), value).click());
-  expect(screen.getByRole('radio', { name })).toBe(options.findInputByValue(value)?.getElement());
-  expect(options.findInputByValue(value)?.getElement()).toBeChecked();
+  const picked = present(options.findInputByValue(value), value).getElement();
+  expect(picked).toHaveAccessibleName(name);
+  expect(picked).toBeChecked();
 }
 
 const optionsOf = (label: string, scope?: HTMLElement) => {
