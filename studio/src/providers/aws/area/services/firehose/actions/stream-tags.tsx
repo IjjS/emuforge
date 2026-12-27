@@ -1,0 +1,202 @@
+import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
+import Header from '@cloudscape-design/components/header';
+import Pagination from '@cloudscape-design/components/pagination';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import Table, { type TableProps } from '@cloudscape-design/components/table';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+
+import { nameIdentity } from '../../../components/name-identity';
+import { NameText } from '../../../components/name-text';
+import { usePageFlash } from '../../../components/page-flash';
+import type { Tag } from '../../../components/tags';
+import { ValueText } from '../../../components/value-text';
+import type { StreamSlotProps } from '../pages/detail/detail-page';
+import { FirehoseReadFailure } from '../pages/list/read-failure';
+import { useStreamTags, useTagStream, useUntagStream } from '../queries';
+import { EditTagsDialog, RemoveTagsDialog } from './tag-dialogs';
+import { clearRefusal, unavailableReason } from './unavailable-reason';
+
+const COLUMNS: readonly TableProps.ColumnDefinition<Tag>[] = [
+  { id: 'key', header: 'Key', isRowHeader: true, minWidth: '24ch', cell: ({ key }) => <NameText name={key} /> },
+  { id: 'value', header: 'Value', cell: ({ value }) => <ValueText kind="text" value={value} /> },
+];
+
+type StreamTagsProps = Pick<StreamSlotProps, 'connection' | 'name' | 'refreshes'>;
+
+type OpenDialog = { kind: 'edit'; saved: readonly Tag[] } | { kind: 'remove'; keys: readonly string[] };
+
+/** The stream's tags. They have a read of their own, so neither they nor the description hide the other. */
+export function StreamTags(props: StreamTagsProps) {
+  // Another stream or engine starts without the selection, the dialogs and the refusals of this one.
+  return <TagsOfStream key={JSON.stringify([props.connection.engineOrigin, props.name])} {...props} />;
+}
+
+function TagsOfStream({ connection, name, refreshes }: StreamTagsProps) {
+  const flash = usePageFlash();
+  const listing = useStreamTags(connection, name);
+  const { items, failure } = listing;
+  const save = useTagStream(connection, name);
+  const removal = useUntagStream(connection, name);
+  const [selected, setSelected] = useState<readonly string[]>([]);
+  const [open, setOpen] = useState<OpenDialog>();
+
+  const seen = useRef(refreshes);
+  const refresh = useEffectEvent(listing.refresh);
+  useEffect(() => {
+    if (seen.current === refreshes) return;
+    seen.current = refreshes;
+    refresh();
+  }, [refreshes]);
+
+  // An accepted change that has not been read back, with the page shown when it was accepted.
+  const [accepted, setAccepted] = useState<{ before: readonly Tag[] | undefined }>();
+  if (accepted !== undefined && items !== undefined && items !== accepted.before) setAccepted(undefined);
+  const latest = useRef(items);
+  useLayoutEffect(() => {
+    latest.current = items;
+  }, [items]);
+
+  const selectedTags = (items ?? []).filter(({ key }) => selected.includes(key));
+  const removeReason =
+    unavailableReason(removal.failure) ?? (selectedTags.length === 0 ? 'Select the tags to remove.' : undefined);
+  const editReason = unavailableReason(save.failure) ?? (listing.loading ? 'The tags are not loaded.' : undefined);
+
+  const close = () => setOpen(undefined);
+
+  function finish(content: ReactNode) {
+    flash.show([{ type: 'success', content }]);
+    setAccepted({ before: latest.current });
+    setSelected([]);
+    close();
+  }
+
+  function handlePage(page: number) {
+    setSelected([]);
+    listing.goToPage(page);
+  }
+
+  let empty = <strong>No tags</strong>;
+  if (failure !== undefined) {
+    empty = (
+      <FirehoseReadFailure
+        item="tags"
+        failure={failure}
+        connection={connection}
+        accepted={accepted !== undefined}
+        onRetry={listing.refresh}
+      />
+    );
+  } else if (listing.pastEnd) {
+    empty = (
+      <SpaceBetween size="xs" alignItems="center">
+        <strong>No tags on this page</strong>
+        <Button onClick={() => handlePage(listing.currentPage - 1)}>Previous</Button>
+      </SpaceBetween>
+    );
+  }
+
+  return (
+    <>
+      <Table<Tag>
+        ariaLabels={{
+          tableLabel: 'Tags',
+          selectionGroupLabel: 'Tags to remove',
+          allItemsSelectionLabel: () => 'Select all tags on this page',
+          itemSelectionLabel: (_, { key }) => `Select tag ${nameIdentity(key)}`,
+        }}
+        header={
+          <Header
+            variant="h2"
+            actions={
+              <SpaceBetween direction="horizontal" size="xs">
+                <Button
+                  disabled={removeReason !== undefined}
+                  disabledReason={removeReason}
+                  onClick={() => {
+                    clearRefusal(removal);
+                    setOpen({ kind: 'remove', keys: selectedTags.map(({ key }) => key) });
+                  }}
+                >
+                  Remove tags
+                </Button>
+                <Button
+                  disabled={editReason !== undefined}
+                  disabledReason={editReason}
+                  onClick={() => {
+                    clearRefusal(save);
+                    setOpen({ kind: 'edit', saved: items ?? [] });
+                  }}
+                >
+                  Edit tags
+                </Button>
+              </SpaceBetween>
+            }
+          >
+            Tags
+          </Header>
+        }
+        items={items ?? []}
+        trackBy="key"
+        selectionType="multi"
+        selectedItems={selectedTags}
+        onSelectionChange={({ detail }) => setSelected(detail.selectedItems.map(({ key }) => key))}
+        columnDefinitions={COLUMNS}
+        wrapLines
+        loading={listing.loading}
+        loadingText="Loading tags…"
+        empty={
+          <Box textAlign="center" color="inherit">
+            {empty}
+          </Box>
+        }
+        pagination={
+          (listing.pagesCount > 1 || listing.openEnd) && (
+            <Pagination
+              currentPageIndex={listing.currentPage}
+              pagesCount={listing.pagesCount}
+              openEnd={listing.openEnd}
+              onChange={({ detail }) => handlePage(detail.currentPageIndex)}
+              ariaLabels={{
+                paginationLabel: 'Pages of tags',
+                nextPageLabel: 'Next page',
+                previousPageLabel: 'Previous page',
+                pageLabel: (page) => `Page ${String(page)}`,
+              }}
+            />
+          )
+        }
+      />
+      {open?.kind === 'edit' && (
+        <EditTagsDialog
+          name={name}
+          saved={open.saved}
+          write={save}
+          onAccepted={() =>
+            finish(
+              <>
+                Tags saved for <NameText name={name} />.
+              </>,
+            )
+          }
+          onDismiss={close}
+        />
+      )}
+      {open?.kind === 'remove' && (
+        <RemoveTagsDialog
+          name={name}
+          keys={open.keys}
+          write={removal}
+          onAccepted={() =>
+            finish(
+              <>
+                Tags removed from <NameText name={name} />.
+              </>,
+            )
+          }
+          onDismiss={close}
+        />
+      )}
+    </>
+  );
+}
