@@ -12,7 +12,8 @@ import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
 import { DialogRefusal } from '../../../components/dialog-refusal';
 import { actionFailureItem, type ReadFailureState } from '../../../components/failure-states';
-import { TOPIC_NOT_FOUND, type SubscriptionConfirmation } from '../api';
+import { OPERATIONS, TOPIC_NOT_FOUND, type SubscriptionConfirmation } from '../api';
+import { notImplementedReason } from '../format';
 
 // "Confirm subscription" (issue 546, R2): the token of a subscription confirmation, sent with the current topic. The
 // token alone decides which subscription is confirmed, so the dialog names no row. The topic page owns the request and
@@ -29,6 +30,8 @@ export interface ConfirmSubscriptionDialogProps {
   /** The topic's own read: in flight, or why it failed. */
   topicReading: boolean;
   topicFailure: ReadFailureState | undefined;
+  /** The emulator answered 501 to `GetTopicAttributes`, whoever sent it: the topic cannot be read again. */
+  topicReadRefused: boolean;
   /** Reads the topic again; sends no confirmation. */
   onReadTopic: () => void;
   /** Sends the confirmation: why it failed, or `undefined`. */
@@ -54,6 +57,7 @@ export function ConfirmSubscriptionDialog({
   unavailable,
   topicReading,
   topicFailure,
+  topicReadRefused,
   onReadTopic,
   onConfirm,
   onDismiss,
@@ -134,6 +138,8 @@ export function ConfirmSubscriptionDialog({
                       formAction="none"
                       loading={topicReading}
                       loadingText="Reading topic"
+                      disabled={topicReadRefused}
+                      disabledReason={notImplementedReason(OPERATIONS.getTopicAttributes)}
                       onClick={() => {
                         setRereadTopic(true);
                         onReadTopic();

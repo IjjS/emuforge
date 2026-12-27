@@ -1788,6 +1788,89 @@ describe('GetTopicAttributes answered 501, across the topic page and "Create sub
     expect(reads()).toBe(2);
   });
 
+  it('to the open settings’ own read, then ConfirmSubscription answered NotFound → "Read topic again" unavailable with the reason, nothing read; the token and the confirmation stay', async () => {
+    vi.mocked(api.getTopic)
+      .mockResolvedValueOnce(standard({ confirmed: 1, pending: 1 }))
+      .mockRejectedValue(notImplemented());
+    vi.mocked(api.listSubscriptions).mockResolvedValue({
+      subscriptions: [
+        { protocol: 'email', endpoint: 'dev@example.com', arn: `${ARN}:1`, pending: false },
+        { protocol: 'email', endpoint: 'ops@example.com', arn: api.PENDING_CONFIRMATION, pending: true },
+      ],
+    });
+    vi.mocked(api.getSubscriptionSettings).mockReset().mockResolvedValue({});
+    vi.mocked(api.confirmSubscription)
+      .mockReset()
+      .mockRejectedValue(
+        new RequestError({
+          kind: 'other',
+          operation: 'ConfirmSubscription',
+          code: 'NotFound',
+          message: 'Topic does not exist',
+        }),
+      );
+    open(pathOf(ARN));
+    const table = () => tabContent()?.findTable();
+    await waitFor(() => {
+      expect(table()?.findRows()).toHaveLength(2);
+    });
+    table()?.findRowSelectionArea(1)?.click();
+    const settings = table()?.findHeaderSlot()?.findHeader()?.findActions()?.findButton();
+    expect(settings?.getElement()).toHaveTextContent('Subscription settings');
+    settings?.click();
+    await waitFor(() => {
+      expect(text(pageContent()?.findAlert()?.findContent().getElement())).toBe(
+        'The emulator answered 501 Not Implemented for GetTopicAttributes.',
+      );
+    });
+    expect(reads()).toBe(2);
+
+    const confirm = tabContent()?.findAlert()?.findActionSlot()?.findButton();
+    expect(confirm?.getElement()).toHaveTextContent('Confirm subscription');
+    confirm?.click();
+    const dialog = () => PAGE.findModal();
+    await waitFor(() => {
+      expect(text(dialog()?.findHeader().getElement())).toBe('Confirm subscription');
+    });
+    const tokenField = () => dialog()?.findContent().findFormField();
+    expect(text(tokenField()?.findLabel()?.getElement())).toBe('Token');
+    const token = () => tokenField()?.findControl()?.findInput()?.findNativeInput().getElement() as HTMLInputElement;
+    fireEvent.change(token(), { target: { value: 'genuine' } });
+    const submit = () => dialog()?.findFooter()?.findAllButtons()[1];
+    expect(text(submit()?.getElement())).toBe('Confirm subscription');
+    submit()?.click();
+
+    const refusal = () => dialog()?.findContent().findAlert();
+    await waitFor(() => {
+      expect(text(refusal()?.findContent().getElement())).toContain('NotFound: Topic does not exist');
+    });
+    const expectReadUnavailable = () => {
+      const readAgain = refusal()?.findActionSlot()?.findButton();
+      expect(text(readAgain?.findTextRegion()?.getElement())).toBe('Read topic again');
+      expect(readAgain?.isDisabled()).toBe(true);
+      expect(readAgain?.getElement()).toHaveAccessibleDescription(REASON);
+      return readAgain;
+    };
+    // Before any press of it, and after one.
+    expectReadUnavailable()?.click();
+    expectReadUnavailable();
+    expect(reads()).toBe(2);
+    expect(token()).toHaveValue('genuine');
+    expect(token().readOnly).toBe(false);
+
+    expect(submit()?.isDisabled()).toBe(false);
+    submit()?.click();
+    await waitFor(() => {
+      expect(api.confirmSubscription).toHaveBeenCalledTimes(2);
+    });
+    expect(vi.mocked(api.confirmSubscription).mock.calls[1]?.[1]).toEqual({ topicArn: ARN, token: 'genuine' });
+    await waitFor(() => {
+      expectReadUnavailable();
+    });
+    expect(token()).toHaveValue('genuine');
+    expect(reads()).toBe(2);
+  });
+
   it('to the open settings’ own read, then another topic in the same page → the topic read before is not shown for it, or again on return', async () => {
     vi.mocked(api.getTopic)
       .mockResolvedValueOnce(standard({ pending: 0 }))
