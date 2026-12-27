@@ -370,3 +370,36 @@ test('studio.sns-request-confirm-refusal', async ({ ctx, studio }) => confirm(ct
 test('studio.sns-request-confirm-authenticated', async ({ ctx, studio }) => confirm(ctx, studio, 'valid', true));
 test('studio.sns-request-confirm-refusal-authenticated', async ({ ctx, studio }) => confirm(ctx, studio, 'bad', true));
 test('studio.sns-request-confirm-gone', async ({ ctx, studio }) => confirm(ctx, studio, 'gone', false));
+
+test('studio.sns-request-settings-dead-letter-queue-kind', async ({ ctx, studio: s }) => {
+  const g = direct(ctx);
+  const a = await api(s);
+  const topicArn = await g.topic(true);
+  const subscriptions = [];
+  for (const fifo of [false, true]) {
+    const endpoint = await g.queue(fifo);
+    const arn = await g.sub(topicArn, endpoint.arn);
+    subscriptions.push({ endpoint, arn });
+  }
+  const topic = await a.getTopic(s.endpoint, topicArn, s.signal);
+  if (!topic.found) throw new Error('Studio did not find the seeded FIFO topic');
+  expect(topic.topic.fifo).toBe(true);
+  const page = await a.listSubscriptions(s.endpoint, topicArn, undefined, s.signal);
+  expect(page.subscriptions).toHaveLength(subscriptions.length);
+  const targets = [];
+  for (const { endpoint, arn } of subscriptions) {
+    const row = page.subscriptions.find((item) => item.arn === arn);
+    if (!row) throw new Error('Missing subscription ' + arn);
+    const held = await g.queueRead(endpoint.url);
+    expect(row).toMatchObject({ protocol: 'sqs', endpoint: held.QueueArn, pending: false });
+    const fifo = a.usesFifoDeadLetterQueue(row, topic.topic.fifo);
+    expect(fifo).toBe(held.FifoQueue === 'true');
+    const target = await g.queue(fifo);
+    await a.setSubscriptionSetting(s.endpoint, arn, { name: 'RedrivePolicy', value: redrive(target.arn) }, s.signal);
+    targets.push({ arn, deadLetterTargetArn: target.arn });
+  }
+  for (const { arn, deadLetterTargetArn } of targets) {
+    const saved = await g.attributes(arn);
+    expect(JSON.parse(saved.RedrivePolicy!)).toEqual({ deadLetterTargetArn });
+  }
+});
