@@ -37,8 +37,9 @@ import { ClusterOperationControls } from '../components/cluster-operations';
 import { TakeSnapshotAction } from '../components/cluster-snapshot-dialogs';
 import { ComposeHostEndpoint } from '../components/compose-host-endpoint';
 import { ProtectionValue } from '../components/protection-value';
+import { ResourceTags, type ResourceTagsRef } from '../components/resource-tags';
 import { StatusValue } from '../components/status';
-import { TagsTable } from '../components/tags-table';
+import { useKeptResource } from '../resource-tag-target';
 import { isAurora } from '../status';
 import { addInstanceHref, clusterHref, CLUSTERS_PATH, CLUSTERS_WORD, engineText, instanceHref, NONE } from '../format';
 
@@ -364,6 +365,12 @@ export function ClusterPage({ connection, params }: ScreenPageProps) {
   const failure = keepingOldPage ? undefined : reading.failure;
   const cluster = round?.cluster.found === true ? round.cluster.cluster : undefined;
   const failureState = failure === undefined ? undefined : readFailureState(failure, connection, 'DB cluster');
+  const tagged = useKeptResource(
+    id,
+    cluster === undefined ? undefined : { kind: 'cluster', id: cluster.id, arn: cluster.arn },
+    round !== undefined,
+  );
+  const tagsRef = useRef<ResourceTagsRef>(null);
 
   // Kept from the previous render, as React's own pattern for it, so each change is acted on once.
   const [seenFailureLine, setSeenFailureLine] = useState<string>();
@@ -503,7 +510,6 @@ export function ClusterPage({ connection, params }: ScreenPageProps) {
           connection={connection}
           onRetry={retryMembers}
         />
-        <TagsTable tags={cluster.tags} />
       </SpaceBetween>
     );
   }
@@ -516,7 +522,14 @@ export function ClusterPage({ connection, params }: ScreenPageProps) {
             variant="h1"
             actions={
               <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" onClick={refresh} />
+                <Button
+                  iconName="refresh"
+                  ariaLabel="Refresh"
+                  onClick={() => {
+                    refresh();
+                    tagsRef.current?.refresh();
+                  }}
+                />
                 {cluster !== undefined && isAurora(cluster.engine) && (
                   <ClusterOperationControls
                     cluster={cluster}
@@ -542,7 +555,11 @@ export function ClusterPage({ connection, params }: ScreenPageProps) {
           </Header>
         }
       >
-        {content}
+        <SpaceBetween size="l">
+          {content}
+          {/* Kept while the page reads, so an open tag dialog keeps what was entered. */}
+          {tagged !== undefined && <ResourceTags ref={tagsRef} resource={tagged} connection={connection} />}
+        </SpaceBetween>
       </ContentLayout>
       {announcement}
     </>

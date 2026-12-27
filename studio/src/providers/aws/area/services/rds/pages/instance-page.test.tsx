@@ -16,6 +16,7 @@ import { listEngineVersionChoices, readOrderableRows, readUpgradeTargets } from 
 import { getCluster } from '../cluster-api';
 import { MODIFY_INSTANCE, modifyInstance } from '../modify-api';
 import { useInstanceListing } from '../queries';
+import { listResourceTags } from '../resource-tag-api';
 
 // S3 rendered inside the area's layout, with the calls of `api.ts` answered by the case (`api.test.ts` proves the
 // calls against a fake engine).
@@ -51,6 +52,11 @@ vi.mock('../cluster-api', async (importOriginal) => ({
 vi.mock('../../../components/security-group-choices', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../components/security-group-choices')>()),
   readSecurityGroupsById: vi.fn(),
+}));
+
+vi.mock('../resource-tag-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../resource-tag-api')>()),
+  listResourceTags: vi.fn(),
 }));
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -115,6 +121,7 @@ function matchMedia(query: string): MediaQueryList {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(listResourceTags).mockResolvedValue([{ key: 'env', value: 'dev' }]);
   vi.mocked(readOrderableRows).mockResolvedValue([
     { DBInstanceClass: 'db.t3.micro', StorageType: 'gp2' },
     { DBInstanceClass: 'db.t3.small', StorageType: 'gp2' },
@@ -315,14 +322,17 @@ describe('a DB instance', () => {
     for (const label of ['Endpoint address', 'Port', 'Master user name', 'Database name', 'ARN', 'Resource ID']) {
       expect(screen.getByRole('button', { name: `Copy ${label}` }), label).toBeInTheDocument();
     }
+    await waitFor(() => expect(PAGE.findTable()?.findRows()).toHaveLength(1));
     const tags = PAGE.findTable();
-    expect((tags?.findRows() ?? []).map((row) => [...row.getElement().querySelectorAll('td, th')].map(text))).toEqual([
-      ['env', 'dev'],
+    expect([2, 3].map((column) => text(tags?.findBodyCell(1, column)?.getElement() as Element))).toEqual([
+      'env',
+      'dev',
     ]);
   });
 
-  it('without a master user name, database name or storage → "-" with no copy control; no group → "No security groups"; no tag → "No tags"', async () => {
+  it('without a master user name, database name or storage → "-" with no copy control; no group → "No security groups"; no tag → "No tags found."', async () => {
     const bare = { ...FULL, securityGroups: [], tags: [] } as Partial<api.DbInstance>;
+    vi.mocked(listResourceTags).mockResolvedValue([]);
     delete bare.masterUsername;
     delete bare.dbName;
     delete bare.allocatedStorage;
@@ -335,7 +345,7 @@ describe('a DB instance', () => {
     expect(screen.queryByRole('button', { name: 'Copy Master user name' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Copy Database name' })).toBeNull();
     expect(pairsOf('Network')['Security groups']).toBe('No security groups');
-    expect(screen.getByText('No tags')).toBeInTheDocument();
+    expect(await screen.findByText('No tags found.')).toBeInTheDocument();
   });
 
   it.each(['postgres', 'mysql', 'mariadb'])('copies the Compose host endpoint of a %s instance', async (engine) => {
@@ -786,13 +796,12 @@ describe('a DB instance', () => {
   });
 
   it("a tag's value that holds markup is shown as text; no password and no field named for one", async () => {
-    vi.mocked(api.getInstance).mockResolvedValue(
-      found({ tags: [{ key: 'x', value: '<img src=x onerror=alert(1)>' }] }),
-    );
+    vi.mocked(api.getInstance).mockResolvedValue(found());
+    vi.mocked(listResourceTags).mockResolvedValue([{ key: 'x', value: '<img src=x onerror=alert(1)>' }]);
     const { container } = { container: document.body };
     open(PATH);
     await loaded();
-    expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeInTheDocument();
+    expect(await screen.findByText('<img src=x onerror=alert(1)>')).toBeInTheDocument();
     expect(container.querySelector('img[src="x"]')).toBeNull();
     expect(container.querySelector('input[type="password"]')).toBeNull();
     for (const term of screen.queryAllByText(/password/i)) {
