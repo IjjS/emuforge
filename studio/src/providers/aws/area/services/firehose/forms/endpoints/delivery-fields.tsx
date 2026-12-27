@@ -1,0 +1,80 @@
+import SpaceBetween from '@cloudscape-design/components/space-between';
+
+import { partOf, type GroupProps } from '../common/contract';
+import { FixedField } from '../common/controls';
+import { OptionalSection } from '../common/form-fields';
+import { BufferingFields, LoggingFields, RetryFields, SecretsFields } from '../common/group-fields';
+import type { BufferingLimits } from '../common/groups';
+import { ProcessingFields } from '../common/processing-fields';
+import { S3Fields } from '../common/s3-fields';
+import type { BackupModes, DeliveryDraft } from './delivery';
+import { FieldGroup } from './parts';
+import { setterOf } from './texts';
+
+export const BACKUP_GUIDANCE = 'Once enabled, S3 backup cannot be turned off here.';
+
+/** The settings the three families share. They stand under the path of their family, as the API nests them. */
+export function DeliveryFields<Mode extends string>({
+  path,
+  start,
+  draft,
+  onChange,
+  modes: { options, permanent },
+  buffering,
+}: GroupProps<DeliveryDraft<Mode>> & { modes: BackupModes<Mode>; buffering: BufferingLimits }) {
+  const stored = start.S3Configuration.BucketARN !== undefined;
+  const settled = permanent !== undefined && start.S3BackupMode === permanent;
+  const groupProps = <Key extends keyof DeliveryDraft<Mode>>(key: Key) => ({
+    path: `${path}.${key}`,
+    start: start[key],
+    draft: draft[key],
+    onChange: partOf(onChange, key),
+  });
+  return (
+    <SpaceBetween size="l">
+      <OptionalSection
+        header="Secrets Manager - optional"
+        paths={[`${path}.SecretsManagerConfiguration`]}
+        defaultExpanded={stored}
+      >
+        <SecretsFields {...groupProps('SecretsManagerConfiguration')} />
+      </OptionalSection>
+      <FieldGroup title="S3 location">
+        <FixedField
+          path={`${path}.S3BackupMode`}
+          label="S3 backup mode"
+          constraint={permanent === undefined ? undefined : BACKUP_GUIDANCE}
+          options={settled ? options.filter(({ value }) => value === permanent) : options}
+          start={start.S3BackupMode}
+          value={draft.S3BackupMode}
+          onChange={setterOf(onChange, 'S3BackupMode')}
+        />
+        <S3Fields {...groupProps('S3Configuration')} title="S3 location settings" />
+      </FieldGroup>
+      <OptionalSection
+        header="Buffering and retries - optional"
+        paths={[`${path}.BufferingHints`, `${path}.RetryOptions`]}
+        defaultExpanded={stored}
+      >
+        <SpaceBetween size="m">
+          <BufferingFields {...groupProps('BufferingHints')} limits={buffering} />
+          <RetryFields {...groupProps('RetryOptions')} />
+        </SpaceBetween>
+      </OptionalSection>
+      <OptionalSection
+        header="Record processing - optional"
+        paths={[`${path}.ProcessingConfiguration`]}
+        defaultExpanded={stored}
+      >
+        <ProcessingFields {...groupProps('ProcessingConfiguration')} />
+      </OptionalSection>
+      <OptionalSection
+        header="Destination error logging - optional"
+        paths={[`${path}.CloudWatchLoggingOptions`]}
+        defaultExpanded={stored}
+      >
+        <LoggingFields {...groupProps('CloudWatchLoggingOptions')} />
+      </OptionalSection>
+    </SpaceBetween>
+  );
+}
