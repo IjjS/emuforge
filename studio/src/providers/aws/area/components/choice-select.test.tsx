@@ -1130,6 +1130,24 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
       expect(movesOfPage()).toEqual([]);
     });
 
+    it('low in the window → the page gets its room inside the content of the area, and gives it back on closing', async () => {
+      read.mockResolvedValue({ items: [thing('a')] });
+      places = { trigger: [740, 780] };
+      open();
+      const field = select().getElement().parentElement;
+      const content = field?.parentElement;
+      if (field === null || content === null || content === undefined) throw new Error('no field');
+      content.className = 'aws-area-content';
+      const before = [...content.children];
+      press();
+      await waitFor(() => expectOptions({ a: 'a' }));
+      expect(content.children).toHaveLength(before.length + 1);
+      expect(content.lastElementChild).toHaveAttribute('aria-hidden', 'true');
+      expect(field).not.toContainElement(content.lastElementChild as HTMLElement);
+      select().closeDropdown();
+      await waitFor(() => expect([...content.children]).toEqual(before));
+    });
+
     it('the release of the press that moved the page chooses nothing; the next press on a choice does', async () => {
       read.mockResolvedValue({ items: [thing('a')] });
       places = { trigger: [740, 780] };
@@ -1337,6 +1355,22 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
       await end(outcome);
       expectOutcome(outcome);
       expect(movesOfPage()).toEqual([]);
+    });
+
+    it('failed in a window too short for field and list → the whole failure, the choices kept and "Retry"', async () => {
+      vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(256);
+      places = { trigger: [150, 210] };
+      const { end } = await askForMore('sent');
+      await end('failed');
+      expect(shown()).toEqual(['a']);
+      expect(dropdownText()).toContain('The things could not be loaded: Broken');
+      expect(holder('sent')).toHaveFocus();
+      read.mockResolvedValueOnce({ items: [thing('b')] });
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      expect(holder('sent')).toHaveFocus();
+      await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(dropdownText()).not.toContain('could not be loaded');
     });
 
     it('scrolled away, failed, then "Retry" → the page asked for from the list is followed again', async () => {

@@ -1,3 +1,4 @@
+import { AREA_ROOT_CLASS } from '../styles/root-class';
 import { MOBILE_BAR_SELECTOR } from './area-flash';
 
 // Where a choice field's open list stands on the page (issue 891). Cloudscape opens the list upward from a field in the
@@ -29,26 +30,42 @@ function onPage(field: HTMLElement): boolean {
   return field.closest('[role="dialog"]') === null;
 }
 
-/** The room added below a field at the page's end, and what ends its being taken back once the list has closed. */
-const pageEnds = new WeakMap<HTMLElement, { end: HTMLElement; release: AbortController }>();
+/**
+ * The room added at the end of a page's content: the block that gives it, the field it was last given for, and what ends
+ * its being taken back once that field's list has closed.
+ */
+const pageEnds = new WeakMap<Element, { end: HTMLElement; field: HTMLElement; release: AbortController }>();
+/** The content whose end a field was given room at, found again when the field itself has left the page. */
+const contents = new WeakMap<HTMLElement, Element>();
+
+/** How far the area, which fills the page below Studio's bar, goes beyond the window's end; negative if it ends above. */
+function beyondWindow(content: Element, seen: { bottom: number }): number {
+  return (content.closest(`.${AREA_ROOT_CLASS}`) ?? content).getBoundingClientRect().bottom - seen.bottom;
+}
 
 /**
  * Lets the page scroll `distance` further down than its content may allow, and on from there until the field is under
  * the bars, so the developer can still scroll past the open list.
  */
 function extendPage(field: HTMLElement, distance: number, seen: { top: number; bottom: number }) {
-  const present = pageEnds.get(field);
+  // The area grows with the page's content, so the room added there is painted as the area is.
+  const content = field.closest('.aws-area-content');
+  if (content === null) return;
+  contents.set(field, content);
+  const present = pageEnds.get(content);
   present?.release.abort();
   const end = present?.end ?? document.createElement('div');
   if (present === undefined) {
     end.setAttribute('aria-hidden', 'true');
-    // Out of the flow and one pixel wide: it moves nothing, and only the page's scrollable height takes it in.
-    Object.assign(end.style, { position: 'absolute', inlineSize: '1px', visibility: 'hidden', pointerEvents: 'none' });
-    field.append(end);
+    content.append(end);
   }
-  pageEnds.set(field, { end, release: new AbortController() });
-  const { top, height } = end.getBoundingClientRect();
-  end.style.blockSize = `${String(Math.max(height, seen.bottom + distance - top, seen.bottom - seen.top))}px`;
+  pageEnds.set(content, { end, field, release: new AbortController() });
+  const wanted = Math.max(distance, field.getBoundingClientRect().bottom - seen.top);
+  // A page shorter than the window takes the first of the room into the space it had left, so what is missing is added.
+  for (let pass = 0; pass < 2; pass += 1) {
+    const missing = wanted - beyondWindow(content, seen);
+    if (missing > 0) end.style.blockSize = `${String(end.getBoundingClientRect().height + missing)}px`;
+  }
 }
 
 /**
@@ -56,18 +73,18 @@ function extendPage(field: HTMLElement, distance: number, seen: { top: number; b
  * page never jumps as the list closes: a control pressed to leave the list stays under the pointer.
  */
 export function releasePageEnd(field: HTMLElement) {
-  const added = pageEnds.get(field);
-  if (added === undefined || added.release.signal.aborted) return;
+  const content = contents.get(field);
+  const added = content === undefined ? undefined : pageEnds.get(content);
+  if (content === undefined || added === undefined || added.field !== field || added.release.signal.aborted) return;
   const { end, release } = added;
   const trim = () => {
-    const { top, height } = end.getBoundingClientRect();
-    const inSight = Math.min(height, seenArea().bottom - top);
-    if (end.isConnected && inSight > 0) {
-      end.style.blockSize = `${String(inSight)}px`;
+    const left = end.getBoundingClientRect().height - Math.max(beyondWindow(content, seenArea()), 0);
+    if (end.isConnected && left > 0) {
+      end.style.blockSize = `${String(left)}px`;
       return;
     }
     end.remove();
-    pageEnds.delete(field);
+    pageEnds.delete(content);
     release.abort();
   };
   window.addEventListener('scroll', trim, { signal: release.signal });
