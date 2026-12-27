@@ -87,7 +87,7 @@ test('studio.ecr-repository-policy-made-outside-is-read-changed-and-deleted', as
   await expect(field, '"Policy document" holds the text the emulator reports').toHaveValue(stored, {
     timeout: READ_BOUND_MS,
   });
-  await expect(main.getByRole('checkbox', { name: FORCE, exact: true }), `"${FORCE}" is off`).not.toBeChecked();
+  await expect(main.getByRole('switch', { name: FORCE, exact: true }), `"${FORCE}" is off`).not.toBeChecked();
 
   const entered = laidOut(POLICY_P_CHANGED);
   await field.fill(entered, ACTION);
