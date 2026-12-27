@@ -842,7 +842,8 @@ describe('Settings on a topic page', () => {
     open(settingsPath);
     await expectUnavailable('GetTopicAttributes');
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
-    expect(refreshButton()).toBeDisabled();
+    expect(pageActions()?.findButton()?.isDisabled()).toBe(true);
+    expect(refreshButton()).toHaveAccessibleDescription('Not implemented by the emulator: GetTopicAttributes.');
     fireEvent.click(refreshButton());
     expect(api.getTopic).toHaveBeenCalledTimes(1);
   });
@@ -854,7 +855,8 @@ describe('Settings on a topic page', () => {
     connection.set(notStartedResult());
     connection.set(connectedResult());
     await expectUnavailable('GetTopicAttributes');
-    expect(refreshButton()).toBeDisabled();
+    expect(pageActions()?.findButton()?.isDisabled()).toBe(true);
+    expect(refreshButton()).toHaveAccessibleDescription('Not implemented by the emulator: GetTopicAttributes.');
     expect(api.getTopic).toHaveBeenCalledTimes(1);
   });
 
