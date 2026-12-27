@@ -72,7 +72,7 @@ test('studio.rds-compose-host-endpoints-match-describe', async ({ ctx, page }) =
       await expect(valueLocator(connection, 'Reader endpoint')).toHaveText(row.reader!);
     }
     const copy = page.getByRole('button', { name: 'Copy Compose host endpoint', exact: true });
-    const compose = connection.locator(createWrapper().findCopyToClipboard().toSelector()).filter({ has: copy });
+    const compose = connection.locator(createWrapper(':scope').findCopyToClipboard().toSelector()).filter({ has: copy });
     await expect(copy).toBeVisible();
     await expect(copy).toBeEnabled();
     const address = '127.0.0.1:' + row.composePort;
