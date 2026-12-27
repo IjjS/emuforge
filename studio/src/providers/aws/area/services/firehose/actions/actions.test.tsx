@@ -345,7 +345,7 @@ describe('test records', () => {
     act(() => radio(PUT_BATCH).focus());
     chooseRadio(PUT_BATCH);
     expect(radio(PUT_BATCH).getElement()).toBeChecked();
-    expect(screen.getByRole('radio', { name: /^Batch/ })).toBe(radio(PUT_BATCH).getElement());
+    expect(radio(PUT_BATCH).getElement()).toHaveAccessibleName(/^Batch/);
     expect(input('Record 1')).toBeVisible();
     expect(radio(PUT_BATCH).getElement()).toHaveFocus();
     press('Cancel');
