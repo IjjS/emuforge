@@ -4,15 +4,23 @@ import { engineEndpoint } from '../../../../../lib/aws/client-factory';
 import { RequestError } from '../../../../../lib/aws/request';
 import {
   allowDelivery,
+  confirmSubscription,
   createTopic,
   deleteTopic,
+  describeDeliveryStream,
+  entryOutcomes,
   getSubscriptionSettings,
   getTopic,
   GONE_REASON,
+  isQueueHeld,
+  listDeliveryStreams,
+  listPlatformApplications,
+  listPlatformEndpoints,
   listSubscriptions,
   listTopicTags,
   listTopics,
   publish,
+  publishBatch,
   readDelivery,
   setSubscriptionSetting,
   setTopicSetting,
@@ -27,7 +35,7 @@ import { DENY_REASON } from './policy';
 
 // The test plays the engine behind the page's `fetch`: its session route, and each request as it leaves the browser,
 // answered in the protocol of its service as the emulator answers: SNS's Query protocol (form in, XML out), SQS's
-// JSON 1.0 and Lambda's REST JSON.
+// JSON 1.0, Firehose's JSON 1.1 and Lambda's REST JSON.
 
 const TOPIC = 'arn:aws:sns:us-east-1:000000000000:orders';
 const QUEUE = 'arn:aws:sqs:us-east-1:000000000000:jobs';
@@ -43,7 +51,7 @@ interface Answer {
 }
 
 interface Sent {
-  service: 'sns' | 'sqs' | 'lambda';
+  service: 'sns' | 'sqs' | 'lambda' | 'firehose';
   /** The SNS action, the SQS operation, or the Lambda method and path. */
   operation: string;
   /** SNS: the form; SQS and Lambda: the JSON body; Lambda's query too. */
@@ -69,8 +77,8 @@ class FakeEngine {
     let sent: Sent;
     if (target !== null) {
       sent = {
-        service: 'sqs',
-        operation: target.replace(/^AmazonSQS\./, ''),
+        service: target.startsWith('Firehose') ? 'firehose' : 'sqs',
+        operation: target.replace(/^[^.]*\./, ''),
         params: new URLSearchParams(),
         json: JSON.parse(text || '{}') as Record<string, unknown>,
         path: url.pathname,
@@ -112,7 +120,7 @@ function defaultAnswer(sent: Sent): Answer {
   if (sent.service === 'sns') {
     return snsOk(sent.operation, '');
   }
-  return sent.service === 'sqs' ? sqsOk({}) : lambdaOk({});
+  return sent.service === 'lambda' ? lambdaOk({}) : sqsOk({});
 }
 
 function snsOk(action: string, result: string): Answer {
@@ -475,6 +483,129 @@ describe('subscribe', () => {
     expect(params?.get('Attributes.entry.1.key')).toBe('RedrivePolicy');
     expect(JSON.parse(params?.get('Attributes.entry.1.value') ?? '{}')).toEqual({ deadLetterTargetArn: QUEUE_DLQ });
   });
+
+  it('for firehose sends the role, alone or beside the dead-letter queue', async () => {
+    const stream = 'arn:aws:firehose:us-east-1:000000000000:deliverystream/held';
+    const role = 'arn:aws:iam::000000000000:role/deliver';
+    const request = {
+      topicArn: TOPIC,
+      protocol: 'firehose',
+      endpoint: stream,
+      subscriptionRoleArn: role,
+    } as const;
+    await subscribe(endpoint, request, signal());
+    await subscribe(endpoint, { ...request, deadLetterTargetArn: QUEUE_DLQ }, signal());
+    const attributes = engine.of('Subscribe').map(({ params }) => {
+      const sent: Record<string, string | null> = {};
+      for (let n = 1; params.has(`Attributes.entry.${String(n)}.key`); n += 1) {
+        sent[params.get(`Attributes.entry.${String(n)}.key`) ?? ''] = params.get(`Attributes.entry.${String(n)}.value`);
+      }
+      return sent;
+    });
+    expect(attributes).toEqual([
+      { SubscriptionRoleArn: role },
+      { SubscriptionRoleArn: role, RedrivePolicy: JSON.stringify({ deadLetterTargetArn: QUEUE_DLQ }) },
+    ]);
+    expect(engine.of('Subscribe')[0]?.params.get('Protocol')).toBe('firehose');
+    expect(engine.of('Subscribe')[0]?.params.get('Endpoint')).toBe(stream);
+  });
+});
+
+describe('confirm a subscription', () => {
+  const OTHER = `${TOPIC}-other:1`;
+
+  it.each([
+    ['omitted', {}, {}],
+    ['off', { authenticateOnUnsubscribe: false }, {}],
+    ['on', { authenticateOnUnsubscribe: true }, { AuthenticateOnUnsubscribe: 'true' }],
+  ])(
+    'authentication %s → the topic, the token as entered and the flag only when on; the ARN returned',
+    async (_, given, sent) => {
+      engine.on('ConfirmSubscription', () =>
+        snsOk('ConfirmSubscription', `<SubscriptionArn>${OTHER}</SubscriptionArn>`),
+      );
+      expect(await confirmSubscription(endpoint, { topicArn: TOPIC, token: 'tok en', ...given }, signal())).toBe(OTHER);
+      expect(engine.of('ConfirmSubscription').map((each) => Object.fromEntries(each.params ?? []))).toEqual([
+        { Action: 'ConfirmSubscription', Version: '2010-03-31', TopicArn: TOPIC, Token: 'tok en', ...sent },
+      ]);
+    },
+  );
+});
+
+describe('what a subscription can name', () => {
+  const APPLICATION = 'arn:aws:sns:us-east-1:000000000000:app/GCM/mobile';
+  const PLATFORM_ENDPOINT = 'arn:aws:sns:us-east-1:000000000000:endpoint/GCM/mobile/1';
+  const enabled = '<Attributes><entry><key>Enabled</key><value>true</value></entry></Attributes>';
+
+  it('platform applications: ARN and Enabled where returned, by the token given', async () => {
+    engine.on('ListPlatformApplications', () =>
+      snsOk(
+        'ListPlatformApplications',
+        `<PlatformApplications><member><PlatformApplicationArn>${APPLICATION}</PlatformApplicationArn>${enabled}</member><member><PlatformApplicationArn>${APPLICATION}-2</PlatformApplicationArn></member></PlatformApplications><NextToken>100</NextToken>`,
+      ),
+    );
+    expect(await listPlatformApplications(endpoint, undefined, signal())).toEqual({
+      items: [{ arn: APPLICATION, enabled: 'true' }, { arn: `${APPLICATION}-2` }],
+      nextToken: '100',
+    });
+    await listPlatformApplications(endpoint, '100', signal());
+    expect(engine.of('ListPlatformApplications').map(({ params }) => params.get('NextToken'))).toEqual([null, '100']);
+  });
+
+  it('platform endpoints: those of the application given, by the token given', async () => {
+    engine.on('ListEndpointsByPlatformApplication', () =>
+      snsOk(
+        'ListEndpointsByPlatformApplication',
+        `<Endpoints><member><EndpointArn>${PLATFORM_ENDPOINT}</EndpointArn>${enabled}</member></Endpoints>`,
+      ),
+    );
+    expect(await listPlatformEndpoints(endpoint, APPLICATION, '100', signal())).toEqual({
+      items: [{ arn: PLATFORM_ENDPOINT, enabled: 'true' }],
+    });
+    const params = engine.of('ListEndpointsByPlatformApplication')[0]?.params;
+    expect(params?.get('PlatformApplicationArn')).toBe(APPLICATION);
+    expect(params?.get('NextToken')).toBe('100');
+  });
+
+  it('delivery streams: the names, and the last one as the next start only while more follow', async () => {
+    engine.on('ListDeliveryStreams', ({ json }) =>
+      json['ExclusiveStartDeliveryStreamName'] === undefined
+        ? sqsOk({ DeliveryStreamNames: ['a', 'b'], HasMoreDeliveryStreams: true })
+        : sqsOk({ DeliveryStreamNames: ['c'], HasMoreDeliveryStreams: false }),
+    );
+    expect(await listDeliveryStreams(endpoint, undefined, signal())).toEqual({ names: ['a', 'b'], nextStart: 'b' });
+    expect(await listDeliveryStreams(endpoint, 'b', signal())).toEqual({ names: ['c'] });
+    expect(engine.of('ListDeliveryStreams').map(({ json }) => json)).toEqual([
+      {},
+      { ExclusiveStartDeliveryStreamName: 'b' },
+    ]);
+  });
+
+  it('delivery streams: a page without a name that says more follow is not the end of the list', async () => {
+    engine.on('ListDeliveryStreams', () => sqsOk({ DeliveryStreamNames: [], HasMoreDeliveryStreams: true }));
+    expect(await listDeliveryStreams(endpoint, undefined, signal())).toEqual({ names: [], unfinished: true });
+  });
+
+  it('a delivery stream described: its ARN, type and status', async () => {
+    const arn = 'arn:aws:firehose:us-east-1:000000000000:deliverystream/held';
+    engine.on('DescribeDeliveryStream', () =>
+      sqsOk({
+        DeliveryStreamDescription: {
+          DeliveryStreamName: 'held',
+          DeliveryStreamARN: arn,
+          DeliveryStreamType: 'DirectPut',
+          DeliveryStreamStatus: 'ACTIVE',
+        },
+      }),
+    );
+    expect(await describeDeliveryStream(endpoint, 'held', signal())).toEqual({
+      name: 'held',
+      arn,
+      type: 'DirectPut',
+      status: 'ACTIVE',
+    });
+    expect(engine.of('DescribeDeliveryStream')[0]?.json).toEqual({ DeliveryStreamName: 'held' });
+  });
 });
 
 describe('subscription settings', () => {
@@ -594,6 +725,38 @@ describe('the delivery of a queue', () => {
     expect(await readDelivery(endpoint, target, signal())).toEqual({ kind: 'unknown', reason: DENY_REASON });
     holdQueue({ QueueArn: QUEUE });
     expect(await readDelivery(endpoint, target, signal())).toEqual({ kind: 'none' });
+  });
+});
+
+describe('a saved dead-letter queue', () => {
+  it('the queue of its name reports the very ARN → held, asked by name', async () => {
+    holdQueue({ QueueArn: QUEUE_DLQ });
+    expect(await isQueueHeld(endpoint, QUEUE_DLQ, signal())).toBe(true);
+    expect(engine.of('GetQueueUrl')[0]?.json).toEqual({ QueueName: 'dead' });
+  });
+
+  it.each([
+    ['another account', 'arn:aws:sqs:us-east-1:111111111111:dead'],
+    ['another Region', 'arn:aws:sqs:eu-west-1:000000000000:dead'],
+  ])('a queue of the same name in %s → not held', async (_, arn) => {
+    holdQueue({ QueueArn: QUEUE_DLQ });
+    expect(await isQueueHeld(endpoint, arn, signal())).toBe(false);
+  });
+
+  it('a missing queue → not held; an ARN of another service → not held, no call', async () => {
+    expect(await isQueueHeld(endpoint, FUNCTION, signal())).toBe(false);
+    expect(engine.sent).toEqual([]);
+    engine.on('GetQueueUrl', () => sqsRefused('QueueDoesNotExist', 'AWS.SimpleQueueService.NonExistentQueue'));
+    expect(await isQueueHeld(endpoint, QUEUE_DLQ, signal())).toBe(false);
+  });
+
+  it('GetQueueAttributes answering 501 → a failure that names it', async () => {
+    holdQueue({ QueueArn: QUEUE_DLQ });
+    engine.on('GetQueueAttributes', () => notImplemented);
+    expect(await failureOf(isQueueHeld(endpoint, QUEUE_DLQ, signal()))).toEqual({
+      kind: 'not-implemented',
+      operation: 'GetQueueAttributes',
+    });
   });
 });
 
@@ -791,6 +954,164 @@ describe('publish', () => {
   });
 });
 
+/** The form's members under `prefix`, without it. */
+function under(params: URLSearchParams | undefined, prefix: string): Record<string, string> {
+  return Object.fromEntries(
+    [...(params ?? [])].flatMap(([name, value]) =>
+      name.startsWith(prefix) ? [[name.slice(prefix.length), value] as const] : [],
+    ),
+  );
+}
+
+describe('publish by protocol, bytes and batches (issue 546, R3)', () => {
+  it('a JSON body → MessageStructure json with the text unchanged; bytes → BinaryValue, an array → its text', async () => {
+    const message = '{"default": "d",\n "sqs": "s"}';
+    await publish(
+      endpoint,
+      {
+        topicArn: TOPIC,
+        message,
+        structure: 'json',
+        attributes: [
+          { name: 'raw', type: 'Binary', value: new Uint8Array([0, 255, 16]) },
+          { name: 'tags', type: 'String.Array', value: '["a"' },
+        ],
+      },
+      signal(),
+    );
+    const params = engine.of('Publish')[0]?.params;
+    expect(params?.get('Message')).toBe(message);
+    expect(params?.get('MessageStructure')).toBe('json');
+    expect(under(params, 'MessageAttributes.entry.')).toEqual({
+      '1.Name': 'raw',
+      '1.Value.DataType': 'Binary',
+      '1.Value.BinaryValue': 'AP8Q',
+      '2.Name': 'tags',
+      '2.Value.DataType': 'String.Array',
+      '2.Value.StringValue': '["a"',
+    });
+  });
+
+  it('a batch → one PublishBatch with its entries in order; the successes and the failures as answered', async () => {
+    engine.on('PublishBatch', () =>
+      snsOk(
+        'PublishBatch',
+        '<Successful><member><Id>b</Id><MessageId>m-b</MessageId><SequenceNumber>7</SequenceNumber></member></Successful>' +
+          '<Failed><member><Id>a</Id><Code>InvalidParameter</Code><Message>no</Message><SenderFault>true</SenderFault></member>' +
+          '<member><Id>c</Id><Code>InternalError</Code><SenderFault>false</SenderFault></member></Failed>',
+      ),
+    );
+    const answer = await publishBatch(
+      endpoint,
+      {
+        topicArn: TOPIC,
+        entries: [
+          { id: 'a', message: 'one', structure: 'json' },
+          { id: 'b', message: 'two', subject: 'Hi', groupId: 'g1', deduplicationId: 'd1' },
+          { id: 'c', message: 'three', attributes: [{ name: 'n', type: 'Number', value: '1' }] },
+        ],
+      },
+      signal(),
+    );
+    expect(answer).toEqual({
+      successful: [{ id: 'b', messageId: 'm-b', sequenceNumber: '7' }],
+      failed: [
+        { id: 'a', code: 'InvalidParameter', message: 'no', senderFault: true },
+        { id: 'c', code: 'InternalError', senderFault: false },
+      ],
+    });
+    expect(engine.of('PublishBatch')).toHaveLength(1);
+    const params = engine.of('PublishBatch')[0]?.params;
+    expect(params?.get('TopicArn')).toBe(TOPIC);
+    expect(under(params, 'PublishBatchRequestEntries.member.')).toEqual({
+      '1.Id': 'a',
+      '1.Message': 'one',
+      '1.MessageStructure': 'json',
+      '2.Id': 'b',
+      '2.Message': 'two',
+      '2.Subject': 'Hi',
+      '2.MessageGroupId': 'g1',
+      '2.MessageDeduplicationId': 'd1',
+      '3.Id': 'c',
+      '3.Message': 'three',
+      '3.MessageAttributes.entry.1.Name': 'n',
+      '3.MessageAttributes.entry.1.Value.DataType': 'Number',
+      '3.MessageAttributes.entry.1.Value.StringValue': '1',
+    });
+  });
+
+  it('an attribute named "__proto__" → sent as any other name, with its type and value, alone and in a batch', async () => {
+    const attributes = [
+      { name: '__proto__', type: 'String', value: 'text' },
+      { name: 'constructor', type: 'Binary', value: new Uint8Array([0, 255, 16]) },
+    ];
+    const sent = {
+      '1.Name': '__proto__',
+      '1.Value.DataType': 'String',
+      '1.Value.StringValue': 'text',
+      '2.Name': 'constructor',
+      '2.Value.DataType': 'Binary',
+      '2.Value.BinaryValue': 'AP8Q',
+    };
+    await publish(endpoint, { topicArn: TOPIC, message: 'x', attributes }, signal());
+    expect(under(engine.of('Publish')[0]?.params, 'MessageAttributes.entry.')).toEqual(sent);
+
+    await publishBatch(
+      endpoint,
+      {
+        topicArn: TOPIC,
+        entries: [
+          { id: 'a', message: 'x', attributes },
+          { id: 'b', message: 'y', attributes: attributes.slice(0, 1) },
+        ],
+      },
+      signal(),
+    );
+    const params = engine.of('PublishBatch')[0]?.params;
+    expect(under(params, 'PublishBatchRequestEntries.member.1.MessageAttributes.entry.')).toEqual(sent);
+    expect(under(params, 'PublishBatchRequestEntries.member.2.MessageAttributes.entry.')).toEqual({
+      '1.Name': '__proto__',
+      '1.Value.DataType': 'String',
+      '1.Value.StringValue': 'text',
+    });
+  });
+
+  it('the outcomes follow the submitted IDs; an entry the answer leaves out has none, one it adds comes last', () => {
+    expect(
+      entryOutcomes(['a', 'b', 'c'], {
+        successful: [
+          { id: 'x', messageId: 'm-x' },
+          { id: 'c', messageId: 'm' },
+        ],
+        failed: [{ id: 'a', code: 'E' }],
+      }),
+    ).toEqual([
+      { kind: 'failed', id: 'a', code: 'E' },
+      { kind: 'unreported', id: 'b' },
+      { kind: 'published', id: 'c', messageId: 'm' },
+      { kind: 'published', id: 'x', messageId: 'm-x' },
+    ]);
+  });
+
+  const sends: [string, () => Promise<unknown>][] = [
+    ['Publish', () => publish(endpoint, { topicArn: TOPIC, message: 'x' }, signal())],
+    ['PublishBatch', () => publishBatch(endpoint, { topicArn: TOPIC, entries: [{ id: 'a', message: 'x' }] }, signal())],
+  ];
+  it.each(sends)('%s answered with a retryable failure → sent once, the failure returned', async (operation, send) => {
+    engine.on(operation, () => snsRefused(503, 'ServiceUnavailable', 'later'));
+    expect(await failureOf(send())).toEqual({ kind: 'other', operation, code: 'ServiceUnavailable', message: 'later' });
+    expect(engine.sent.map((sent) => sent.operation)).toEqual([operation]);
+  });
+
+  it.each(sends)('%s received and its connection lost → sent once, the failure returned', async (operation, send) => {
+    engine.on(operation, () => {
+      throw new TypeError('Failed to fetch');
+    });
+    expect(await failureOf(send())).toEqual({ kind: 'engine-did-not-answer', operation });
+    expect(engine.sent.map((sent) => sent.operation)).toEqual([operation]);
+  });
+});
+
 describe('every call', () => {
   const calls: [string, () => Promise<unknown>][] = [
     ['ListTopics', () => listTopics(endpoint, undefined, signal())],
@@ -805,8 +1126,14 @@ describe('every call', () => {
     ],
     ['DeleteTopic', () => deleteTopic(endpoint, TOPIC, signal())],
     ['Subscribe', () => subscribe(endpoint, { topicArn: TOPIC, protocol: 'sqs', endpoint: QUEUE }, signal())],
+    ['ConfirmSubscription', () => confirmSubscription(endpoint, { topicArn: TOPIC, token: 't' }, signal())],
     ['Unsubscribe', () => unsubscribe(endpoint, `${TOPIC}:1`, signal())],
+    ['ListPlatformApplications', () => listPlatformApplications(endpoint, undefined, signal())],
+    ['ListEndpointsByPlatformApplication', () => listPlatformEndpoints(endpoint, 'app', undefined, signal())],
+    ['ListDeliveryStreams', () => listDeliveryStreams(endpoint, undefined, signal())],
+    ['DescribeDeliveryStream', () => describeDeliveryStream(endpoint, 'held', signal())],
     ['Publish', () => publish(endpoint, { topicArn: TOPIC, message: 'x' }, signal())],
+    ['PublishBatch', () => publishBatch(endpoint, { topicArn: TOPIC, entries: [{ id: 'a', message: 'x' }] }, signal())],
     ['GetQueueUrl', () => readDelivery(endpoint, { topicArn: TOPIC, protocol: 'sqs', endpoint: QUEUE }, signal())],
     ['GetPolicy', () => readDelivery(endpoint, { topicArn: TOPIC, protocol: 'lambda', endpoint: FUNCTION }, signal())],
   ];

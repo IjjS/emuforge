@@ -1,4 +1,7 @@
+import Box from '@cloudscape-design/components/box';
+import Button from '@cloudscape-design/components/button';
 import Popover from '@cloudscape-design/components/popover';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator, { type StatusIndicatorProps } from '@cloudscape-design/components/status-indicator';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
@@ -7,6 +10,7 @@ import { readFailureState } from '../../../components/failure-states';
 import type { Delivery } from '../api';
 import { NONE } from '../format';
 import type { SnsRead } from '../queries';
+import { labelColumnWidth } from './subscription-endpoint';
 
 // The "Delivery" of one subscription (issue 536, design task 1 step 4): whether the policy of the subscribed queue or
 // function lets the topic deliver, as a `StatusIndicator`. A row of another protocol than `sqs` or `lambda` has none.
@@ -60,9 +64,9 @@ export function deliveryWords(
   }
 }
 
-/** The labels the column can show besides a failure's words; the longest decides the column's width. */
+/** The column's room: the longest of the labels it can show besides a failure's words decides it. */
 // eslint-disable-next-line react-refresh/only-export-components -- the view and the component that shows it are one module (breakdown s2)
-export const DELIVERY_LABELS: readonly string[] = ['Checking', ...Object.values(WORDS).map((entry) => entry.words)];
+export const DELIVERY_MIN_WIDTH = labelColumnWidth(['Checking', ...Object.values(WORDS).map((entry) => entry.words)]);
 
 /** Why Studio cannot tell, as the popover on "Cannot tell" says it. */
 // eslint-disable-next-line react-refresh/only-export-components -- the view and the component that shows it are one module (breakdown s2)
@@ -73,9 +77,11 @@ export function cannotTellText(reason: string): string {
 export interface DeliveryStatusProps {
   view: DeliveryView;
   connection: AreaConnection;
+  /** Reads the delivery again after a failed read; without it the failure's reason stands alone. */
+  onRetry?: () => void;
 }
 
-export function DeliveryStatus({ view, connection }: DeliveryStatusProps) {
+export function DeliveryStatus({ view, connection, onRetry }: DeliveryStatusProps) {
   const shown = deliveryWords(view, connection);
   if (shown === undefined) {
     return <>{NONE}</>;
@@ -93,6 +99,29 @@ export function DeliveryStatus({ view, connection }: DeliveryStatusProps) {
         <StatusIndicator type={shown.type}>{shown.words}</StatusIndicator>
       </Popover>
     );
+  }
+  if (view.kind === 'failed') {
+    // Why the read failed is reached from the status, as "Cannot tell"'s reason is.
+    const { detail } = readFailureState(view.failure, connection, 'delivery');
+    const canRetry = onRetry !== undefined && view.failure.kind !== 'not-implemented';
+    if (detail !== undefined || canRetry) {
+      return (
+        <Popover
+          triggerType="text"
+          position="top"
+          size="medium"
+          dismissButton={false}
+          content={
+            <SpaceBetween size="xs">
+              {detail !== undefined && <Box color="inherit">{detail}</Box>}
+              {canRetry && <Button onClick={onRetry}>Retry</Button>}
+            </SpaceBetween>
+          }
+        >
+          <StatusIndicator type={shown.type}>{shown.words}</StatusIndicator>
+        </Popover>
+      );
+    }
   }
   return <StatusIndicator type={shown.type}>{shown.words}</StatusIndicator>;
 }
