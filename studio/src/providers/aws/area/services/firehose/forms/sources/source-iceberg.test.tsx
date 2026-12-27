@@ -257,10 +257,10 @@ describe('a source', () => {
     expect(submit()).toBe('blocked');
     expect(errorOf('Source')).toBe('Choose a source.');
     expect(await offered('Source', 'DirectPut')).toEqual([
-      expect.stringMatching(/^DirectPut.+\.$/),
-      expect.stringMatching(/^KinesisStreamAsSource.+\.$/),
-      expect.stringMatching(/^MSKAsSource.+\.$/),
-      expect.stringMatching(/^DatabaseAsSource.+Needs an Iceberg destination\.$/),
+      expect.stringMatching(/^Direct PUTSends DirectPut\..+\.$/),
+      expect.stringMatching(/^Kinesis data streamSends KinesisStreamAsSource\..+\.$/),
+      expect.stringMatching(/^MSK topicSends MSKAsSource\..+\.$/),
+      expect.stringMatching(/^DatabaseSends DatabaseAsSource\..+Needs an Iceberg destination\.$/),
     ]);
   });
 
@@ -411,7 +411,7 @@ describe('a database source', () => {
     };
     expect(submit()).toStrictEqual({ DeliveryStreamType: 'DatabaseAsSource', DatabaseSourceConfiguration: least });
 
-    await choose('SSL mode', 'Disabled');
+    await choose('SSL mode - optional', 'Disabled');
     await choose('Secret access role', roleArn('source'));
     press('Filters and surrogate keys - optional');
     add('database to include', 'app', 'shop');
@@ -535,14 +535,30 @@ describe('an Iceberg destination on create', () => {
     expect(asks('GetDatabases').every(({ CatalogId }) => CatalogId === undefined)).toBe(true);
   });
 
+  it('tells its own delivery settings and role from those of the S3 location', () => {
+    openIceberg();
+    expect(screen.getAllByRole('heading', { level: 3 }).map((each) => each.textContent)).toEqual([
+      'Catalog',
+      'Tables',
+      'Table 1',
+      'S3 location',
+      'Delivery to Iceberg',
+    ]);
+    const delivery = screen.getByRole('button', { name: 'Delivery buffering, retry and logging - optional' });
+    const heading = screen.getByRole('heading', { name: 'Delivery to Iceberg' });
+    expect(heading.compareDocumentPosition(delivery) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(field('Destination role').getElement()).toHaveTextContent('writing to the Iceberg tables');
+    expect(screen.getByText(/Its IAM role is for writing to this bucket\.$/)).toBeInTheDocument();
+  });
+
   it('writes the bucket and the path into the exact warehouse URI', async () => {
     const submit = openIceberg();
     await fillLeast();
     const location = () => (submit() as typeof LEAST).CatalogConfiguration;
     type('Warehouse path - optional', 'wh/ team=a');
     expect(submit()).toBe('blocked');
-    expect(errorOf('Warehouse bucket')).toBe('Choose a bucket for the path.');
-    await choose('Warehouse bucket', 'lake');
+    expect(errorOf('Warehouse bucket - optional')).toBe('Choose a bucket for the path.');
+    await choose('Warehouse bucket - optional', 'lake');
     expect(location()).toStrictEqual({ WarehouseLocation: 's3://lake/wh/ team=a' });
     type('Warehouse path - optional', '');
     expect(location()).toStrictEqual({ WarehouseLocation: 's3://lake' });
@@ -550,7 +566,7 @@ describe('an Iceberg destination on create', () => {
 
   it('scopes databases, tables and typed columns to what is chosen above them', async () => {
     const submit = openIceberg();
-    await choose('Glue catalog', LAKE);
+    await choose('Glue catalog - optional', LAKE);
     expect(await offered('Database', 'raw')).toEqual(['sales', 'raw']);
     act(() => select('Database').selectOptionByValue('raw'));
     expect(await offered('Table', 'events')).toEqual(['eventsEXTERNAL_TABLE']);
@@ -588,7 +604,7 @@ describe('an Iceberg destination on create', () => {
     ).not.toContain('Table to use');
     press('Add unique key to table 1');
     await choose('Unique key 1', 'day');
-    await choose('Table creation', 'true');
+    await choose('Table creation - optional', 'true');
     await choose('Table to use', 'new');
     expect(submit()).toBe('blocked');
     expect(errorOf('New table name')).toBe('Enter a table name.');
@@ -607,7 +623,7 @@ describe('an Iceberg destination on create', () => {
       ],
     });
 
-    await choose('Table creation', 'false');
+    await choose('Table creation - optional', 'false');
     expect(shown('Table')).toHaveTextContent('orders');
     expect(await screen.findByText('Choose a column for orders.')).toBeInTheDocument();
     expect(submit()).toBe('blocked');
@@ -654,12 +670,12 @@ describe('an Iceberg destination on create', () => {
   it('sends every field, and no backup mode', async () => {
     const submit = openIceberg();
     await fillLeast();
-    await choose('Glue catalog', CATALOG);
-    await choose('Warehouse bucket', 'lake');
+    await choose('Glue catalog - optional', CATALOG);
+    await choose('Warehouse bucket - optional', 'lake');
     type('Warehouse path - optional', 'wh');
-    await choose('Append only', 'true');
-    await choose('Schema evolution', 'true');
-    await choose('Table creation', 'true');
+    await choose('Append only - optional', 'true');
+    await choose('Schema evolution - optional', 'true');
+    await choose('Table creation - optional', 'true');
     type('Error output prefix of this table - optional', 'orders/');
     press('Delivery buffering, retry and logging - optional');
     const delivery = group('Delivery');
@@ -705,12 +721,12 @@ describe('an Iceberg destination on edit', () => {
 
   it('sends each changed member alone and whole', async () => {
     const submit = openIceberg(HELD);
-    await choose('Append only', 'true');
+    await choose('Append only - optional', 'true');
     expect(submit()).toStrictEqual({ AppendOnly: true });
-    await choose('Append only', 'false');
-    await choose('Schema evolution', 'true');
+    await choose('Append only - optional', 'false');
+    await choose('Schema evolution - optional', 'true');
     expect(submit()).toStrictEqual({ SchemaEvolutionConfiguration: { Enabled: true } });
-    await choose('Schema evolution', 'false');
+    await choose('Schema evolution - optional', 'false');
     type('Warehouse path - optional', 'wh');
     expect(submit()).toStrictEqual({
       CatalogConfiguration: { CatalogARN: CATALOG, WarehouseLocation: 's3://lake/wh' },
@@ -764,12 +780,12 @@ describe('an Iceberg destination on edit', () => {
 
   it('keeps what the new catalog holds, with the warehouse beside it', async () => {
     const submit = openIceberg(HELD);
-    await choose('Glue catalog', LAKE);
+    await choose('Glue catalog - optional', LAKE);
     expect(submit()).toBe('blocked');
     await checked();
     expect(submit()).toStrictEqual({ CatalogConfiguration: { CatalogARN: LAKE, WarehouseLocation: 's3://lake/' } });
     expect(asks('GetTables').every(({ CatalogId }) => CatalogId === `${ACCOUNT}:lake`)).toBe(true);
-    await choose('Glue catalog', NOT_SET);
+    await choose('Glue catalog - optional', NOT_SET);
     await checked();
     expect(submit()).toStrictEqual({ CatalogConfiguration: { WarehouseLocation: 's3://lake/' } });
   });
