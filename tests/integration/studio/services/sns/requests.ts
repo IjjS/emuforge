@@ -34,16 +34,18 @@ export type Batch = {
   successful: (Success & { id: string })[];
   failed: { id: string; code: string; message?: string; senderFault?: boolean }[];
 };
+type SubscriptionRow = { arn: string; protocol: string; endpoint: string; pending: boolean };
 export const api = (s: StudioCode) =>
   s.load<{
-    getTopic: Call<[string], unknown>;
+    getTopic: Call<[string], { found: false } | { found: true; topic: { fifo: boolean } }>;
     deleteTopic: Call<[string]>;
     unsubscribe: Call<[string]>;
     getSubscriptionSettings: Call<[string], { RedrivePolicy?: string }>;
     setSubscriptionSetting: Call<[string, { name: string; value: string }]>;
     isQueueHeld: Call<[string], boolean>;
     listTopics: Call<[string | undefined], unknown>;
-    listSubscriptions: Call<[string, string | undefined], unknown>;
+    listSubscriptions: Call<[string, string | undefined], { subscriptions: SubscriptionRow[]; nextToken?: string }>;
+    usesFifoDeadLetterQueue: (subscription: SubscriptionRow, topicFifo: boolean) => boolean;
     listDeliveryStreams: Call<[string | undefined], unknown>;
     describeDeliveryStream: Call<[string], unknown>;
     subscribe: Call<[Target & { subscriptionRoleArn?: string; deadLetterTargetArn?: string }], string>;
