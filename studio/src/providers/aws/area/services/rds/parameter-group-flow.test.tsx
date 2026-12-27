@@ -443,11 +443,11 @@ const VALUE = 'Value';
 const COLUMNS = [
   'Parameter name',
   'Value',
+  'Apply method',
+  'Source',
   'Allowed values',
   'Data type',
   'Apply type',
-  'Apply method',
-  'Source',
   'Modifiable',
   DESCRIPTION,
 ];
@@ -780,6 +780,24 @@ describe.each(KINDS)('creating a %s parameter group', (_, kind, other) => {
     expect(inputsOf(kind.create)).toHaveLength(1);
   });
 
+  it('links the created group in the flash on the list, which leads to the page of its kind', async () => {
+    hold(kind, []);
+    hold(other, []);
+    const router = await openForm(kind);
+    await fill(kind);
+    submit();
+    await expectSuccess(`${kind.one} app-params created.`);
+    expect(router.state.location.pathname).toBe(kind.path);
+    const flash = PAGE.findFlashbar()?.findItemsByType('success')[0]?.getElement() as HTMLElement;
+    const link = within(flash).getByRole('link', { name: 'app-params' });
+    expect(link).toHaveAttribute('href', `${kind.path}/group/app-params`);
+    fireEvent.click(link);
+    expect(await screen.findByRole('heading', { level: 1, name: 'app-params' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`${kind.path}/group/app-params`);
+    await waitFor(() => expect(inputsOf(kind.list).at(-1)).toEqual({ [`${kind.tag}Name`]: 'app-params' }));
+    expect(inputsOf(other.list)).toEqual([]);
+  });
+
   it('names an unsupported creation and keeps its control, unavailable', async () => {
     hold(kind, []);
     handlers.set(kind.create, () => refused('NotImplemented', '', 501));
@@ -862,16 +880,16 @@ describe.each(KINDS)('a %s parameter group', (_, kind, other) => {
       [
         'archive_timeout',
         '60',
+        'pending-reboot',
+        'engine-default',
         '0-1073741823',
         'integer',
         'dynamic',
-        'pending-reboot',
-        'engine-default',
         'Yes',
         'archive_timeout textMinimum engine version: 17.4Supported engine modes: provisioned',
       ],
       ['no_value', 'No value returned', '-', '-', '-', '-', '-', '-', '-'],
-      ['empty_value', 'Empty string', '-', '-', 'dynamic', 'immediate', 'user', 'No', 'empty_value text'],
+      ['empty_value', 'Empty string', 'immediate', 'user', '-', '-', 'dynamic', 'No', 'empty_value text'],
     ]);
     expect(reasonOf(control('Edit parameter'))).toBe('Select one parameter.');
     fireEvent.click(screen.getByRole('radio', { name: 'empty_value' }));
@@ -977,7 +995,7 @@ describe.each(KINDS)('a %s parameter group', (_, kind, other) => {
     expect(inputsOf(kind.modify)).toEqual([change]);
     expect(inputsOf(other.modify)).toEqual([]);
     await waitFor(() =>
-      expect(rows()[0]?.slice(0, 7)).toEqual(['autovacuum', '0', '0,1', 'boolean', 'dynamic', 'immediate', 'user']),
+      expect(rows()[0]?.slice(0, 7)).toEqual(['autovacuum', '0', 'immediate', 'user', '0,1', 'boolean', 'dynamic']),
     );
     expect(inputsOf(kind.parameters).at(-1)).toEqual({
       [`${kind.tag}Name`]: 'app',
