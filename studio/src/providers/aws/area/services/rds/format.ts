@@ -34,6 +34,9 @@ export const ADD_INSTANCE_PATTERN = `${CLUSTER_PATTERN}/add-instance`;
 /** The manual DB cluster snapshot list. */
 export const CLUSTER_SNAPSHOTS_PATH = `${RDS_PATH}/cluster-snapshots`;
 
+/** The DB snapshots of DB instances. */
+export const DB_SNAPSHOTS_PATH = `${RDS_PATH}/db-snapshots`;
+
 /** S3 of the DB instance `id`. */
 export function instanceHref(id: string): string {
   return `${INSTANCES_PATH}/instance/${encodeURIComponent(id)}`;
@@ -56,6 +59,7 @@ export const CLUSTERS_TITLE = 'DB clusters';
 export const CREATE_CLUSTER_TITLE = 'Create DB cluster';
 export const ADD_INSTANCE_TITLE = 'Add DB instance';
 export const CLUSTER_SNAPSHOTS_TITLE = 'DB cluster snapshots';
+export const DB_SNAPSHOTS_TITLE = 'DB snapshots';
 
 /** The notice's plural word, per section: S1 to S3, S4 to S7. */
 export const INSTANCES_WORD = 'DB instances';

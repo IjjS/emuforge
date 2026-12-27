@@ -1,5 +1,5 @@
 import type { ScreenNavigation } from '../../screens';
-import { CLUSTERS_PATH, INSTANCES_PATH, RDS_PATH } from './format';
+import { CLUSTERS_PATH, DB_SNAPSHOTS_PATH, INSTANCES_PATH, RDS_PATH } from './format';
 
 // RDS's side navigation (issue 573, requirement "Screens, routes, layer"): the header "RDS" and the active
 // entry of each screen.
@@ -11,3 +11,6 @@ export const INSTANCES_NAVIGATION: ScreenNavigation = { header: HEADER, activeHr
 
 /** The navigation of the DB cluster screens (S4 to S7): "DB clusters" active. */
 export const CLUSTERS_NAVIGATION: ScreenNavigation = { header: HEADER, activeHref: CLUSTERS_PATH };
+
+/** The navigation of the DB snapshot screens: "DB snapshots" active. */
+export const DB_SNAPSHOTS_NAVIGATION: ScreenNavigation = { header: HEADER, activeHref: DB_SNAPSHOTS_PATH };
