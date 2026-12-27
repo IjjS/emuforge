@@ -151,7 +151,7 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
 
   // The page's title is there whatever the list's reading is.
   const title = useRef<HTMLSpanElement>(null);
-  const holdTagButton = useResourceTagFocus(tagWrites.action, title);
+  const holdTagButton = useResourceTagFocus(tagWrites, title);
 
   const handleRetry = useCallback(() => {
     refresh();
