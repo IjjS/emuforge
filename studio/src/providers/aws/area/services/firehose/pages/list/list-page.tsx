@@ -28,6 +28,9 @@ import { useListOutcome } from './outcomes';
 import { FirehoseReadFailure, RowReadFailure } from './read-failure';
 import { StatusText } from './status-text';
 import { StreamLink } from './stream-link';
+import { useOverflowCue } from './use-overflow-cue';
+
+const OVERFLOW_CUE = 'Scroll sideways to see all columns.';
 
 const PAGE_SIZES = [5, 10, STREAM_PAGE_SIZE, 50];
 
@@ -131,6 +134,7 @@ export function DeliveryStreamsPage({ connection }: Pick<ScreenPageProps, 'conne
   const filter = useRef<SelectProps.Ref>(null);
   const listing = useStreamListing(connection, { type, pageSize });
   const { rows, failure } = listing;
+  const { tableSection, overflows } = useOverflowCue(!listing.loading && rows !== undefined && rows.length > 0);
   const unavailable = failure?.kind === 'not-implemented';
   if (awaiting && rows !== undefined) setAwaiting(false);
 
@@ -177,74 +181,86 @@ export function DeliveryStreamsPage({ connection }: Pick<ScreenPageProps, 'conne
   const createdElsewhere = created !== undefined && rows !== undefined && rows.every(({ name }) => name !== created);
 
   return (
-    <Table
-      variant="full-page"
-      ariaLabels={{ tableLabel: STREAMS_TITLE }}
-      items={rows ?? []}
-      trackBy="name"
-      columnDefinitions={columnsFor(connection)}
-      wrapLines
-      loading={listing.loading}
-      loadingText="Loading delivery streams…"
-      empty={empty}
-      header={
-        <Header
-          variant="awsui-h1-sticky"
-          description={createdElsewhere && <CreatedElsewhere connection={connection} name={created} />}
-          actions={
-            <SpaceBetween direction="horizontal" size="xs">
-              <Button iconName="refresh" ariaLabel="Refresh" onClick={listing.refresh} disabled={unavailable} />
-              <Button variant="primary" href={CREATE_STREAM_PATH} onFollow={follow}>
-                {CREATE_STREAM_TITLE}
-              </Button>
-            </SpaceBetween>
-          }
-        >
-          {STREAMS_TITLE}
-        </Header>
-      }
-      filter={
-        <Select
-          ref={filter}
-          inlineLabelText="Source type"
-          options={SOURCE_OPTIONS}
-          selectedOption={SOURCE_OPTIONS.find(({ value }) => value === type) ?? ALL_SOURCES}
-          disabled={unavailable}
-          onChange={({ detail }) => setType(SOURCE_TYPES.find((each) => each === detail.selectedOption.value))}
-        />
-      }
-      pagination={
-        listing.pagesCount > 1 || listing.openEnd ? (
-          <Pagination
-            currentPageIndex={listing.currentPage}
-            pagesCount={listing.pagesCount}
-            openEnd={listing.openEnd}
-            onChange={({ detail }) => listing.goToPage(detail.currentPageIndex)}
-            ariaLabels={{
-              paginationLabel: 'Pages of delivery streams',
-              nextPageLabel: 'Next page',
-              previousPageLabel: 'Previous page',
-              pageLabel: (page) => `Page ${String(page)}`,
+    <div ref={tableSection}>
+      <Table
+        variant="full-page"
+        ariaLabels={{ tableLabel: overflows ? `${STREAMS_TITLE}. ${OVERFLOW_CUE}` : STREAMS_TITLE }}
+        items={rows ?? []}
+        trackBy="name"
+        columnDefinitions={columnsFor(connection)}
+        wrapLines
+        loading={listing.loading}
+        loadingText="Loading delivery streams…"
+        empty={empty}
+        header={
+          <Header
+            variant="awsui-h1-sticky"
+            description={
+              (createdElsewhere || overflows) && (
+                <>
+                  {createdElsewhere && <CreatedElsewhere connection={connection} name={created} />}
+                  {overflows && <div>{OVERFLOW_CUE}</div>}
+                </>
+              )
+            }
+            actions={
+              <SpaceBetween direction="horizontal" size="xs">
+                <Button iconName="refresh" ariaLabel="Refresh" onClick={listing.refresh} disabled={unavailable} />
+                <Button variant="primary" href={CREATE_STREAM_PATH} onFollow={follow}>
+                  {CREATE_STREAM_TITLE}
+                </Button>
+              </SpaceBetween>
+            }
+          >
+            {STREAMS_TITLE}
+          </Header>
+        }
+        filter={
+          // No wider than its longest choice needs; a narrower page narrows it.
+          <div style={{ maxInlineSize: '40ch' }}>
+            <Select
+              ref={filter}
+              inlineLabelText="Source type"
+              options={SOURCE_OPTIONS}
+              selectedOption={SOURCE_OPTIONS.find(({ value }) => value === type) ?? ALL_SOURCES}
+              disabled={unavailable}
+              onChange={({ detail }) => setType(SOURCE_TYPES.find((each) => each === detail.selectedOption.value))}
+            />
+          </div>
+        }
+        pagination={
+          listing.pagesCount > 1 || listing.openEnd ? (
+            <Pagination
+              currentPageIndex={listing.currentPage}
+              pagesCount={listing.pagesCount}
+              openEnd={listing.openEnd}
+              onChange={({ detail }) => listing.goToPage(detail.currentPageIndex)}
+              ariaLabels={{
+                paginationLabel: 'Pages of delivery streams',
+                nextPageLabel: 'Next page',
+                previousPageLabel: 'Previous page',
+                pageLabel: (page) => `Page ${String(page)}`,
+              }}
+            />
+          ) : undefined
+        }
+        preferences={
+          <CollectionPreferences
+            {...modalRoot}
+            title="Preferences"
+            confirmLabel="Confirm"
+            cancelLabel="Cancel"
+            closeAriaLabel="Close modal"
+            disabled={unavailable}
+            preferences={{ pageSize }}
+            pageSizePreference={{
+              title: 'Page size',
+              options: PAGE_SIZES.map((size) => ({ value: size, label: `${String(size)} delivery streams` })),
             }}
+            onConfirm={({ detail }) => setPageSize(detail.pageSize ?? pageSize)}
           />
-        ) : undefined
-      }
-      preferences={
-        <CollectionPreferences
-          {...modalRoot}
-          title="Preferences"
-          confirmLabel="Confirm"
-          cancelLabel="Cancel"
-          closeAriaLabel="Close modal"
-          disabled={unavailable}
-          preferences={{ pageSize }}
-          pageSizePreference={{
-            title: 'Page size',
-            options: PAGE_SIZES.map((size) => ({ value: size, label: `${String(size)} delivery streams` })),
-          }}
-          onConfirm={({ detail }) => setPageSize(detail.pageSize ?? pageSize)}
-        />
-      }
-    />
+        }
+      />
+    </div>
   );
 }

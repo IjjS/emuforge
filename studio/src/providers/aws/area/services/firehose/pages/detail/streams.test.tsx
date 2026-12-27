@@ -376,6 +376,31 @@ describe('the list', () => {
     expect(await screen.findByRole('link', { name: 'orders' })).toBeInTheDocument();
   });
 
+  it.each([
+    { width: 390, streams: ['orders'], cue: true },
+    { width: 1280, streams: ['orders'], cue: false },
+    { width: 390, streams: [], cue: false },
+  ])('says that columns are out of sight only when rows overflow: %j', async ({ width, streams, cue }) => {
+    // jsdom does not measure the table's scroll pane.
+    const measured = (size: number) =>
+      function (this: Element) {
+        return this.querySelector(':scope > table') ? size : 0;
+      };
+    const scroll = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(measured(850));
+    const client = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(measured(width));
+    try {
+      open(STREAMS_PATH);
+      await (await request(LIST)).answer(names(streams));
+      await waitFor(() => expect(shownRows()).toHaveLength(streams.length));
+      const said = 'Scroll sideways to see all columns.';
+      expect(screen.getByRole('table')).toHaveAccessibleName(cue ? `Delivery streams. ${said}` : 'Delivery streams');
+      expect(screen.queryAllByText(said)).toHaveLength(cue ? 1 : 0);
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
   it('names an operation the emulator lacks and offers neither Retry nor Refresh', async () => {
     open(STREAMS_PATH);
     await (await request(LIST)).answer(refusal('NotImplemented'), 501);
@@ -507,13 +532,13 @@ const S3_PAIRS = [
   ['Compression format', 'UNCOMPRESSED'],
   ['Size (MB)', '5'],
   ['Interval (seconds)', '300'],
-  ['Encryption setting', 'NoEncryption'],
-  ['Enabled', 'false'],
+  ['Encryption setting', 'No encryption (NoEncryption)'],
+  ['Enabled', 'Off (false)'],
 ];
 
 const SECRETS = { Enabled: true, SecretARN: 'arn:aws:secretsmanager:us-east-1:0:secret:s', RoleARN: ROLE };
 const SECRET_PAIRS = [
-  ['Enabled', 'true'],
+  ['Enabled', 'On (true)'],
   ['Secret ARN', SECRETS.SecretARN],
   ['Role ARN', ROLE],
 ];
@@ -522,11 +547,13 @@ describe('a source', () => {
   it.each([
     [
       'DirectPut',
+      'Direct PUT',
       { DirectPutSourceDescription: { ThroughputHintInMBs: 7 } },
       [['Throughput hint (MB per second)', '7']],
     ],
     [
       'KinesisStreamAsSource',
+      'Kinesis data stream',
       {
         KinesisStreamSourceDescription: {
           KinesisStreamARN: 'arn:aws:kinesis:us-east-1:0:stream/in',
@@ -542,6 +569,7 @@ describe('a source', () => {
     ],
     [
       'MSKAsSource',
+      'MSK topic',
       {
         MSKSourceDescription: {
           MSKClusterARN: 'arn:aws:kafka:us-east-1:0:cluster/c/1',
@@ -560,6 +588,7 @@ describe('a source', () => {
     ],
     [
       'DatabaseAsSource',
+      'Database',
       {
         DatabaseSourceDescription: {
           Type: 'MySQL',
@@ -590,9 +619,11 @@ describe('a source', () => {
         ['VPC endpoint service name', 'com.amazonaws.vpce.svc'],
       ],
     ],
-  ])('shows everything returned of %s', async (type, source, expected) => {
+  ])('shows everything returned of %s', async (type, words, source, expected) => {
     await openStream({ DeliveryStreamType: type, Source: source });
-    expect(pairsIn(section('Source'))).toEqual(expect.arrayContaining([['Source type', type], ...expected]));
+    expect(pairsIn(section('Source'))).toEqual(
+      expect.arrayContaining([['Source type', `${words} (${type})`], ...expected]),
+    );
     expect(pairsIn(section('Source'))).toHaveLength(expected.length + 1);
   });
 });
@@ -677,21 +708,21 @@ describe('a destination', () => {
         ['File extension', '.json'],
         ['Custom time zone', 'UTC'],
         ['S3 backup mode', 'Enabled'],
-        ['Enabled', 'true'],
+        ['Enabled', 'On (true)'],
         ['Duration (seconds)', '10'],
-        ['Enabled', 'true'],
+        ['Enabled', 'On (true)'],
         ['Type', 'Lambda'],
         ['LambdaArn', 'arn:aws:lambda:f'],
         ['Type', 'AppendDelimiterToRecord'],
         ['Delimiter', String.raw`\n`],
-        ['Enabled', 'false'],
+        ['Enabled', 'Off (false)'],
         ['Catalog ID', '0'],
         ['Database name', 'db'],
         ['Table name', 't'],
         ['Region', 'us-east-1'],
-        ['Case insensitive', 'false'],
+        ['Case insensitive', 'Off (false)'],
         ['created_at', 'createdAt'],
-        ['Enable padding', 'false'],
+        ['Enable padding', 'Off (false)'],
         ['Padding tolerance', '0'],
         ['Bloom filter columns', 'ab'],
       ],
@@ -792,7 +823,7 @@ describe('a destination', () => {
         ['Database', 'd'],
         ['Schema', 's'],
         ['Table', 't'],
-        ['Enabled', 'false'],
+        ['Enabled', 'Off (false)'],
         ['Snowflake role', 'r'],
         ['Data loading option', 'JSON_MAPPING'],
         ['Metadata column name', 'm'],
@@ -822,11 +853,11 @@ describe('a destination', () => {
       },
       [
         ...COMMON_PAIRS,
-        ['Append only', 'false'],
+        ['Append only', 'Off (false)'],
         ['Catalog ARN', 'arn:aws:glue:us-east-1:0:catalog'],
         ['Warehouse location', 's3://b/wh'],
-        ['Enabled', 'true'],
-        ['Enabled', 'false'],
+        ['Enabled', 'On (true)'],
+        ['Enabled', 'Off (false)'],
         ['Destination database name', 'db'],
         ['Destination table name', 'one'],
         ['Unique keys', 'id'],
@@ -850,7 +881,7 @@ describe('a destination', () => {
       ['Delivery stream ARN', 'arn:aws:firehose:us-east-1:000000000000:deliverystream/orders'],
       ['Created', dateText(CREATED_AT)],
       ['Last updated', dateText(UPDATED_AT)],
-      ['Source type', 'DirectPut'],
+      ['Source type', 'Direct PUT (DirectPut)'],
       ['Destination ID', ID],
       ['Encryption status', 'DISABLED'],
       ['Key type', 'AWS_OWNED_CMK'],
@@ -910,6 +941,31 @@ describe('a destination', () => {
       ['Prefix', 'basic/'],
     ]);
     expect(pairsIn(group('Target'))).toContainEqual(['Prefix', 'extended/']);
+  });
+
+  it('keeps a word Studio does not know, and a text the user gave, as they are', async () => {
+    const parameters = [
+      { ParameterName: 'NoEncryptionConfig', ParameterValue: 'NoEncryption' },
+      { ParameterName: 'DeliveryStreamType', ParameterValue: 'DirectPut' },
+      { ParameterName: 'RoleArn', ParameterValue: ROLE },
+      { ParameterName: 'Kept', ParameterValue: 'false' },
+    ];
+    await openStream({
+      DeliveryStreamType: 'LaterAsSource',
+      Destinations: [
+        {
+          DestinationId: ID,
+          ExtendedS3DestinationDescription: {
+            ...S3,
+            ProcessingConfiguration: { Processors: [{ Type: 'Lambda', Parameters: parameters }] },
+          },
+        },
+      ],
+    });
+    expect(pairsIn(section('Source'))).toEqual([['Source type', 'LaterAsSource']]);
+    expect(pairsIn(group('Parameters'))).toEqual(
+      parameters.map(({ ParameterName, ParameterValue }) => [ParameterName, ParameterValue]),
+    );
   });
 
   it('leaves out what was not returned', async () => {
