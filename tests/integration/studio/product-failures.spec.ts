@@ -6,17 +6,20 @@
 // `engine.product-does-not-come-up-on-a-port-collision` (on request: run it with `pm-check --checks`),
 // `engine.product-start-fails-when-the-image-does-not-build`.
 
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 import { expect, freePortExcept, OwnEmulator, test, type Ctx } from './support';
-import { docker, runAt } from './support/product-inspect';
+import { runAt } from './support/product-inspect';
 import {
   expectExit,
   Form,
   LINES,
   NEVER_STARTED,
+  productPath,
   productTimeout,
   START_BOUND_MS,
   STOP_BOUND_MS,
@@ -193,62 +196,129 @@ test('engine.product-does-not-come-up-on-a-port-collision', async ({ ctx }) => {
   });
 });
 
-/** How long copying the checkout's sources into the scratch directory may take. */
-const COPY_BOUND_MS = 60_000;
+// Eight Docker phases at most: tag, inspect, inspect after down, remove containers,
+// remove networks and volumes, verify resources, remove images, verify tags. Compose can take 320 + 80 s
+// including Proc.stop. Direct Docker commands get SIGKILL at their bound.
+const DOCKER_BOUND_MS = 17_500;
+const execDocker = promisify(execFile);
 
 test('engine.product-start-fails-when-the-image-does-not-build', async ({ ctx }) => {
-  test.setTimeout(productTimeout(1, 2) + COPY_BOUND_MS);
-  // The Given: a directory under the run's scratch space with a copy of docker-compose.yml and infra/, Studio's
-  // sources, and an engine/ without Cargo.toml, so the product's Dockerfile cannot build.
-  const dir = path.join(ctx.tmp, `no-build-${ctx.id}-${String(Date.now())}`);
-  fs.mkdirSync(dir, { recursive: true });
-  ctx.own({ dispose: async () => fs.rmSync(dir, { recursive: true, force: true }) });
-  const from = (rel: string) => path.join(ctx.checkout, rel);
-  if (fs.existsSync(from('docker-compose.yml')))
-    fs.copyFileSync(from('docker-compose.yml'), path.join(dir, 'docker-compose.yml'));
-  fs.cpSync(from('infra'), path.join(dir, 'infra'), { recursive: true });
-  const built = new Set(['node_modules', 'dist', 'output', 'target', '.impeccable']);
-  fs.cpSync(from('studio'), path.join(dir, 'studio'), {
-    recursive: true,
-    filter: (src) => !built.has(path.basename(src)),
-  });
-  fs.cpSync(from('engine'), path.join(dir, 'engine'), {
-    recursive: true,
-    filter: (src) => !built.has(path.basename(src)) && src !== from('engine/Cargo.toml'),
-  });
-
-  // Image names of the check's own, so the run's images are not built again under their names from the copy; the
-  // form's ports are free ports, as every form's.
+  test.setTimeout(productTimeout(1, 2) + 60_000);
+  expect(ctx.productImage).toBeTruthy();
+  expect(ctx.emulatorImage).toBeTruthy();
   const image = `${ctx.productImage}-no-build`;
   const emulatorImage = `${ctx.emulatorImage}-no-build`;
-  const form = await Form.create(ctx);
-  const env = { ...form.env(), EMUFORGE_IMAGE: image, EMUFORGE_EMULATOR_IMAGE: emulatorImage };
-  ctx.own({
-    async dispose() {
-      const down = await runAt(ctx, dir, LINES.removeVolume, env, STOP_BOUND_MS).catch((e: Error) => e.message);
-      ctx.log(`cleanup: ${typeof down === 'string' ? down : `${down.line}: exit ${String(down.code)}`}`);
-      await docker(['image', 'rm', image, emulatorImage]);
-    },
-  });
 
-  // The start line in that directory → exit non-zero with the build's error (it names the missing Cargo.toml).
-  const started = await runAt(ctx, dir, LINES.start, env, START_BOUND_MS);
-  expect(started.code, `${started.line} in ${dir}: exit code; output:\n${tail(started)}`).not.toBe(0);
-  expect(
-    outputOf(started)
-      .split('\n')
-      .filter((line) => line.includes('Cargo.toml') && /error|fail|not found|could not/i.test(line)),
-    `${started.line}: lines of the failed build step naming Cargo.toml; output:\n${tail(started)}`,
-  ).not.toEqual([]);
+  // Own the project here: Form.dispose would inspect it again without a bound after the verdict.
+  const taken: number[] = [];
+  const studio = await freeOwnPort(ctx, taken);
+  const project = image; // Includes the integration run ID and the check suffix.
+  const controls = path.join(ctx.checkout, 'tests/integration/studio/support/product-controls.yml');
+  const env: Record<string, string> = {
+    PATH: productPath(ctx),
+    HOME: ctx.home,
+    COMPOSE_PROJECT_NAME: project,
+    BUILDKIT_PROGRESS: 'plain',
+    COMPOSE_FILE: ['docker-compose.yml', controls, 'no-build.yml'].join(path.delimiter),
+    EMUFORGE_STUDIO_PORT: String(studio),
+    EMUFORGE_ENGINE_PORT: String(await freeOwnPort(ctx, taken)),
+    EMULATOR_PORT: String(await freeOwnPort(ctx, taken)),
+    EMUFORGE_IMAGE: image,
+    EMUFORGE_EMULATOR_IMAGE: emulatorImage,
+  };
+  for (const key of ['DOCKER_CONFIG', 'DOCKER_HOST', 'DOCKER_CONTEXT']) {
+    const value = process.env[key];
+    if (value) env[key] = value;
+  }
 
-  // No container, network or volume of the project, and no image of the product's name.
-  expect(
-    {
-      containers: (await form.containers()).map((c) => c.name),
-      networks: await form.networks(),
-      volumes: await form.volumes(),
-      images: (await docker(['images', '-q', image])).stdout,
-    },
-    `what is left of ${form.project} and images named ${image}`,
-  ).toEqual({ containers: [], networks: [], volumes: [], images: '' });
+  fs.mkdirSync(ctx.tmp, { recursive: true });
+  fs.appendFileSync(path.join(ctx.tmp, 'product-projects'), `${project}\n`);
+  const dir = fs.mkdtempSync(path.join(ctx.tmp, 'no-build-'));
+  const errors: string[] = [];
+  // Record failures without interrupting the remaining cleanup or losing a pre-cleanup finding.
+  async function checked(args: string[]) {
+    try {
+      const { stdout } = await execDocker('docker', args, {
+        cwd: dir,
+        env,
+        timeout: DOCKER_BOUND_MS,
+        killSignal: 'SIGKILL',
+      });
+      ctx.log(`docker ${args.join(' ')}: ${stdout.trim()}`);
+      return stdout.trim();
+    } catch (error) {
+      errors.push(String(error));
+      return undefined;
+    }
+  }
+  const inspect = (tag: string) => checked(['image', 'ls', '-q', `${tag}:latest`]);
+  try {
+    // Keep the product Compose file and target only the missing input in the scratch Dockerfile.
+    // No base pulls, compiler stages or independent emulator build precede this COPY.
+    fs.copyFileSync(path.join(ctx.checkout, 'docker-compose.yml'), path.join(dir, 'docker-compose.yml'));
+    fs.mkdirSync(path.join(dir, 'infra/emuforge'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'engine'));
+    fs.copyFileSync(path.join(ctx.checkout, 'engine/Cargo.lock'), path.join(dir, 'engine/Cargo.lock'));
+    fs.writeFileSync(path.join(dir, 'infra/emuforge/Dockerfile'), 'FROM scratch\nCOPY engine/Cargo.toml /engine/\n');
+    fs.writeFileSync(
+      path.join(dir, 'no-build.yml'),
+      `services:
+  aws-emulator:
+    build: !reset null
+    pull_policy: never
+`,
+    );
+    if ((await checked(['tag', ctx.emulatorImage, emulatorImage])) !== undefined) {
+      const started = await runAt(ctx, dir, LINES.start, env, START_BOUND_MS);
+      expect(started.code, tail(started)).not.toBeNull();
+      expectExit(started, 'non-zero');
+      // Match the BuildKit step ID so a missing context or Dockerfile cannot satisfy the check.
+      expect(outputOf(started), tail(started)).toMatch(
+        /^(#\d+) .*COPY engine\/Cargo\.toml \/engine\/\s*$[\s\S]*?^\1 ERROR: .*engine\/Cargo\.toml.*(?:not found|no such file|does not exist)/im,
+      );
+    }
+  } catch (error) {
+    errors.push(String(error));
+  } finally {
+    const filter = ['-q', '--filter', `label=com.docker.compose.project=${project}`];
+    async function resources() {
+      const [containers, networks, volumes] = await Promise.all([
+        checked(['ps', '-a', '--no-trunc', ...filter]),
+        checked(['network', 'ls', '--no-trunc', ...filter]),
+        checked(['volume', 'ls', ...filter]),
+      ]);
+      return { containers, networks, volumes };
+    }
+    const [before, product, emulator] = await Promise.all([resources(), inspect(image), inspect(emulatorImage)]);
+    const empty = (state: typeof before) => Object.values(state).every((value) => value === '');
+    if (!empty(before) || product !== '') errors.push(`Before cleanup: ${JSON.stringify({ ...before, product })}`);
+    if (!empty(before)) {
+      try {
+        expectExit(await runAt(ctx, dir, LINES.removeVolume, env, STOP_BOUND_MS), 'zero');
+      } catch (error) {
+        errors.push(String(error));
+      }
+      const left = await resources();
+      if (left.containers) await checked(['rm', '-f', ...left.containers.split('\n')]);
+      await Promise.all([
+        left.networks && checked(['network', 'rm', ...left.networks.split('\n')]),
+        left.volumes && checked(['volume', 'rm', ...left.volumes.split('\n')]),
+      ]);
+      const remaining = await resources();
+      if (!empty(remaining)) errors.push(`After cleanup: ${JSON.stringify(remaining)}`);
+    }
+    const tags = [];
+    if (product !== '') tags.push(image);
+    if (emulator !== '') tags.push(emulatorImage);
+    if (tags.length) await checked(['image', 'rm', ...tags]);
+    const after = await Promise.all([inspect(image), inspect(emulatorImage)]);
+    if (after.some((value) => value !== '')) errors.push(`Images after cleanup: ${JSON.stringify(after)}`);
+    try {
+      fs.rmSync(dir, { recursive: true });
+      expect(fs.existsSync(dir)).toBe(false);
+    } catch (error) {
+      errors.push(String(error));
+    }
+  }
+  expect(errors, errors.join('\n')).toEqual([]);
 });
