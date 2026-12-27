@@ -14,7 +14,15 @@ import { engineEndpoint } from '../../../../../../../lib/aws/client-factory';
 import { AreaRootContext } from '../../../../area-root';
 import { under, type FieldErrors, type GroupProps } from '../common/contract';
 import { FormFields } from '../common/form-fields';
-import { httpConfiguration, httpDraft, httpErrors, httpUpdate, losesKey, type HttpDraft } from './http';
+import {
+  httpConfiguration,
+  httpDraft,
+  httpErrors,
+  httpUpdate,
+  losesKey,
+  type HttpDraft,
+  type KeyDecision,
+} from './http';
 import { HttpFields, KeyLossDialog } from './http-fields';
 import { snowflakeConfiguration, snowflakeDraft, snowflakeErrors, snowflakeUpdate } from './snowflake';
 import { SnowflakeFields } from './snowflake-fields';
@@ -238,7 +246,15 @@ function input(label: string, scope?: HTMLElement) {
 const type = (label: string, value: string, scope?: HTMLElement) =>
   fireEvent.change(input(label, scope), { target: { value } });
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
-const pick = (name: string) => fireEvent.click(screen.getByRole('radio', { name }));
+
+/** A choice of what becomes of the endpoint's key, by the value the form holds for it. */
+function keyChoice(value: KeyDecision) {
+  const found = createWrapper(field('Endpoint key').getElement()).findRadioGroup()?.findInputByValue(value);
+  if (found === undefined || found === null) throw new Error(`No key choice ${value}`);
+  return found.getElement();
+}
+
+const pick = (value: KeyDecision) => fireEvent.click(keyChoice(value));
 
 async function chooseLocation() {
   await choose('Bucket', bucketArn('raw'), s3());
@@ -418,8 +434,10 @@ describe('an edit of an HTTP endpoint', () => {
     for (const radio of screen.getAllByRole('radio')) expect(radio).not.toBeChecked();
     expect(submit()).toBe('blocked');
     expect(errorOf('Endpoint key')).toBe('Choose whether to enter a key.');
+    expect(keyChoice('enter')).toHaveAccessibleName('Enter a key');
+    expect(keyChoice('omit')).toHaveAccessibleName('Continue without a key');
 
-    pick('Enter a key');
+    pick('enter');
     expect(submit()).toBe('blocked');
     expect(errorOf('Access key')).toBe('Enter a key.');
     expect(input('Access key')).toHaveAttribute('type', 'password');
@@ -431,9 +449,9 @@ describe('an edit of an HTTP endpoint', () => {
   it('asks before it saves without a key, and a cancelled save keeps the draft', async () => {
     const { submit, saved } = open(HTTP, HELD_HTTP);
     type('URL', NEW_URL);
-    pick('Enter a key');
+    pick('enter');
     type('Access key', 'dropped-key');
-    pick('Continue without a key');
+    pick('omit');
     const warning = 'Saving without a key removes any existing endpoint key from this stream in your local emulator.';
 
     expect(submit()).toBe('blocked');
@@ -447,13 +465,14 @@ describe('an edit of an HTTP endpoint', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(saved).not.toHaveBeenCalled();
     expect(input('URL')).toHaveValue(NEW_URL);
-    expect(screen.getByRole('radio', { name: 'Continue without a key' })).toBeChecked();
+    expect(keyChoice('omit')).toBeChecked();
+    expect(keyChoice('omit')).toHaveAccessibleName('Continue without a key');
 
     expect(submit()).toBe('blocked');
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Continue without a key' }));
     expect(saved.mock.calls).toStrictEqual([[{ EndpointConfiguration: { Url: NEW_URL, Name: 'one' } }]]);
-    pick('Enter a key');
+    pick('enter');
     expect(input('Access key')).toHaveValue('');
   });
 
@@ -461,7 +480,7 @@ describe('an edit of an HTTP endpoint', () => {
     const { submit } = open(HTTP, HELD_HTTP);
     type('URL', NEW_URL);
     type('Name - optional', 'two');
-    pick('Enter a key');
+    pick('enter');
     type('Access key', 'fresh-key');
     type('URL', 'https://one.invalid/in');
     expect(input('Access key')).toHaveValue('fresh-key');
@@ -471,14 +490,14 @@ describe('an edit of an HTTP endpoint', () => {
 
     type('Name - optional', 'two');
     for (const radio of screen.getAllByRole('radio')) expect(radio).not.toBeChecked();
-    pick('Enter a key');
+    pick('enter');
     expect(input('Access key')).toHaveValue('');
   });
 
   it('leaves a cleared name out of the replacement', () => {
     const { submit } = open(HTTP, HELD_HTTP);
     type('Name - optional', '');
-    pick('Enter a key');
+    pick('enter');
     type('Access key', 'fresh-key');
     expect(submit()).toStrictEqual({
       EndpointConfiguration: { Url: 'https://one.invalid/in', AccessKey: 'fresh-key' },
