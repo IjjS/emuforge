@@ -4,7 +4,7 @@ import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table from '@cloudscape-design/components/table';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { NameText } from '../../../components/name-text';
 import { ValueText } from '../../../components/value-text';
@@ -66,6 +66,17 @@ export function Updates({
     if (selected !== undefined) reads.get(selected)?.refresh();
   };
   useRefreshes(refreshes, refresh);
+
+  const table = useRef<HTMLDivElement>(null);
+  function handleRetryList() {
+    // Retry goes while the list is read, so focus moves to the list around it.
+    table.current?.focus({ preventScroll: true });
+    listing.refresh();
+    // What kept the list from answering can have failed the selected update too. An answer it has is not read anew.
+    const chosen = selected === undefined ? undefined : reads.get(selected);
+    if (chosen?.failure === undefined || chosen.stopped !== undefined) return;
+    if (chosen.failure.kind !== 'not-implemented') chosen.refresh();
+  }
 
   const [changing, setChanging] = useState(false);
   const change = useUpdateClusterVersion(endpoint, name);
@@ -163,7 +174,7 @@ export function Updates({
       }
     >
       <SpaceBetween size="l">
-        <div {...activation}>
+        <div {...activation} ref={table} tabIndex={-1} role="group" aria-label="List of updates">
           <Table
             variant="borderless"
             ariaLabels={{
@@ -176,7 +187,7 @@ export function Updates({
             selectionType="single"
             selectedItems={rows.filter((id) => id === selected)}
             onSelectionChange={({ detail: { selectedItems } }) => setSelected(selectedItems[0])}
-            // The widths keep the ID and the status in view at 390.
+            // The widths keep the ID and the status in view at 390, and the words of a failed read whole.
             columnDefinitions={[
               {
                 id: 'id',
@@ -188,7 +199,7 @@ export function Updates({
               {
                 id: 'status',
                 header: 'Status',
-                minWidth: 130,
+                minWidth: 150,
                 cell: (id) => {
                   const listed = shownRead(id);
                   return listed && <UpdateRowStatus id={id} read={listed} connection={connection} />;
@@ -222,6 +233,7 @@ export function Updates({
                 things="updates"
                 resource="update list"
                 none="No cluster updates"
+                onRetry={handleRetryList}
               />
             }
             pagination={<ListPagination listing={listing} of="updates" />}
