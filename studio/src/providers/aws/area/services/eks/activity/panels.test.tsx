@@ -8,6 +8,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
+import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import { AreaRootContext } from '../../../area-root';
 import type { FlashResult } from '../../../components/page-flash';
 import { useCluster } from '../queries';
@@ -81,7 +82,15 @@ afterEach(() => {
 });
 
 /** What the detail page does around the section: it reads the cluster, counts refreshes and owns the flash. */
-function Page({ name, submitted }: { name: string; submitted: string | undefined }) {
+function Page({
+  name,
+  submitted,
+  connection,
+}: {
+  name: string;
+  submitted: string | undefined;
+  connection: CheckResult | undefined;
+}) {
   const root = useRef<HTMLDivElement>(null);
   const cluster = useCluster(ENGINE, name);
   const [refreshes, setRefreshes] = useState(0);
@@ -93,7 +102,7 @@ function Page({ name, submitted }: { name: string; submitted: string | undefined
         <button onClick={() => setRefreshes((count) => count + 1)}>Refresh page</button>
         {cluster.value?.found && (
           <ActivitySection
-            connection={{ result: undefined, engineOrigin: ENGINE }}
+            connection={{ result: connection, engineOrigin: ENGINE }}
             cluster={cluster.value.value}
             refreshes={refreshes}
             onRefreshCluster={cluster.refresh}
@@ -108,10 +117,10 @@ function Page({ name, submitted }: { name: string; submitted: string | undefined
 
 async function renderPage(submitted?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const tree = (id: string | undefined, name = NAME) => (
+  const tree = (id: string | undefined, name = NAME, connection?: CheckResult) => (
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <Page name={name} submitted={id} />
+        <Page name={name} submitted={id} connection={connection} />
       </MemoryRouter>
     </QueryClientProvider>
   );
@@ -120,6 +129,7 @@ async function renderPage(submitted?: string) {
   return {
     submit: (id: string) => view.rerender(tree(id)),
     showCluster: (name: string) => view.rerender(tree(undefined, name)),
+    connect: (connection: CheckResult) => view.rerender(tree(submitted, NAME, connection)),
   };
 }
 
@@ -1663,6 +1673,94 @@ describe('a read the emulator does not implement', () => {
       expectStopped(await updateDetail('u-a'));
       expect(isInactive(button('Change version'))).toBe(false);
       expect(isInactive(button('Reload'))).toBe(false);
+      expect(calls('DescribeUpdate')).toBe(3);
+    },
+  );
+
+  /** The row of an update, and the buttons inside a row or a detail. */
+  const updateRow = (id: string) => {
+    const index = rowsOf('Updates').findIndex(([first]) => first === id);
+    const row = listOf('updates').findRows()[index];
+    if (row === undefined) throw new Error(`No row ${id}`);
+    return row.getElement();
+  };
+  const buttonsIn = (inside: HTMLElement) =>
+    createWrapper(inside)
+      .findAllButtons()
+      .map((each) => each.getElement().textContent);
+
+  /** Lists u-a, u-b and u-c. The first fails as `failure` says, the second is answered 501 and the third is read. */
+  async function renderStopped(failure: Error) {
+    requests.ListUpdates.mockResolvedValue({ updateIds: ['u-a', 'u-b', 'u-c'] });
+    requests.DescribeUpdate.mockImplementation(async ({ updateId }) => {
+      if (updateId === 'u-a') throw failure;
+      if (updateId === 'u-b') throw refused('DescribeUpdate', 'unimplemented');
+      return { update: { id: 'u-c', type: 'LoggingUpdate', status: 'Successful' } };
+    });
+    const page = await renderPage();
+    await waitFor(() => expect(updateRow('u-a')).toHaveTextContent('Studio cannot read this update again.'));
+    expect(calls('DescribeUpdate')).toBe(3);
+    return page;
+  }
+
+  it('keeps the reason of a refused update that left the list while another was selected', async () => {
+    await renderStopped(refused('DescribeUpdate', { code: 'ServerException', message: 'It broke.' }));
+    choose('Update u-c');
+    await updateDetail('u-c');
+    const list = hold(requests.ListUpdates);
+    press('Refresh updates');
+    await waitFor(() => expect(listOf('updates').findLoadingText()).not.toBeNull());
+    expect(listOf('updates').findRows()).toEqual([]);
+    await list.answer({ updateIds: ['u-a', 'u-b', 'u-c'] });
+    await findRow('Update u-a');
+
+    const expectStopped = (place: HTMLElement) => {
+      expect(place).toHaveTextContent(/DescribeUpdate failed\..*ServerException.*It broke\./);
+      expect(place).toHaveTextContent(notImplemented('DescribeUpdate'));
+      expect(buttonsIn(place)).toEqual([]);
+    };
+    expectStopped(updateRow('u-a'));
+    choose('Update u-a');
+    expectStopped(await updateDetail('u-a'));
+    expect(updateRow('u-b')).toHaveTextContent(notImplemented('DescribeUpdate'));
+    expect(updateRow('u-b')).not.toHaveTextContent('It broke.');
+    expect(calls('DescribeUpdate')).toBe(3);
+  });
+
+  it.each<{ failure: RequestFailure; says: string[]; later: CheckResult }>([
+    {
+      failure: { kind: 'emulator-did-not-answer', operation: 'DescribeUpdate', message: 'Connection refused.' },
+      says: [
+        'The emulator is not answering. Check the emulator and retry.',
+        'DescribeUpdate failed. Connection refused.',
+      ],
+      later: { kind: 'engine-unreachable', checkedAt: 0, lastEmulatorPort: undefined },
+    },
+    {
+      failure: { kind: 'engine-did-not-answer', operation: 'DescribeUpdate' },
+      says: ['The engine is not answering. Start the engine and retry.', 'DescribeUpdate failed.'],
+      later: { kind: 'engine-error', checkedAt: 0, status: 500, code: undefined, message: undefined },
+    },
+  ])(
+    'keeps what the selected read failed with beside the 501 of another, whatever the connection is: $failure.kind',
+    async ({ failure, says, later }) => {
+      const { connect } = await renderStopped(new RequestError(failure));
+      choose('Update u-a');
+      const detail = await updateDetail('u-a');
+      const expectDiagnosis = () => {
+        const alert = within(detail).getByRole('alert');
+        expect(statusesIn(alert)).toEqual([says[0]]);
+        for (const text of [...says, notImplemented('DescribeUpdate')]) expect(alert).toHaveTextContent(text);
+        expect(buttonsIn(detail)).toEqual([]);
+      };
+      expectDiagnosis();
+      expect(createWrapper(detail).findLink()).toBeNull();
+
+      connect(later);
+      expectDiagnosis();
+      const link = createWrapper(detail).findLink()?.getElement();
+      expect(link).toHaveTextContent('Connection status');
+      expect(link).toHaveAttribute('href', '/');
       expect(calls('DescribeUpdate')).toBe(3);
     },
   );

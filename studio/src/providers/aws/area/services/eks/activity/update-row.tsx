@@ -1,10 +1,13 @@
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
+import Link from '@cloudscape-design/components/link';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 
 import { refusalMessage, type RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { CodeAndMessage, readFailureState } from '../../../components/failure-states';
+import { useFollow } from '../../../components/use-follow';
 import { StatusText } from './parts';
 import { updateStatusType } from './status';
 import type { UpdateRead } from './update-reads';
@@ -29,15 +32,13 @@ function Reason({ failure, connection }: { failure: RequestFailure; connection: 
 }
 
 /** What stands in place of Retry once a 501 to another update stopped the operation. */
-function NoRetry({ operation }: { operation: string }) {
-  return (
-    <Box variant="small" display="block">
-      {`The emulator answered 501 Not Implemented for ${operation}, so Studio cannot read this update again.`}
-    </Box>
-  );
-}
+const noRetry = (operation: string) =>
+  `The emulator answered 501 Not Implemented for ${operation}, so Studio cannot read this update again.`;
 
-/** The failure of the selected update that cannot be read again: its own reason, and why there is no Retry. */
+/**
+ * The failure of the selected update that cannot be read again. It says what `EksReadFailure` says, with the way to
+ * the connection while that is down, and in place of Retry why there is none.
+ */
 export function StoppedUpdate({
   failure,
   operation,
@@ -47,10 +48,36 @@ export function StoppedUpdate({
   operation: string;
   connection: AreaConnection;
 }) {
+  const follow = useFollow();
+  const state = readFailureState(failure, connection, 'update');
+  let { first, detail } = state;
+  // The read's own failure, and not what the connection has come to since.
+  switch (failure.kind) {
+    case 'engine-did-not-answer':
+      first = 'The engine is not answering. Start the engine and retry.';
+      detail = `${failure.operation} failed.`;
+      break;
+    case 'emulator-did-not-answer':
+      first = 'The emulator is not answering. Check the emulator and retry.';
+      detail = `${failure.operation} failed.${failure.message ? ` ${failure.message}` : ''}`;
+      break;
+    case 'other':
+      first = `${failure.operation} failed.`;
+      detail = <CodeAndMessage code={failure.code} message={refusalMessage(failure)} />;
+      break;
+  }
   return (
     <Box textAlign="center" nativeAttributes={{ role: 'alert' }}>
-      <Reason failure={failure} connection={connection} />
-      <NoRetry operation={operation} />
+      <SpaceBetween size="xxs">
+        <StatusIndicator type={state.type}>{first}</StatusIndicator>
+        <Box variant="p">{detail}</Box>
+        <Box variant="p">{noRetry(operation)}</Box>
+        {state.recovery && (
+          <Link href="/" onFollow={follow}>
+            Connection status
+          </Link>
+        )}
+      </SpaceBetween>
     </Box>
   );
 }
@@ -73,7 +100,11 @@ export function UpdateRowStatus({
     return (
       <>
         <Reason failure={failure} connection={connection} />
-        {stopped !== undefined && <NoRetry operation={stopped} />}
+        {stopped !== undefined && (
+          <Box variant="small" display="block">
+            {noRetry(stopped)}
+          </Box>
+        )}
         {stopped === undefined && failure.kind !== 'not-implemented' && (
           <Button variant="inline-link" ariaLabel={`Retry update ${id}`} onClick={read.refresh}>
             Retry
