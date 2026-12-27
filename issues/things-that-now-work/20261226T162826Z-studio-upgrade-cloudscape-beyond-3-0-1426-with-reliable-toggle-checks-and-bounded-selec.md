@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|cloudscape.upgrade|toggle-role-select-cost
-Issue-Check-Ids:
+Issue-Check-Ids: studio-unit:src/providers/aws/area/styles/area-styles.test.ts studio-unit:src/providers/aws/area/services/appsync/forms/fields.test.tsx studio-unit:src/providers/aws/area/services/appsync/pages/create-api.test.tsx studio-unit:src/providers/aws/area/services/appsync/pages/edit-api.test.tsx studio-unit:src/providers/aws/area/services/cloudfront/editor/behaviors/behaviors.test.tsx studio-unit:src/providers/aws/area/services/cloudfront/editor/origins/origins.test.tsx studio-unit:src/providers/aws/area/services/ec2/dialog-refusals.test.tsx studio-unit:src/providers/aws/area/services/ecr/components/policy-document-form.test.tsx studio-unit:src/providers/aws/area/services/ecr/pages/edit-repository-page.test.tsx studio-unit:src/providers/aws/area/services/ecr/pages/repository-policy-page.test.tsx studio-unit:src/providers/aws/area/services/eks/editor/pages.test.tsx studio-unit:src/providers/aws/area/services/eks/labels/fields.test.tsx studio-unit:src/providers/aws/area/services/route53/components/record-dialog.test.tsx studio.ecr-repository-policy-made-outside-is-read-changed-and-deleted studio.route53-change-routed-alias
 Issue-Commit: 96052f64d92793f4718bde19b9a5f17a191b433e
 
 # Upgrade Cloudscape beyond 3.0.1426 with reliable Toggle checks and bounded Select cost

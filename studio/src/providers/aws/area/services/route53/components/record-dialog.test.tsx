@@ -422,8 +422,12 @@ async function choose(label: string, value: string) {
   act(() => control.selectOptionByValue(value));
 }
 
-function toggle(label: string) {
-  return screen.getByRole('checkbox', { name: label });
+function aliasSwitch() {
+  return screen.getByRole('switch', { name: 'Alias' });
+}
+
+function healthCheckbox() {
+  return screen.getByRole('checkbox', { name: 'Evaluate target health' });
 }
 
 function input(label: string, value: string, role = 'textbox') {
@@ -464,7 +468,7 @@ function outside(set: ResourceRecordSet): RecordRow {
 it('opens on Simple and None and prevents either direction of the multivalue and alias combination', async () => {
   open();
   const { dialog } = await controls();
-  const alias = toggle('Alias');
+  const alias = aliasSwitch();
   const routing = select('Routing policy');
   const policyTrigger = routing.findTrigger().getElement();
   expect(alias).not.toBeChecked();
@@ -725,14 +729,14 @@ it.each([
   open();
   const { submit } = await controls();
   input('Value', '192.0.2.1');
-  fireEvent.click(toggle('Alias'));
+  fireEvent.click(aliasSwitch());
   await choose('Target hosted zone', id);
   await choose('Target record', target);
   if (routed) {
     await choose('Routing policy', 'failover');
     await choose('Failover role', 'PRIMARY');
     input('Record ID', 'primary');
-    fireEvent.click(toggle('Evaluate target health'));
+    fireEvent.click(healthCheckbox());
   }
   await act(async () => fireEvent.click(submit));
   expectWrite('CREATE', {
@@ -747,8 +751,8 @@ it('changes alias evaluation while retaining its original wire target and fixed 
   const set = { ...aliasSet, SetIdentifier: 'blue', Weight: 0, HealthCheckId: 'check-1' };
   open(outside(set));
   const dialog = within(await screen.findByRole('dialog', { name: 'Edit record' }));
-  const evaluation = toggle('Evaluate target health');
-  expect(toggle('Alias')).toBeChecked();
+  const evaluation = healthCheckbox();
+  expect(aliasSwitch()).toBeChecked();
   expect(evaluation).not.toBeChecked();
   expect(trigger('Target record')).toHaveTextContent('target.other.test.');
   expect(trigger('Health check')).toHaveTextContent('check-1');
@@ -765,7 +769,7 @@ it.each(['values', 'alias'])('converts a selected record to %s at the same key',
   const initial = target === 'values' ? aliasSet : valueRecord({ Name: aliasSet.Name });
   open(outside({ ...initial, SetIdentifier: 'blue', Weight: 0, HealthCheckId: 'check-1' }));
   const dialog = within(await screen.findByRole('dialog', { name: 'Edit record' }));
-  fireEvent.click(toggle('Alias'));
+  fireEvent.click(aliasSwitch());
   if (target === 'values') {
     input('TTL (seconds)', '0', 'spinbutton');
     input('Value', '192.0.2.1');
@@ -798,7 +802,7 @@ it.each([
   if (start !== check) await choose('Health check', check);
   const changed =
     target === 'alias' ? { AliasTarget: { ...aliasSet.AliasTarget, EvaluateTargetHealth: true } } : { TTL: 60 };
-  if (target === 'alias') fireEvent.click(toggle('Evaluate target health'));
+  if (target === 'alias') fireEvent.click(healthCheckbox());
   else input('TTL (seconds)', '60', 'spinbutton');
   await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Save' })));
   expectWrite('UPSERT', { ...set, ...changed, ...(check !== '' && { HealthCheckId: check }) });
@@ -850,7 +854,7 @@ it('shows bounded routing and identity errors and accepts the corrected fields',
 it('shows missing alias and primary safeguard errors and accepts a health check without target evaluation', async () => {
   open();
   const { submit } = await controls();
-  fireEvent.click(toggle('Alias'));
+  fireEvent.click(aliasSwitch());
   await choose('Routing policy', 'failover');
   await choose('Failover role', 'PRIMARY');
   input('Record ID', 'primary');
@@ -888,7 +892,7 @@ it.each([
   open(outside(aliasSet));
   const dialog = within(await screen.findByRole('dialog', { name: 'Edit record' }));
   const submit = dialog.getByRole('button', { name: 'Save' });
-  fireEvent.click(toggle('Evaluate target health'));
+  fireEvent.click(healthCheckbox());
   fireEvent.click(submit);
   const alert = dialog.getByRole('alert');
   await waitFor(() => expect(alert).toHaveTextContent(heading));
@@ -896,7 +900,7 @@ it.each([
   if (Code === 'NoSuchHostedZone') expect(alert).toHaveTextContent(zoneId);
   expect(alert.querySelector('mark')).toBeNull();
   expect(dialog.queryByRole('textbox', { name: 'Value' })).toBeNull();
-  expect(toggle('Evaluate target health')).toBeChecked();
+  expect(healthCheckbox()).toBeChecked();
   expect(trigger('Target record')).toHaveTextContent('target.other.test.');
   expect(submit).toBeEnabled();
   await act(async () => fireEvent.click(submit));
@@ -907,7 +911,7 @@ it.each([
 it('blocks submission while an alias target is checked after changing type', async () => {
   open();
   const { submit } = await controls();
-  fireEvent.click(toggle('Alias'));
+  fireEvent.click(aliasSwitch());
   await choose('Target hosted zone', zoneId);
   await choose('Target record', 'target.example.test.');
   let finish!: (answer: object) => void;

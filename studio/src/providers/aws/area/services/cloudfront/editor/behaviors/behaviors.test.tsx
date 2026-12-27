@@ -181,6 +181,18 @@ function mount({ context = 'default', starting, paths, pathValidation, choices =
   return { saved, setTargets: (current: BehaviorTargets) => view.rerender(tree(current)) };
 }
 
+/**
+ * Answers a query for a lone class from the document's class index, with the element `querySelector` would find.
+ * Cloudscape asks the document for its theme class on each render of a Select, and jsdom walks every node when no
+ * element has it, so the cost of many rows grows with the square of their number.
+ */
+function indexClassQueries() {
+  const query = document.querySelector.bind(document);
+  vi.spyOn(document, 'querySelector').mockImplementation((selector: string) =>
+    /^\.[\w-]+$/.test(selector) ? document.getElementsByClassName(selector.slice(1)).item(0) : query(selector),
+  );
+}
+
 function click(name: string) {
   fireEvent.click(screen.getByRole('button', { name }));
 }
@@ -736,7 +748,6 @@ describe('path precedence and targets', () => {
     expect(saved.mock.lastCall?.[0]).toStrictEqual(counted([second, empty]));
   });
 
-  // Bound: each Select renders again in jsdom (width 0), so 74 rows take 43 to 51 s locally; CI needs headroom (#852).
   it('accepts 74 backed rows and prevents a 75th', () => {
     const rows = Array.from({ length: MAX_PATH_BEHAVIORS }, (_, index) => ({ ...CONFIG, PathPattern: `/${index}` }));
     const draft = createPathBehaviorsDraft(counted(rows));
@@ -747,9 +758,10 @@ describe('path precedence and targets', () => {
       counted([...rows, { ...CONFIG, PathPattern: '/extra' }]),
     );
     expect(validatePathBehaviors(tooMany, targets).list).toBe('Use at most 74 path behaviors.');
+    indexClassQueries();
     mount({ context: 'path', paths: counted(rows) });
     expect(screen.getByRole('button', { name: 'Add path behavior' })).toBeDisabled();
-  }, 180_000);
+  });
 
   it('locks the target until an origin or group is entered', () => {
     mount({ choices: behaviorTargets(createOriginsDraft(), createOriginGroupsDraft()) });

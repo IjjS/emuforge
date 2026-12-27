@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: plan
 Issue-Key: studio|aws.top-navigation|language-overlaps-aws
-Issue-Check-Ids:
+Issue-Check-Ids: studio-unit:src/app/frame.test.tsx
 Issue-Commit: c14d046f6240b7b677e8f844965d056d7b27121c
 
 # Keep the AWS link visible beside the language button at 320 pixels
