@@ -1622,25 +1622,39 @@ describe('a failed read', () => {
     });
 
     it.each([
-      ['its own 501', 'u-b', 'Not implemented by the emulator'],
-      ['a refusal beside the 501 of another', 'u-a', 'It broke.'],
-    ])('Retry of the list sends no DescribeUpdate after %s', async (_case, chosen, says) => {
+      ['its own 501', 'u-b', 'Not implemented by the emulator', describing('u-b')],
+      ['a refusal beside the 501 of another', 'u-a', 'It broke.', describing('u-a', 'u-b')],
+    ])('Retry of the list sends no DescribeUpdate after %s', async (_case, chosen, says, sent) => {
       requests.DescribeUpdate.mockImplementation(async ({ updateId }) => {
         throw updateId === 'u-a' ? broken('DescribeUpdate') : refused('DescribeUpdate', 'unimplemented');
       });
+      // The selected update is answered before the list, so the updates asked for do not depend on which came first.
+      const list = hold(requests.ListUpdates);
       await renderPage(chosen);
       const detail = await updateDetail(chosen);
-      await waitFor(() => expect(statusesIn(detail)).not.toEqual(['Loading update']));
-      await waitFor(() => expect(screen.queryByRole('button', { name: /^Retry update/ })).not.toBeInTheDocument());
+      await waitFor(() => expect(detail).toHaveTextContent(says));
+      await list.answer({ updateIds: IDS });
+      await findRow('Update u-a');
+      const expectStopped = () => {
+        expect(detail).toHaveTextContent(says);
+        expect(detail).toHaveTextContent(notImplemented('DescribeUpdate'));
+        expect(createWrapper(detail).findAllButtons()).toEqual([]);
+        expect(
+          listOf('updates')
+            .findRows()
+            .flatMap((row) => row.findAllButtons()),
+        ).toEqual([]);
+        expect(inputs('DescribeUpdate')).toEqual(sent);
+      };
+      await waitFor(expectStopped);
+
       requests.ListUpdates.mockRejectedValueOnce(broken('ListUpdates'));
       press('Refresh updates');
       await waitFor(() => expect(emptyTextOf('updates')).toHaveTextContent('ListUpdates failed.'));
-      const sent = requests.DescribeUpdate.mock.calls.length;
+      expectStopped();
       fireEvent.click(listRetry());
       await findRow('Update u-a');
-      expect(detail).toHaveTextContent(says);
-      expect(detail).toHaveTextContent('501 Not Implemented for DescribeUpdate');
-      expect(requests.DescribeUpdate).toHaveBeenCalledTimes(sent);
+      expectStopped();
     });
   });
 });
