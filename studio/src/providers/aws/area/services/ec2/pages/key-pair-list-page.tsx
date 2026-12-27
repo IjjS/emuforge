@@ -27,6 +27,7 @@ import { CREATE_KEY_PAIR_PATH, KEY_PAIRS_TITLE, KEY_PAIRS_WORD, NONE } from '../
 import { KEY_PAIR_OPERATIONS, type KeyPair } from '../key-pair-api';
 import { useDeleteKeyPair, useKeyPairListing } from '../key-pair-queries';
 import { EC2_KEYS } from '../queries';
+import { useResourceTagFocus } from '../resource-tag-focus';
 import { useResourceTagWrites } from '../resource-tag-queries';
 
 // The key pairs, S8 (issue 553, design task 5): every key pair of one `DescribeKeyPairs`, which answers all of them
@@ -147,6 +148,10 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
   useEffect(() => {
     if (selection !== undefined) tagsHeading.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, [selection]);
+
+  // The page's title is there whatever the list's reading is.
+  const title = useRef<HTMLSpanElement>(null);
+  const holdTagButton = useResourceTagFocus(tagWrites.action, title);
 
   const handleRetry = useCallback(() => {
     refresh();
@@ -336,7 +341,9 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
               </SpaceBetween>
             }
           >
-            {KEY_PAIRS_TITLE}
+            <span ref={title} tabIndex={-1}>
+              {KEY_PAIRS_TITLE}
+            </span>
           </Header>
         }
         pagination={
@@ -358,6 +365,8 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
       />
       {selected !== undefined && (
         <ResourceTagTable
+          // Its buttons are this key pair's alone, so none that opened a dialog becomes another key pair's.
+          key={JSON.stringify([selected.name, selected.id])}
           tags={selected.tags ?? []}
           target={selected.id === undefined ? NO_ID : { id: selected.id, name: selected.name }}
           description={
@@ -368,6 +377,7 @@ export function KeyPairListPage({ connection }: ScreenPageProps) {
           }
           headingRef={tagsHeading}
           writes={tagWrites}
+          holdButton={holdTagButton}
         />
       )}
       <ResourceTagDialog

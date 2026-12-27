@@ -42,6 +42,7 @@ import { revokeOperation, type RuleToDelete, type SecurityGroup, type SecurityGr
 import { DEFAULT_GROUP_NAME, directionText, peerText, portRangeText, protocolText } from '../group-format';
 import { useDeleteRule, useRuleListing, useSecurityGroup } from '../group-queries';
 import { EC2_KEYS } from '../queries';
+import { useResourceTagFocus } from '../resource-tag-focus';
 import { useResourceTagWrites } from '../resource-tag-queries';
 import { isEditable, MISSING_DETAILS, sharesFields, type EditableRule } from '../rule-form';
 import { useRuleEdit } from '../rule-queries';
@@ -454,6 +455,7 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
     }
     wasOpen.current = editorOpen;
   }, [editorOpen]);
+  const holdTagButton = useResourceTagFocus(tagWrites.action, title);
 
   let details;
   if (outage !== undefined) {
@@ -551,7 +553,12 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
             />
           )}
           {outage === undefined && group !== undefined && (
-            <ResourceTagTable tags={group.tags ?? []} target={{ id: group.id, name }} writes={tagWrites} />
+            <ResourceTagTable
+              tags={group.tags ?? []}
+              target={{ id: group.id, name }}
+              writes={tagWrites}
+              holdButton={holdTagButton}
+            />
           )}
         </SpaceBetween>
       </ContentLayout>

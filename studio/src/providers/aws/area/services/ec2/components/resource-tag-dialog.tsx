@@ -7,7 +7,7 @@ import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Textarea from '@cloudscape-design/components/textarea';
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
 import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
@@ -22,6 +22,7 @@ import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import type { Tag } from '../../../lib/ec2-client';
+import { tagActionKey } from '../resource-tag-focus';
 import type { ResourceTagWrites, TagAction } from '../resource-tag-queries';
 import { unavailableRead } from './ec2-read-unavailable';
 import { volumeOutage } from './volume-outage';
@@ -92,6 +93,26 @@ function useBlocked({ word, tags, gone, failure, onRetry }: TagResource, connect
   return undefined;
 }
 
+/**
+ * A dialog's title, which takes focus when the control that had it went away or was disabled: it is always there and
+ * has nothing to press by mistake, and from the page's body Esc would not reach the dialog. A control that still works
+ * keeps focus. The effect is the dialog's own, so it runs after those of what the dialog holds.
+ */
+function useFocusableTitle(title: string): ReactNode {
+  const element = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (active === null || active === document.body || active.matches('[role="dialog"] :disabled')) {
+      element.current?.focus();
+    }
+  });
+  return (
+    <span ref={element} tabIndex={-1}>
+      {title}
+    </span>
+  );
+}
+
 function Refusal({ item }: { item: FlashItem | undefined }) {
   if (item === undefined) return null;
   return (
@@ -127,7 +148,7 @@ function TagFields({ writes, resource, connection, action }: DialogProps & { act
   if (key === '') keyError = 'Enter a key.';
   else if (edited === undefined && held !== undefined) keyError = 'This key already exists.';
   const canSave = blocked === undefined && (edited === undefined || value !== stored);
-  const label = edited === undefined ? 'Add tag' : 'Edit tag';
+  const title = useFocusableTitle(edited === undefined ? 'Add tag' : 'Edit tag');
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -151,7 +172,7 @@ function TagFields({ writes, resource, connection, action }: DialogProps & { act
   return (
     <AreaModal
       visible
-      header={label}
+      header={title}
       closeAriaLabel="Close"
       onDismiss={writes.close}
       footer={
@@ -160,7 +181,14 @@ function TagFields({ writes, resource, connection, action }: DialogProps & { act
             <Button variant="link" disabled={pending} onClick={writes.close}>
               Cancel
             </Button>
-            <Button variant="primary" form={formId} loading={pending} loadingText="Saving tag" disabled={!canSave}>
+            <Button
+              variant="primary"
+              form={formId}
+              loading={pending}
+              loadingText="Saving tag"
+              // While it saves, `loading` alone keeps it from being pressed, and keeps focus on it.
+              disabled={!canSave && !pending}
+            >
               Save tag
             </Button>
           </SpaceBetween>
@@ -206,10 +234,11 @@ function TagFields({ writes, resource, connection, action }: DialogProps & { act
 
 function DeleteTag({ writes, resource, connection, action, tag }: DialogProps & { action: TagAction; tag: Tag }) {
   const { target } = action;
+  const title = useFocusableTitle('Delete tag');
   return (
     <ConfirmNameDialog
       visible
-      header="Delete tag"
+      header={title}
       body={
         <>
           Delete tag <ValueText kind="name" value={tag.key} /> from <ValueText kind="name" value={target.id} />?
@@ -243,7 +272,7 @@ function DeleteTag({ writes, resource, connection, action, tag }: DialogProps & 
 export function ResourceTagDialog(props: DialogProps) {
   const { action } = props.writes;
   if (action === undefined) return null;
-  const key = JSON.stringify([action.kind, action.target.id, action.kind === 'add' ? '' : action.tag.key]);
+  const key = tagActionKey(action);
   return action.kind === 'delete' ? (
     <DeleteTag key={key} {...props} action={action} tag={action.tag} />
   ) : (
