@@ -51,7 +51,7 @@ function Holder({ children }: { children: ReactNode }) {
 }
 
 /** The page the dialog is opened from. */
-const PAGE_PATH = `/aws/iam/policies/details/${encodeURIComponent(ARN)}`;
+const PAGE_PATH = `/aws/iam/policies/details?arn=${encodeURIComponent(ARN)}`;
 
 function open() {
   const dialog = (
@@ -298,7 +298,7 @@ describe('"Edit" of a policy', () => {
         expect(button, attempt).toHaveFocus();
         expect(text, attempt).toHaveValue(TRAILING_COMMA);
         expect(router.state.location, attempt).toEqual(location);
-        expect(router.state.location.pathname, attempt).toBe(PAGE_PATH);
+        expect(`${router.state.location.pathname}${router.state.location.search}`, attempt).toBe(PAGE_PATH);
       }
     });
 
