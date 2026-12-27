@@ -140,7 +140,7 @@ function click(name: string) {
 }
 
 function scanToggle() {
-  return screen.getByRole('checkbox', { name: 'Scan on push' });
+  return screen.getByRole('switch', { name: 'Scan on push' });
 }
 
 function filterField() {
@@ -463,7 +463,7 @@ it('replaces the form and save failure when the reread finds no repository', asy
 
   expect(await screen.findByRole('heading', { name: 'Repository not found' })).toBeInTheDocument();
   expect(describe).toHaveBeenCalledTimes(2);
-  expect(screen.queryByRole('checkbox', { name: 'Scan on push' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('switch', { name: 'Scan on push' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();

@@ -302,6 +302,7 @@ function fill(name: string, value: string) {
   fireEvent.change(screen.getByRole('textbox', { name }), { target: { value } });
 }
 const check = (name: RegExp) => fireEvent.click(screen.getByRole('checkbox', { name }));
+const togglePlacement = () => fireEvent.click(screen.getByRole('switch', { name: /^Place the control plane/ }));
 
 const SETTINGS = 'Access, logs, protection and remote networks';
 const COMPUTE = 'Compute and control plane components';
@@ -358,7 +359,7 @@ describe('a new cluster', () => {
     press('Add node pool');
     press('Add node network');
     type('Terminated pod threshold', '1.5');
-    check(/^Place the control plane/);
+    togglePlacement();
     press('Add tag');
     press('Create cluster');
 
@@ -416,7 +417,7 @@ describe('a new cluster', () => {
     type('Terminated pod threshold', '500');
     type('Autoscaler sync period', '30s');
 
-    check(/^Place the control plane/);
+    togglePlacement();
     await choose('Outpost', OUTPOST);
     await choose('Control plane instance type', 'm5.large');
     await choose('Control plane placement group', 'racks');
@@ -570,7 +571,7 @@ describe('the optional groups of a new cluster', () => {
     ['a remote network', SETTINGS, () => press('Add pod network'), () => press('Remove pod network 1')],
     ['a compute setting', COMPUTE, () => pick('Auto Mode', 'off'), () => pick('Auto Mode', EMULATOR_DEFAULT.value)],
     ['a control plane setting', COMPUTE, () => type('Event TTL', '2h'), () => type('Event TTL', '')],
-    ['a placement', LABELS, () => check(/^Place the control plane/), () => check(/^Place the control plane/)],
+    ['a placement', LABELS, togglePlacement, togglePlacement],
     ['a tag', LABELS, () => press('Add tag'), () => press('Remove tag 1')],
   ])('stay open while they hold %s, and can close once it is taken back', async (_, name, change, takeBack) => {
     open(CREATE_CLUSTER_PATH);
@@ -632,7 +633,7 @@ describe('Cancel', () => {
     ['remote network row', () => press('Add pod network')],
     ['compute', () => pick('Auto Mode', 'off')],
     ['control plane', () => type('Event TTL', '2h')],
-    ['placement', () => check(/^Place the control plane/)],
+    ['placement', togglePlacement],
     ['encryption', () => choose('KMS key', KEY)],
     ['tag row', () => press('Add tag')],
   ])('asks before it discards a change of the %s', async (_section, change) => {
@@ -1059,9 +1060,9 @@ describe('a choice that could not be read', () => {
     ['DescribeVpcs', 'VPC', 'vpc-a', () => undefined],
     ['DescribeSubnets', 'Subnets', 'subnet-1', () => choose('VPC', 'vpc-a')],
     ['DescribeSecurityGroups', 'Security groups', 'sg-1', () => choose('VPC', 'vpc-a')],
-    ['ListOutposts', 'Outpost', OUTPOST, () => check(/^Place the control plane/)],
-    ['DescribeInstanceTypes', 'Control plane instance type', 'm5.large', () => check(/^Place the control plane/)],
-    ['DescribePlacementGroups', 'Control plane placement group', 'racks', () => check(/^Place the control plane/)],
+    ['ListOutposts', 'Outpost', OUTPOST, togglePlacement],
+    ['DescribeInstanceTypes', 'Control plane instance type', 'm5.large', togglePlacement],
+    ['DescribePlacementGroups', 'Control plane placement group', 'racks', togglePlacement],
     ['ListKeys', 'KMS key', KEY, () => undefined],
   ])('%s fails in its own field, and Retry reads it again', async (operation, label, value, prepare) => {
     open(CREATE_CLUSTER_PATH);
