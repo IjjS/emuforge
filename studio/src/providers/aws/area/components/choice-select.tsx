@@ -160,7 +160,10 @@ export function useChoiceField<T>(
   const choices = usePagedChoices(source, opened && lockedBy === undefined, text);
 
   const readsOnOpen = source.readAgainOnOpen === true;
+  // What "Load more" gave the focus to, until the choices it asked for are rendered or the list closes.
+  const awaitingChoices = useRef<HTMLElement>(null);
   const handleExpansion = useEffectEvent((expanded: boolean) => {
+    if (!expanded) awaitingChoices.current = null;
     if (readsOnOpen) {
       if (expanded) {
         setOpened(true);
@@ -205,9 +208,22 @@ export function useChoiceField<T>(
       field?.querySelector<HTMLElement>('[role="listbox"]');
     target?.focus({ preventScroll: true });
     scrollToNearest(target);
+    awaitingChoices.current = target ?? null;
     choices.loadMore();
   };
   const items = choices.choices ?? [];
+
+  // A list above its field grows upward as the further choices are rendered, which can take the filter under Studio's bar
+  // again. It is brought back once, only while the same opening still has the focus there; the focus itself is not moved.
+  // A failed page adds no choices: its "Retry" is waited for.
+  const rendered = !choices.loading && choices.failure === undefined;
+  useEffect(() => {
+    if (!rendered) return;
+    const target = awaitingChoices.current;
+    awaitingChoices.current = null;
+    if (target !== null && target === target.ownerDocument.activeElement) scrollToNearest(target);
+  }, [rendered, items.length]);
+
   const suppliedOptions = [...(fixedOption === undefined ? [] : [fixedOption]), ...items.map(source.optionOf)];
   // The local filter sees the original label so it can find a pasted name without displaying it twice.
   const available = (

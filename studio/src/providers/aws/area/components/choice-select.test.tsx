@@ -809,6 +809,31 @@ describe('the open list and the page', () => {
     expect(button?.getElement()).toHaveTextContent('Load more');
     button?.click();
   };
+  /** A first page of one choice, then a further page that waits for the case's answer. */
+  const holdSecondPage = () => {
+    let answer: (page: TokenPage<Thing>) => void = () => undefined;
+    let refuse: (error: Error) => void = () => undefined;
+    read.mockResolvedValueOnce({ items: [thing('a')], next: 'tok-1' }).mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          answer = resolve;
+          refuse = reject;
+        }),
+    );
+    return {
+      answer: (page: TokenPage<Thing>) => act(() => answer(page)),
+      refuse: () => act(() => refuse(new RequestError({ kind: 'other', operation: 'ListThings', code: 'Broken' }))),
+    };
+  };
+  /** The filter's scrolls into view, each with the choices rendered as it ran. jsdom has no `scrollIntoView`. */
+  const watchScrolls = () => {
+    const listed: string[][] = [];
+    const scrollIntoView = vi.fn(() => {
+      listed.push(shown());
+    });
+    filter().scrollIntoView = scrollIntoView;
+    return { scrollIntoView, listed };
+  };
   const resize = (height: number) => {
     vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(height);
     fireEvent(window, new Event('resize'));
@@ -842,23 +867,94 @@ describe('the open list and the page', () => {
         await user.keyboard('{Enter}');
       },
     ],
-  ])('"Load more" by %s gives the filter the focus, then brings it into view by the shortest way', async (_, press) => {
-    read.mockResolvedValueOnce({ items: [thing('a')], next: 'tok-1' }).mockResolvedValueOnce({ items: [thing('b')] });
+  ])(
+    '"Load more" by %s gives the filter the focus once and brings it into view, again once the choices are rendered',
+    async (_, press) => {
+      const { answer } = holdSecondPage();
+      open();
+      select().openDropdown();
+      await waitFor(() => expectOptions({ a: 'a' }));
+      const focus = vi.spyOn(filter(), 'focus');
+      const { scrollIntoView, listed } = watchScrolls();
+      await press();
+      await waitFor(() => expect(statusText()).toBe('Loading things'));
+      expect(filter()).toHaveFocus();
+      expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+      expect(scrollIntoView.mock.calls).toEqual([[{ block: 'nearest' }]]);
+      expect(focus.mock.invocationCallOrder[0]).toBeLessThan(scrollIntoView.mock.invocationCallOrder[0] ?? 0);
+
+      answer({ items: [thing('b')], next: 'tok-2' });
+      await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+      expect(scrollIntoView.mock.calls).toEqual([[{ block: 'nearest' }], [{ block: 'nearest' }]]);
+      expect(listed).toEqual([['a'], ['a', 'b']]);
+      expect(filter()).toHaveFocus();
+      expect(focus).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('a failed further page → the filter is brought into view again only once "Retry" has added the choices', async () => {
+    const { refuse } = holdSecondPage();
     open();
     select().openDropdown();
     await waitFor(() => expectOptions({ a: 'a' }));
-    const focus = vi.spyOn(filter(), 'focus');
-    // jsdom has no layout and no `scrollIntoView`.
-    const scrollIntoView = vi.fn();
-    filter().scrollIntoView = scrollIntoView;
-    await press();
-    expect(filter()).toHaveFocus();
-    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
-    expect(scrollIntoView.mock.calls).toEqual([[{ block: 'nearest' }]]);
-    expect(focus.mock.invocationCallOrder[0]).toBeLessThan(scrollIntoView.mock.invocationCallOrder[0] ?? 0);
+    const { listed } = watchScrolls();
+    loadMore();
+    await waitFor(() => expect(statusText()).toBe('Loading things'));
+    refuse();
+    await waitFor(() => expect(select().findErrorRecoveryButton()).not.toBeNull());
+    expect(listed).toEqual([['a']]);
+
+    read.mockResolvedValueOnce({ items: [thing('b')] });
+    select().findErrorRecoveryButton()?.click();
     await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
     expect(filter()).toHaveFocus();
-    expect(focus).toHaveBeenCalledTimes(1);
+    expect(listed).toEqual([['a'], ['a', 'b']]);
+  });
+
+  it.each([
+    ['closed', false],
+    ['closed and opened again', true],
+  ])('%s while the further page is read → its choices neither scroll the page nor move the focus', async (_, again) => {
+    const { answer } = holdSecondPage();
+    open();
+    select().openDropdown();
+    await waitFor(() => expectOptions({ a: 'a' }));
+    const { scrollIntoView } = watchScrolls();
+    loadMore();
+    await waitFor(() => expect(statusText()).toBe('Loading things'));
+    // Escape, which Cloudscape reads by its code number.
+    select().findFilteringInput()?.findNativeInput().keydown(27);
+    const trigger = select().findTrigger().getElement();
+    // Awaited so that the field's own observer of the trigger has seen the closing before the next opening.
+    await act(() => Promise.resolve());
+    expect(select().findDropdown().findOpenDropdown()).toBeNull();
+    if (again) select().openDropdown();
+    const holder = again ? filter() : trigger;
+    expect(holder).toHaveFocus();
+
+    answer({ items: [thing('b')] });
+    await waitFor(() => expect(screen.getByTestId('reads-in-flight')).toHaveTextContent('0'));
+    expect(holder).toHaveFocus();
+    if (!again) select().openDropdown();
+    expect(shown()).toEqual(['a', 'b']);
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it('the focus moved out of the field while the further page is read → it stays there and nothing scrolls', async () => {
+    const { answer } = holdSecondPage();
+    open();
+    render(<button type="button">Elsewhere</button>);
+    select().openDropdown();
+    await waitFor(() => expectOptions({ a: 'a' }));
+    const { scrollIntoView } = watchScrolls();
+    loadMore();
+    await waitFor(() => expect(statusText()).toBe('Loading things'));
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+    act(() => elsewhere.focus());
+
+    answer({ items: [thing('b')] });
+    await waitFor(() => expect(screen.getByTestId('reads-in-flight')).toHaveTextContent('0'));
+    expect(elsewhere).toHaveFocus();
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
