@@ -20,7 +20,13 @@ import { noQueuesText, queueChoices, type QueueItem } from '../../../components/
 import { queuePath } from '../../../components/resource-paths';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
-import { OPERATIONS, type Subscription, type SubscriptionSetting, type SubscriptionSettingsAttributes } from '../api';
+import {
+  OPERATIONS,
+  usesFifoDeadLetterQueue,
+  type Subscription,
+  type SubscriptionSetting,
+  type SubscriptionSettingsAttributes,
+} from '../api';
 import {
   DEAD_LETTER_LABEL,
   deadLetterArnOf,
@@ -355,10 +361,9 @@ function DeadLetterEditor({
   onSaved,
 }: DeadLetterEditorProps) {
   const [failed, setFailed] = useState(false);
-  // An SQS subscription takes a dead-letter queue of its own queue's kind, any other one of the topic's. The list leaves
-  // out the subscription's own queue, and nothing is read before the topic's kind is known.
+  // The list leaves out the subscription's own queue, and nothing is read before the topic's kind is known.
   const sqsEndpoint = subscription.protocol === 'sqs';
-  const fifo = sqsEndpoint ? subscription.endpoint.endsWith('.fifo') : topicFifo === true;
+  const fifo = usesFifoDeadLetterQueue(subscription, topicFifo === true);
   const kind = fifo ? 'fifo' : 'standard';
   const choice = useStartedChoice<QueueItem>(
     queueChoices(topicFifo === undefined ? undefined : connection.engineOrigin, {
