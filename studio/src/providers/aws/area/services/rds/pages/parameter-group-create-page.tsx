@@ -9,6 +9,7 @@ import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ParameterGroupForm } from '../components/parameter-group-form';
+import { ParameterGroupFlashLink } from '../components/parameter-group-link';
 import { acceptedNote } from '../db-snapshot-accepted';
 import { PARAMETER_GROUP_OPERATIONS, type NewParameterGroup, type ParameterGroupKind } from '../parameter-group-api';
 import { PARAMETER_GROUP_WORDS } from '../parameter-group-kinds';
@@ -18,7 +19,7 @@ interface CreatePageProps {
   connection: AreaConnection;
 }
 
-/** "Create" of `kind`: a created group leads back to its list, by the name the emulator gave it. */
+/** "Create" of `kind`: a created group leads back to its list, whose flash links to it by the name the emulator gave it. */
 function ParameterGroupCreatePage({ kind, connection }: CreatePageProps & { kind: ParameterGroupKind }) {
   const { one, many, createTitle, purpose, listPath } = PARAMETER_GROUP_WORDS[kind];
   const operation = PARAMETER_GROUP_OPERATIONS[kind].create;
@@ -43,7 +44,16 @@ function ParameterGroupCreatePage({ kind, connection }: CreatePageProps & { kind
       if (signal.aborted) return;
       flash.handOver(
         listPath,
-        [{ type: 'success', content: `${one} ${nameIdentity(name)} created.` }],
+        [
+          {
+            type: 'success',
+            content: (
+              <>
+                {one} <ParameterGroupFlashLink kind={kind} name={name} /> created.
+              </>
+            ),
+          },
+        ],
         acceptedNote(operation),
       );
     } catch (error) {

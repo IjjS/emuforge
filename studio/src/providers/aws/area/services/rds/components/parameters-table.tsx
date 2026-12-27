@@ -62,6 +62,8 @@ const columns: TableProps.ColumnDefinition<GroupParameter>[] = [
     cell: ({ name }) => <NameText name={name} />,
   },
   { id: 'value', header: 'Value', minWidth: '24ch', cell: ({ value }) => <ParameterValue value={value} /> },
+  { id: 'method', header: 'Apply method', minWidth: '19ch', cell: ({ applyMethod }) => fixed(applyMethod) },
+  { id: 'source', header: 'Source', minWidth: '18ch', cell: ({ source }) => fixed(source) },
   {
     id: 'allowed',
     header: 'Allowed values',
@@ -70,8 +72,6 @@ const columns: TableProps.ColumnDefinition<GroupParameter>[] = [
   },
   { id: 'data-type', header: 'Data type', minWidth: '13ch', cell: ({ dataType }) => fixed(dataType) },
   { id: 'apply-type', header: 'Apply type', minWidth: '13ch', cell: ({ applyType }) => fixed(applyType) },
-  { id: 'method', header: 'Apply method', minWidth: '19ch', cell: ({ applyMethod }) => fixed(applyMethod) },
-  { id: 'source', header: 'Source', minWidth: '18ch', cell: ({ source }) => fixed(source) },
   { id: 'modifiable', header: 'Modifiable', minWidth: '13ch', cell: (parameter) => fixed(modifiableText(parameter)) },
   {
     id: 'description',

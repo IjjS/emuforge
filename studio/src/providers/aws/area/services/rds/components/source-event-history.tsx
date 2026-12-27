@@ -20,18 +20,19 @@ import { useSourceEvents } from '../source-event-queries';
 
 const LOAD_FAILED = 'Could not load events.';
 
+// Date and Message fit the table's box together at 390 wide, each wrapping at its spaces; Categories follows them.
 const columns: TableProps.ColumnDefinition<SourceEvent>[] = [
   {
     id: 'date',
     header: 'Date',
-    minWidth: '26ch',
+    minWidth: '16ch',
     cell: ({ date }) => <ValueText kind="fixed" value={creationDateText(date)} />,
   },
   {
     id: 'message',
     header: 'Message',
     isRowHeader: true,
-    minWidth: '32ch',
+    minWidth: '22ch',
     cell: ({ message }) => <ValueText kind="text" value={message} none={NONE} />,
   },
   {
