@@ -126,6 +126,7 @@ async function rules(ctx: Ctx, studio: StudioCode, next: boolean) {
   for (let i = 0; i < size + 3; i++) {
     await authorize(ctx, port, group, {
       ...inbound,
+      egress: i % 2 === 1,
       peer,
       fromPort: 0,
       toPort: i,
