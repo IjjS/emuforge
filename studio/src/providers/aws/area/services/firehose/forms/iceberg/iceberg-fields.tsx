@@ -2,6 +2,7 @@ import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import type { ReactNode } from 'react';
 
+import { optional } from '../../../../components/choice-select';
 import { catalogArnChoices } from '../../choices/catalog/glue';
 import { warehouseBucketChoices } from '../../choices/common/sources';
 import { partOf, type GroupProps } from '../common/contract';
@@ -16,10 +17,12 @@ import { S3Fields } from '../common/s3-fields';
 import { WAREHOUSE_GUIDANCE, withCatalog, withTableCreation, type IcebergDraft } from './iceberg';
 import { TablesFields } from './table-fields';
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
   return (
     <SpaceBetween size="m">
-      <Header variant="h3">{title}</Header>
+      <Header variant="h3" {...optional({ description })}>
+        {title}
+      </Header>
       {children}
     </SpaceBetween>
   );
@@ -40,13 +43,14 @@ export function IcebergFields({ path, start, draft, onChange }: GroupProps<Icebe
         <RoleField
           path={`${path}.RoleARN`}
           label="Destination role"
+          description="The role for calling Glue and writing to the Iceberg tables."
           start={start.RoleARN}
           value={draft.RoleARN}
           onChange={(RoleARN) => onChange((latest) => ({ ...latest, RoleARN }))}
         />
         <HeldField
           path={`${catalog}.CatalogARN`}
-          label="Glue catalog"
+          label="Glue catalog - optional"
           things="catalogs"
           constraint="Without a catalog, databases are read from the default one."
           source={catalogArnChoices(connection.engineOrigin)}
@@ -57,7 +61,7 @@ export function IcebergFields({ path, start, draft, onChange }: GroupProps<Icebe
         />
         <HeldField
           path={`${catalog}.WarehouseLocation`}
-          label="Warehouse bucket"
+          label="Warehouse bucket - optional"
           things="buckets"
           source={warehouseBucketChoices(connection.engineOrigin)}
           start={start.CatalogConfiguration.WarehouseLocation.bucket}
@@ -76,7 +80,7 @@ export function IcebergFields({ path, start, draft, onChange }: GroupProps<Icebe
       <Section title="Tables">
         <BooleanField
           path={`${path}.AppendOnly`}
-          label="Append only"
+          label="Append only - optional"
           on="Asks for inserts alone, without updates and deletes."
           off="Asks for inserts, updates and deletes."
           start={start.AppendOnly}
@@ -85,7 +89,7 @@ export function IcebergFields({ path, start, draft, onChange }: GroupProps<Icebe
         />
         <BooleanField
           path={`${path}.SchemaEvolutionConfiguration.Enabled`}
-          label="Schema evolution"
+          label="Schema evolution - optional"
           on="Asks for table schemas to change with the records."
           off="Asks for table schemas to stay as they are."
           start={start.SchemaEvolutionConfiguration.Enabled}
@@ -94,7 +98,7 @@ export function IcebergFields({ path, start, draft, onChange }: GroupProps<Icebe
         />
         <BooleanField
           path={`${path}.TableCreationConfiguration.Enabled`}
-          label="Table creation"
+          label="Table creation - optional"
           on="Asks for missing tables to be created, and lets you name a new one below."
           off="Asks for existing tables alone."
           start={start.TableCreationConfiguration.Enabled}
@@ -121,7 +125,10 @@ export function IcebergFields({ path, start, draft, onChange }: GroupProps<Icebe
           />
         </OptionalSection>
       </Section>
-      <Section title="S3 location">
+      <Section
+        title="S3 location"
+        description="The bucket for records that fail delivery to the tables. Its IAM role is for writing to this bucket."
+      >
         <S3Fields
           path={`${path}.S3Configuration`}
           title="S3 location"
@@ -130,35 +137,37 @@ export function IcebergFields({ path, start, draft, onChange }: GroupProps<Icebe
           onChange={partOf(onChange, 'S3Configuration')}
         />
       </Section>
-      <OptionalSection
-        header="Delivery buffering, retry and logging - optional"
-        paths={delivery}
-        defaultExpanded={start.RoleARN !== undefined}
-      >
-        <div role="group" aria-label="Delivery">
-          <SpaceBetween size="m">
-            <BufferingFields
-              path={`${path}.BufferingHints`}
-              start={start.BufferingHints}
-              draft={draft.BufferingHints}
-              onChange={partOf(onChange, 'BufferingHints')}
-              limits={BUFFERING_LIMITS.iceberg}
-            />
-            <RetryFields
-              path={`${path}.RetryOptions`}
-              start={start.RetryOptions}
-              draft={draft.RetryOptions}
-              onChange={partOf(onChange, 'RetryOptions')}
-            />
-            <LoggingFields
-              path={`${path}.CloudWatchLoggingOptions`}
-              start={start.CloudWatchLoggingOptions}
-              draft={draft.CloudWatchLoggingOptions}
-              onChange={partOf(onChange, 'CloudWatchLoggingOptions')}
-            />
-          </SpaceBetween>
-        </div>
-      </OptionalSection>
+      <Section title="Delivery to Iceberg" description="These settings are apart from those of the S3 location.">
+        <OptionalSection
+          header="Delivery buffering, retry and logging - optional"
+          paths={delivery}
+          defaultExpanded={start.RoleARN !== undefined}
+        >
+          <div role="group" aria-label="Delivery">
+            <SpaceBetween size="m">
+              <BufferingFields
+                path={`${path}.BufferingHints`}
+                start={start.BufferingHints}
+                draft={draft.BufferingHints}
+                onChange={partOf(onChange, 'BufferingHints')}
+                limits={BUFFERING_LIMITS.iceberg}
+              />
+              <RetryFields
+                path={`${path}.RetryOptions`}
+                start={start.RetryOptions}
+                draft={draft.RetryOptions}
+                onChange={partOf(onChange, 'RetryOptions')}
+              />
+              <LoggingFields
+                path={`${path}.CloudWatchLoggingOptions`}
+                start={start.CloudWatchLoggingOptions}
+                draft={draft.CloudWatchLoggingOptions}
+                onChange={partOf(onChange, 'CloudWatchLoggingOptions')}
+              />
+            </SpaceBetween>
+          </div>
+        </OptionalSection>
+      </Section>
     </SpaceBetween>
   );
 }
