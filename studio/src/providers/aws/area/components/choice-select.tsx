@@ -14,7 +14,9 @@ import {
   choiceInSight,
   choicesCrowded,
   clearOfBars,
+  followOptions,
   ignoreRelease,
+  keepHighlighted,
   listInSight,
   makeRoomBelow,
   releasePageEnd,
@@ -127,9 +129,10 @@ function LocalFilterText({ text, onChange }: { text: string; onChange: (text: st
 /**
  * The words and "Retry" of a failed page at the end of a list with little room. Cloudscape's own error status takes a
  * string and shows all of it at once, in which a long reason can leave no room for the choices kept above it. Here words
- * too long for their box scroll in it, by the keyboard too, and "Retry" stands below it, always in sight.
+ * too long for their box scroll in it, by the keyboard too, and "Retry" stands below it, always in sight. `onPlaced`
+ * runs before each height it takes is painted.
  */
-function SmallFailure({ words, onRetry }: { words: string; onRetry: () => void }) {
+function SmallFailure({ words, onRetry, onPlaced }: { words: string; onRetry: () => void; onPlaced: () => void }) {
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
   const [scrolls, setScrolls] = useState(false);
@@ -142,6 +145,10 @@ function SmallFailure({ words, onRetry }: { words: string; onRetry: () => void }
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
   }, [words]);
+  const placed = useEffectEvent(onPlaced);
+  useLayoutEffect(() => {
+    placed();
+  }, [words, scrolls]);
   const retry = (
     <Link fontSize="body-s" onFollow={onRetry}>
       Retry
@@ -278,21 +285,36 @@ export function useChoiceField<T>(
     // choice any more, closes to its field, to be opened again with the room there is now. It is looked at once the page
     // has its new layout.
     let frame = 0;
+    // The page may take its layout for the new width only after the list has closed, which moves the field again: it is
+    // brought back into view then, unless the developer has done anything since.
+    let settling = false;
+    for (const name of ['wheel', 'touchmove', 'pointerdown', 'keydown']) {
+      window.addEventListener(name, () => (settling = false), { signal, capture: true, passive: true });
+    }
+    const settle = () => {
+      if (settling && trigger === trigger.ownerDocument.activeElement) clearOfBars(field, trigger);
+      settling = false;
+    };
     const closeOutOfSight = () => {
       if (trigger.getAttribute('aria-expanded') !== 'true') return;
       if (listInSight(field) && choiceInSight(field)) return;
       // Cloudscape closes the list as its field takes the focus.
       trigger.focus({ preventScroll: true });
+      settling = true;
     };
     const handleResize = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         closeOutOfSight();
         // The frame's own bars follow the window's width in the render after the resize.
-        frame = requestAnimationFrame(closeOutOfSight);
+        frame = requestAnimationFrame(() => {
+          closeOutOfSight();
+          frame = requestAnimationFrame(settle);
+        });
       });
     };
     window.addEventListener('resize', handleResize, { signal });
+    followOptions(field, signal);
     return () => {
       observer.disconnect();
       listeners.abort();
@@ -363,10 +385,18 @@ export function useChoiceField<T>(
       : `The ${things} could not be loaded: ${failureWords(choices.failure, connection, things)}`;
   // The failure leaves room for the choices it stands under; with none to keep, Cloudscape's own status says it.
   const smallFailure = (tight || crowding === choices.failure) && statusType === 'error' && options.length > 0;
+  // A refused further page takes room from the choices, which can hide the highlighted one while a key still chooses it.
+  const keepChoiceInSight = () => {
+    const target = awaitingChoices.current?.target;
+    if (fieldRef.current === null || target === undefined || target !== target.ownerDocument.activeElement) return;
+    keepHighlighted(fieldRef.current);
+  };
+  const keepAfterFailure = useEffectEvent(keepChoiceInSight);
   // Cloudscape's status is tried first where the window has room, and measured before it is painted.
   useLayoutEffect(() => {
     if (choices.failure === undefined || smallFailure || fieldRef.current === null) return;
     if (choicesCrowded(fieldRef.current)) setCrowding(choices.failure);
+    else keepAfterFailure();
   }, [choices.failure, smallFailure]);
   // A local filter narrows the choices read here, so its text is the field's own, not the text read for.
   const typed = filtering === 'local' ? text : choices.text;
@@ -424,7 +454,9 @@ export function useChoiceField<T>(
         return (
           <>
             {syncText && <LocalFilterText text={filterText} onChange={setText} />}
-            {smallFailure && <SmallFailure words={failureText} onRetry={() => readOn(choices.retry)} />}
+            {smallFailure && (
+              <SmallFailure words={failureText} onRetry={() => readOn(choices.retry)} onPlaced={keepChoiceInSight} />
+            )}
             {more && (
               <Box padding={{ vertical: tight ? 'xxs' : 'xs', horizontal: 's' }}>
                 <Button variant="inline-link" formAction="none" onClick={() => readOn(choices.loadMore)}>

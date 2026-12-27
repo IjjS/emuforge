@@ -151,6 +151,56 @@ export function listInSight(field: HTMLElement): boolean {
   return top >= seen.top && bottom <= seen.bottom && left >= 0 && right <= document.documentElement.clientWidth;
 }
 
+/** The list of `field` and the choice the keyboard is on in it, if it is on one. */
+function highlightedIn(field: HTMLElement): { options: Element; choice: HTMLElement } | null {
+  const options = field.querySelector('[role="listbox"]');
+  const id = field.querySelector('[aria-activedescendant]')?.getAttribute('aria-activedescendant') ?? '';
+  const choice = id === '' ? null : document.getElementById(id);
+  return options === null || choice === null ? null : { options, choice };
+}
+
+/** The highlighted choice that the developer scrolled out of a field's list, which is not brought back. */
+const leftOutOfSight = new WeakMap<HTMLElement, HTMLElement>();
+
+/** Notes, until `signal`, when the developer scrolls the options of `field` away from the highlighted choice. */
+export function followOptions(field: HTMLElement, signal: AbortSignal) {
+  // Cloudscape scrolls the options too, for a key and as it measures the list again.
+  let byHand = false;
+  const inOptions = (event: Event) =>
+    event.target instanceof Element && event.target.closest('[role="listbox"]') !== null;
+  for (const name of ['wheel', 'touchmove', 'pointerdown']) {
+    field.addEventListener(name, (event) => (byHand = inOptions(event)), { signal, capture: true, passive: true });
+  }
+  field.addEventListener('keydown', () => (byHand = false), { signal, capture: true });
+  // The options' own scroll event does not bubble.
+  field.addEventListener(
+    'scroll',
+    (event) => {
+      const highlighted = inOptions(event) ? highlightedIn(field) : null;
+      if (highlighted === null) return;
+      const list = highlighted.options.getBoundingClientRect();
+      const { top, bottom } = highlighted.choice.getBoundingClientRect();
+      if (bottom > list.top && top < list.bottom) leftOutOfSight.delete(field);
+      else if (byHand) leftOutOfSight.set(field, highlighted.choice);
+    },
+    { signal, capture: true },
+  );
+}
+
+/**
+ * Scrolls the options, and never the page, by the least that shows the highlighted choice again in a list that has
+ * become lower; of a choice higher than the list, its name.
+ */
+export function keepHighlighted(field: HTMLElement) {
+  const highlighted = highlightedIn(field);
+  if (highlighted === null || leftOutOfSight.get(field) === highlighted.choice) return;
+  const { options, choice } = highlighted;
+  const list = options.getBoundingClientRect();
+  const { top, bottom } = choice.getBoundingClientRect();
+  if (top < list.top) options.scrollTop += top - list.top;
+  else if (bottom > list.bottom) options.scrollTop += Math.min(bottom - list.bottom, top - list.top);
+}
+
 /**
  * Whether a choice can be read in the open list: the one the keyboard is on, or any while it is on none. The list keeps
  * the height it opened with, so what stands under the choices takes their room as it grows with the window. Of a choice
@@ -159,9 +209,8 @@ export function listInSight(field: HTMLElement): boolean {
 export function choiceInSight(field: HTMLElement): boolean {
   const options = field.querySelector('[role="listbox"]');
   if (options === null) return true;
-  const current = field.querySelector('[aria-activedescendant]')?.getAttribute('aria-activedescendant') ?? '';
-  const choice = current === '' ? null : document.getElementById(current);
-  if (choice === null) return options.clientHeight >= Math.min(options.scrollHeight, ROW);
+  const choice = highlightedIn(field)?.choice;
+  if (choice === undefined) return options.clientHeight >= Math.min(options.scrollHeight, ROW);
   const { top, height } = choice.getBoundingClientRect();
   if (height === 0) return true;
   const list = options.getBoundingClientRect();
