@@ -271,8 +271,20 @@ function tag(key: string, value: string, index = 0) {
   fireEvent.change(text, { target: { value } });
 }
 
+// Every render of a Cloudscape control looks for a theme class in the whole document. When no element has it, jsdom
+// matches the selector against every node. The class collection gives the same first match without that walk.
+function keepClassLookups() {
+  const query = document.querySelector.bind(document);
+  vi.spyOn(document, 'querySelector').mockImplementation((selector: string) => {
+    const name = /^\.([\w-]+)$/.exec(selector)?.[1];
+    return name === undefined ? query(selector) : (document.getElementsByClassName(name)[0] ?? null);
+  });
+}
+
 async function openCreate() {
   const app = renderApp(CREATE_DISTRIBUTION_PATH);
+  // The area may still be loading in the first case of a run, before the page has its `main`.
+  await screen.findByRole('main');
   await heading('Create distribution');
   return app;
 }
@@ -408,17 +420,10 @@ it('omits both unset path behavior flags on Create', async () => {
 });
 
 it('composes all configured sections into a rich untagged request with exact quantities', async () => {
+  keepClassLookups();
   await openCreate();
-  await fillCreate();
-  addOrigin(spare, 1);
-  press('Add origin group');
-  enter('Origin group ID', 'failover');
-  choose('Primary origin', origin.Id);
-  choose('Secondary origin', spare.Id);
-  chooseMany('Failover status codes', ['503', '504']);
-  choose('Target origin or origin group', 'failover');
-  await addPathBehavior(spare.Id);
-  choose('Compress', 'false', 1);
+  // Each change renders the whole form, so the settings come before the rows that make it larger.
+  choose('Enabled', 'false');
   enter('Comment', 'Rich deployment');
   enter('Default root object', 'index.html');
   choose('IPv6', 'false');
@@ -433,6 +438,18 @@ it('composes all configured sections into a rich untagged request with exact qua
   press('Add custom error');
   enter('Error code 1', '404');
   enter('Response page path 1', '/missing.html');
+  choose('Viewer protocol policy', 'https-only');
+  await chooseHeld('Cache policy', POLICY);
+  addOrigin();
+  addOrigin(spare, 1);
+  press('Add origin group');
+  enter('Origin group ID', 'failover');
+  choose('Primary origin', origin.Id);
+  choose('Secondary origin', spare.Id);
+  chooseMany('Failover status codes', ['503', '504']);
+  choose('Target origin or origin group', 'failover');
+  await addPathBehavior(spare.Id);
+  choose('Compress', 'false', 1);
   press('Create distribution');
   expect(writeInput(CreateDistributionCommand)).toStrictEqual({
     DistributionConfig: {
