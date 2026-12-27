@@ -403,7 +403,7 @@ describe('an edit of an HTTP endpoint', () => {
 
   it('leaves the endpoint out while neither its URL nor its name changes', () => {
     const { submit } = open(HTTP, HELD_HTTP);
-    type('Buffer size in MB', '4', group('Buffering and retries - optional'));
+    type('Buffer size in MB - optional', '4', group('Buffering and retries - optional'));
     expect(submit()).toStrictEqual({ BufferingHints: { SizeInMBs: 4, IntervalInSeconds: 0 } });
     expect(screen.queryByLabelText(/Access key/)).toBeNull();
     expect(screen.queryByRole('radio')).toBeNull();
@@ -638,15 +638,15 @@ describe.each(['HTTP', 'SPLUNK', 'SNOWFLAKE'] as const)('the settings %s shares'
     await chooseLocation();
     await choose('Secrets Manager', 'true');
     await choose('Secret', secretArn('token'));
-    await choose('Secret access role', roleArn('delivery'));
+    await choose('Secret access role - optional', roleArn('delivery'));
     const buffering = group('Buffering and retries - optional');
-    type('Buffer size in MB', '2', buffering);
-    type('Buffer interval in seconds', '0', buffering);
-    type('Retry duration in seconds', '0');
-    await choose('Record processing', 'false');
-    await choose('CloudWatch error logging', 'true', logging());
-    await choose('Log group', '/a', logging());
-    await choose('Log stream', 'errors', logging());
+    type('Buffer size in MB - optional', '2', buffering);
+    type('Buffer interval in seconds - optional', '0', buffering);
+    type('Retry duration in seconds - optional', '0');
+    await choose('Record processing - optional', 'false');
+    await choose('CloudWatch error logging - optional', 'true', logging());
+    await choose('Log group - optional', '/a', logging());
+    await choose('Log stream - optional', 'errors', logging());
     type('Prefix - optional', 'failed/', s3());
     const mode = kind === 'SPLUNK' ? 'AllEvents' : 'AllData';
     await choose('S3 backup mode', mode);
@@ -668,11 +668,11 @@ describe.each(['HTTP', 'SPLUNK', 'SNOWFLAKE'] as const)('the settings %s shares'
   it('go whole when one of their members changes, the S3 location by member', async () => {
     const { submit } = open(family, HELD[kind]);
     const buffering = group('Buffering and retries - optional');
-    type('Buffer size in MB', '4', buffering);
-    type('Retry duration in seconds', '60');
-    await choose('Record processing', 'true');
+    type('Buffer size in MB - optional', '4', buffering);
+    type('Retry duration in seconds - optional', '60');
+    await choose('Record processing - optional', 'true');
     await choose('Secrets Manager', 'true');
-    await choose('CloudWatch error logging', 'false', logging());
+    await choose('CloudWatch error logging - optional', 'false', logging());
     type('Prefix - optional', '', s3());
     expect(submit()).toStrictEqual({
       BufferingHints: { SizeInMBs: 4, IntervalInSeconds: 0 },
@@ -688,9 +688,9 @@ describe.each(['HTTP', 'SPLUNK', 'SNOWFLAKE'] as const)('the settings %s shares'
     const { submit } = open(family, HELD[kind]);
     const most = { HTTP: 64, SPLUNK: 5, SNOWFLAKE: 128 }[kind];
     const buffering = group('Buffering and retries - optional');
-    type('Buffer size in MB', String(most + 1), buffering);
+    type('Buffer size in MB - optional', String(most + 1), buffering);
     expect(submit()).toBe('blocked');
-    expect(errorOf('Buffer size in MB', buffering)).toBe(`Enter a whole number from 1 to ${String(most)}.`);
+    expect(errorOf('Buffer size in MB - optional', buffering)).toBe(`Enter a whole number from 1 to ${String(most)}.`);
   });
 
   it('cannot be changed while a save is pending', () => {

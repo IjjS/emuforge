@@ -251,7 +251,7 @@ describe('a primary S3 destination on create', () => {
     type('Prefix - optional', 'in/', group('Destination'));
     type('File extension - optional', '.json.gz');
     type('Time zone - optional', 'Asia/Seoul');
-    await choose('Record processing', 'true');
+    await choose('Record processing - optional', 'true');
     press('Add processor');
     await choose('Processor type', 'Lambda');
     await choose('Lambda function', functionArn);
@@ -259,7 +259,7 @@ describe('a primary S3 destination on create', () => {
     await choose('Bucket', bucketArn('copies'), group('Backup'));
     await choose('IAM role', roleArn('delivery'), group('Backup'));
     type('Prefix - optional', 'copy/', group('Backup'));
-    await choose('Compression format', 'GZIP', group('Backup'));
+    await choose('Compression format - optional', 'GZIP', group('Backup'));
     expect(submit()).toStrictEqual({
       ...LOCATION,
       Prefix: 'in/',
@@ -364,7 +364,7 @@ describe('dynamic partitioning', () => {
     const { submit } = open();
     await chooseLocation();
     await choose('Dynamic partitioning', 'true');
-    type('Retry duration in seconds', '300');
+    type('Retry duration in seconds - optional', '300');
     expect(submit()).toBe('blocked');
     expect(errorOf('Buffer size in MB')).toBe('Enter a whole number from 64 to 128.');
     type('Buffer size in MB', '63');
@@ -377,7 +377,7 @@ describe('dynamic partitioning', () => {
     });
 
     await choose('Dynamic partitioning', 'false');
-    type('Buffer size in MB', '5');
+    type('Buffer size in MB - optional', '5');
     expect(submit()).toMatchObject({ DynamicPartitioningConfiguration: { Enabled: false } });
     expect(submit()).not.toHaveProperty('DynamicPartitioningConfiguration.RetryOptions');
   });
@@ -390,7 +390,7 @@ describe('dynamic partitioning', () => {
     expect(() => field('Dynamic partitioning')).toThrow('No field Dynamic partitioning');
     type('Prefix - optional', 'out/');
     expect(submit()).toStrictEqual({ Prefix: 'out/' });
-    type('Retry duration in seconds', '0');
+    type('Retry duration in seconds - optional', '0');
     expect(submit()).toStrictEqual({
       Prefix: 'out/',
       DynamicPartitioningConfiguration: { Enabled: true, RetryOptions: { DurationInSeconds: 0 } },
@@ -402,7 +402,7 @@ describe('dynamic partitioning', () => {
   it('is neither switched nor given a retry where the stream has none', () => {
     open(HELD);
     expect(() => field('Dynamic partitioning')).toThrow('No field Dynamic partitioning');
-    expect(screen.queryByRole('textbox', { name: 'Retry duration in seconds' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Retry duration in seconds - optional' })).toBeNull();
   });
 });
 
@@ -525,9 +525,11 @@ describe('format conversion', () => {
 
   it('is refused with a compressed S3 output, whichever of the two changed', async () => {
     const { submit } = open(CONVERTING);
-    await choose('Compression format', 'GZIP');
+    await choose('Compression format - optional', 'GZIP');
     expect(submit()).toBe('blocked');
-    expect(errorOf('Compression format')).toBe('Choose a schema and uncompressed S3 output for format conversion.');
+    expect(errorOf('Compression format - optional')).toBe(
+      'Choose a schema and uncompressed S3 output for format conversion.',
+    );
     await choose('Format conversion', 'false');
     expect(submit()).toStrictEqual({
       CompressionFormat: 'GZIP',
