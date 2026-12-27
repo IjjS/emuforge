@@ -2,7 +2,7 @@ import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Textarea, { type TextareaProps } from '@cloudscape-design/components/textarea';
-import { useState, type Ref } from 'react';
+import { useLayoutEffect, useRef, useState, type Ref } from 'react';
 
 import { documentErrorText, indentJson, isOneJsonValue, NOT_JSON_TEXT } from '../document-text';
 import { CopyDocument } from './copy-document';
@@ -13,6 +13,8 @@ interface DocumentEditorProps {
   description?: string;
   /** How often the text was submitted. From the first time on, the field's error follows the text. */
   submits: number;
+  /** A field above has an error, which is corrected first: a submit does not bring the document's error into view. */
+  precededByError?: boolean;
   value: string;
   onChange: (text: string) => void;
   /** A save is in flight: the field cannot be changed. */
@@ -24,12 +26,15 @@ interface DocumentEditorProps {
 
 /**
  * A document's field, with its error. "Format JSON" and each submit say where the text goes wrong; from the next edit
- * on the error is its sentence alone, so that a screen reader is not told the whole error again at every key.
+ * on the error is its sentence alone, so that a screen reader is not told the whole error again at every key. The error
+ * stands below a tall field, so each submit it stops brings it into view, one with the same text again too; the focus
+ * stays where the caller left it.
  */
 export function DocumentEditor({
   label,
   description,
   submits,
+  precededByError = false,
   value,
   onChange,
   disabled = false,
@@ -47,6 +52,19 @@ export function DocumentEditor({
     fieldError = located ? documentErrorText(value) : NOT_JSON_TEXT;
   }
 
+  const errorRef = useRef<HTMLSpanElement>(null);
+  const submitsSeen = useRef(submits);
+  useLayoutEffect(() => {
+    if (submitsSeen.current === submits) {
+      return;
+    }
+    submitsSeen.current = submits;
+    if (!precededByError) {
+      // The middle of the page or the dialog is clear of what sticks to its edges.
+      errorRef.current?.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    }
+  }, [submits, precededByError]);
+
   const handleFormat = () => {
     const invalid = !isOneJsonValue(value);
     setFormatChecked(invalid);
@@ -60,7 +78,7 @@ export function DocumentEditor({
     <FormField
       label={label}
       description={description}
-      errorText={fieldError}
+      errorText={fieldError && <span ref={errorRef}>{fieldError}</span>}
       stretch
       secondaryControl={
         <SpaceBetween direction="horizontal" size="xs">

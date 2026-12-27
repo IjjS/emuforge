@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, useSyncExternalStore } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
@@ -437,6 +437,53 @@ const EC2_TRUST = `{
   ]
 }`;
 
+/** The draft of issue 885, whose fault is its last sign, and the whole error a submit gives it. */
+const TRAILING_COMMA = '{"Statement": [],}';
+const TRAILING_COMMA_ERROR = 'Enter the policy as one JSON value. Line 1, column 18.';
+
+/**
+ * Watches what is brought into view from here on. For each time: whether it is the error the field names as its own,
+ * the error's text at that moment, where it is put, and what has the focus.
+ */
+function watchReveals(field: HTMLElement) {
+  const reveals: { ownError: boolean; text: string | null; block: unknown; focused: Element | null }[] = [];
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    value(this: HTMLElement, options?: ScrollIntoViewOptions) {
+      const described = (field.getAttribute('aria-describedby') ?? '').split(' ');
+      const error = described
+        .map((id) => document.getElementById(id))
+        .find((element) => element?.contains(this) === true);
+      reveals.push({
+        ownError: error !== undefined,
+        text: this.textContent,
+        block: options?.block,
+        focused: document.activeElement,
+      });
+    },
+  });
+  onTestFinished(() => {
+    if (original === undefined) {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    } else {
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+    }
+  });
+  return {
+    /** What was brought into view since the last call. */
+    take: () => reveals.splice(0),
+  };
+}
+
+/** The focus is on the dialog's refusal, which holds its alert. */
+async function expectRefusalFocused(dialog: HTMLElement) {
+  await waitFor(() => {
+    const alert = createWrapper(dialog).findAlert()?.getElement();
+    expect(alert?.closest('[role="group"][tabindex="-1"]')).toHaveFocus();
+  });
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('"Edit trust policy"', () => {
@@ -525,6 +572,7 @@ describe('"Edit trust policy"', () => {
         text: `Saving the trust policy of team-role failed MalformedPolicyDocument: Invalid principal in policy: ${markup}`,
       });
     });
+    await expectRefusalFocused(dialog);
     expect(screen.getByRole('dialog', { name: 'Edit trust policy' })).toBe(dialog);
     expect(field(dialog).value).toBe(EC2_TRUST);
     expect(isDisabled(saveButton(dialog))).toBe(false);
@@ -571,6 +619,7 @@ describe('"Edit trust policy"', () => {
         text: expected.text.replace('{origin}', engineOrigin),
       });
     });
+    await expectRefusalFocused(dialog);
     expect(field(dialog).value).toBe(EC2_TRUST);
   });
 
@@ -719,6 +768,27 @@ describe('the JSON error of "Edit trust policy"', () => {
     expect(updates().map(({ params }) => params.get('PolicyDocument'))).toEqual([corrected]);
   });
 
+  // Test criteria, "Unit s3 — components/edit-trust-policy-dialog.test.tsx" (issue 881, R4).
+  it('comes whole into view on each save it stops, the same text again too, and leaves the focus', async () => {
+    const { dialog } = await openDialog(ROLE);
+    type(dialog, TRAILING_COMMA);
+    const reveals = watchReveals(field(dialog));
+
+    for (const attempt of ['first', 'again, the error out of view and nothing edited']) {
+      field(dialog).focus();
+      saveButton(dialog).focus();
+      expect(reveals.take(), attempt).toEqual([]);
+      save(dialog);
+      expect(reveals.take(), attempt).toEqual([
+        { ownError: true, text: TRAILING_COMMA_ERROR, block: 'center', focused: saveButton(dialog) },
+      ]);
+      expect(saveButton(dialog)).toHaveFocus();
+      expect(field(dialog)).toHaveValue(TRAILING_COMMA);
+      expect(screen.getByRole('dialog', { name: 'Edit trust policy' })).toBe(dialog);
+    }
+    expect(updates()).toEqual([]);
+  });
+
   it('follows the text after a first save the service refused, before another save', async () => {
     engine.handlers.UpdateAssumeRolePolicy = () => errorAnswer(400, 'MalformedPolicyDocument', 'Invalid principal.');
     const { dialog } = await openDialog(ROLE);
@@ -727,6 +797,8 @@ describe('the JSON error of "Edit trust policy"', () => {
     await waitFor(() => {
       expect(dialogAlert(dialog)?.text).toContain('MalformedPolicyDocument: Invalid principal.');
     });
+    await expectRefusalFocused(dialog);
+    expect(field(dialog)).toHaveValue(EC2_TRUST);
     expectNoError(dialog);
 
     type(dialog, MALFORMED);
