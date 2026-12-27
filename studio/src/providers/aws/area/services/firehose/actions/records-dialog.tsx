@@ -4,7 +4,7 @@ import FormField from '@cloudscape-design/components/form-field';
 import RadioGroup, { type RadioGroupProps } from '@cloudscape-design/components/radio-group';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Textarea, { type TextareaProps } from '@cloudscape-design/components/textarea';
-import { useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 
 import { NameText } from '../../../components/name-text';
 import type { usePutRecord, usePutRecordBatch } from '../queries';
@@ -122,6 +122,23 @@ function BatchFields({
   );
 }
 
+/** The records to send. The first box takes focus when the dialog opens, and not when the way of sending changes. */
+function RecordFields({ children }: { children: ReactNode }) {
+  const fields = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let open = true;
+    // Cloudscape's modal first notes what to give focus back to and focuses its Close button, in the effects of this
+    // same commit. Focus taken before that would be lost, and what opened the dialog with it.
+    queueMicrotask(() => {
+      if (open) fields.current?.querySelector('textarea')?.focus();
+    });
+    return () => {
+      open = false;
+    };
+  }, []);
+  return <div ref={fields}>{children}</div>;
+}
+
 interface RecordsDialogProps {
   name: string;
   /** What the current description allows, none while there is no description. */
@@ -201,11 +218,13 @@ export function RecordsDialog({ name, operations, blocked, single, batch, onDism
         </FormField>
       )}
       <Box>{EXACT}</Box>
-      {mode === 'PutRecord' ? (
-        <RecordInput label="Record" value={record} pending={pending} onChange={setRecord} />
-      ) : (
-        <BatchFields rows={rows} pending={pending} onChange={setRows} />
-      )}
+      <RecordFields>
+        {mode === 'PutRecord' ? (
+          <RecordInput label="Record" value={record} pending={pending} onChange={setRecord} />
+        ) : (
+          <BatchFields rows={rows} pending={pending} onChange={setRows} />
+        )}
+      </RecordFields>
     </ActionDialog>
   );
 }
