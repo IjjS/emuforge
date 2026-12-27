@@ -1,6 +1,6 @@
-import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import createWrapper, { type ButtonWrapper, type ElementWrapper } from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 import { useState, useSyncExternalStore } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,6 +24,7 @@ const NOT_STARTED: AreaConnection = {
 };
 
 const EVENTS = 'DescribeEvents';
+const TAGS = 'ListTagsForResource';
 const EMPTY = 'No events returned for this identifier.';
 
 interface Surface {
@@ -194,7 +195,7 @@ function AreaWithStudioProps() {
 }
 
 const PAGE = createWrapper(document.body);
-const text = (node: Element | undefined) => (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
+const text = (node: Element | null | undefined) => (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
 function open(path: string) {
   const router = createMemoryRouter([{ path: '/aws/*', element: <AreaWithStudioProps /> }], { initialEntries: [path] });
@@ -222,7 +223,26 @@ const messages = () => rows().map(([, message]) => message);
 const expectMessages = (expected: (string | undefined)[]) => waitFor(() => expect(messages()).toEqual(expected));
 const emptySlot = () => eventsTable()?.findEmptySlot()?.getElement() as HTMLElement;
 const expectEmpty = (words: string) => waitFor(() => expect(emptySlot()).toHaveTextContent(words));
-const refreshEvents = () => screen.getByRole('button', { name: 'Refresh events' });
+const loadingText = () => text(eventsTable()?.findLoadingText()?.getElement());
+const expectLoading = () => waitFor(() => expect(loadingText()).toBe('Loading events'));
+
+/** The button of `part` that is called `name`, by its text or its label. */
+function button(part: ElementWrapper | null | undefined, name: string): ButtonWrapper {
+  const found = part
+    ?.findAllButtons()
+    .find(
+      (each) => (each.getElement().getAttribute('aria-label') ?? text(each.findTextRegion()?.getElement())) === name,
+    );
+  if (found === undefined) throw new Error(`No button "${name}" is shown there.`);
+  return found;
+}
+const refreshEvents = () => button(eventsTable()?.findHeaderSlot(), 'Refresh events');
+const refreshPage = () => button(PAGE.findContentLayout()?.findHeader(), 'Refresh');
+const retry = () => button(eventsTable()?.findEmptySlot(), 'Retry');
+
+/** The headings of the page's containers, which say what of the resource itself is shown. */
+const sections = () =>
+  PAGE.findAllContainers().map((each) => text(each.findHeader()?.findHeader()?.findHeadingText().getElement()));
 const expectRequests = (count: number) => waitFor(() => expect(inputsOf(EVENTS)).toHaveLength(count));
 
 beforeEach(() => {
@@ -275,29 +295,29 @@ describe.each(SURFACES)('the events of %s', (_, surface) => {
     const header = eventsTable()?.findHeaderSlot()?.findHeader();
     expect(text(header?.findDescription()?.getElement())).toBe('Events for this identifier, newest first.');
     expect(text(header?.findCounter()?.getElement())).toBe('(22)');
-    expect(screen.getByText(`These ${notice} are in your local emulator`)).toBeInTheDocument();
+    expect(text(PAGE.findAlert()?.findHeader()?.getElement())).toBe(`These ${notice} are in your local emulator`);
   });
 
   it('load, are empty only once an empty answer came, and are read again apart from the page', async () => {
     const first = later();
     handlers.set(EVENTS, () => first.answer);
     open(`${route}shared-db`);
-    expect(await screen.findByText('Loading events')).toBeInTheDocument();
-    expect(screen.queryByText(EMPTY)).toBeNull();
+    await expectLoading();
+    expect(eventsTable()?.findEmptySlot()).toBeNull();
     await act(async () => first.give(eventsXml([])));
     await expectEmpty(EMPTY);
     expect(inputsOf(EVENTS)).toHaveLength(1);
 
     const reads = inputsOf(read).length;
     holdEvents({ [source]: [series('new', 2)] });
-    fireEvent.click(refreshEvents());
-    expect(screen.getByRole('heading', { name: details })).toBeInTheDocument();
+    act(() => refreshEvents().click());
+    expect(sections()).toContain(details);
     await expectMessages(['new 1', 'new 0']);
     expect(inputsOf(read)).toHaveLength(reads);
 
     // The page's own "Refresh" reads them too.
     holdEvents({ [source]: [series('newer', 1)] });
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    act(() => refreshPage().click());
     await expectMessages(['newer 0']);
   });
 
@@ -307,19 +327,19 @@ describe.each(SURFACES)('the events of %s', (_, surface) => {
     open(`${route}shared-db`);
     await expectRequests(2);
     expect(rows()).toEqual([]);
-    expect(screen.getByText('Loading events')).toBeInTheDocument();
+    expect(loadingText()).toBe('Loading events');
     await act(async () => next.give(refused('InternalFailure', 'page broke', 500)));
     await expectEmpty('Could not load events.');
     expect(emptySlot()).toHaveTextContent('InternalFailure: page broke');
     expect(emptySlot()).not.toHaveTextContent(EMPTY);
     expect(rows()).toEqual([]);
     expect(eventsTable()?.findHeaderSlot()?.findHeader()?.findCounter()).toBeNull();
-    expect(screen.getByRole('heading', { name: details })).toBeInTheDocument();
+    expect(sections()).toContain(details);
 
     sent = [];
     const pages = [series('own', 20), series('own', 3, 20)];
     holdEvents({ [source]: pages });
-    fireEvent.click(within(emptySlot()).getByRole('button', { name: 'Retry' }));
+    act(() => retry().click());
     await expectMessages(messagesOf(pages.flat()));
     expect(inputsOf(EVENTS)).toEqual([
       FIRST(type, 'shared-db'),
@@ -327,22 +347,50 @@ describe.each(SURFACES)('the events of %s', (_, surface) => {
     ]);
   });
 
-  it('that are not implemented name the operation and leave their refresh shown and unavailable', async () => {
+  it('that are not implemented are not asked for again by any refresh, while the page still is', async () => {
     handlers.set(EVENTS, () => refused('NotImplemented', '', 501));
     open(`${route}shared-db`);
     await expectEmpty('Not implemented by the emulator');
     expect(emptySlot()).toHaveTextContent('501 Not Implemented for DescribeEvents');
-    expect(within(emptySlot()).queryByRole('button', { name: 'Retry' })).toBeNull();
-    const refresh = refreshEvents();
-    expect(refresh).toHaveAttribute('aria-disabled', 'true');
-    const reason = (refresh.getAttribute('aria-describedby') ?? '')
-      .split(' ')
-      .map((id) => document.getElementById(id)?.textContent ?? '')
-      .join('');
-    expect(reason).toBe('The emulator does not implement DescribeEvents.');
-    fireEvent.click(refresh);
+    for (const control of [refreshEvents, retry]) {
+      expect(control().isDisabled()).toBe(true);
+      act(() => control().focus());
+      expect(text(control().findDisabledReason()?.getElement())).toBe(
+        'The emulator does not implement DescribeEvents.',
+      );
+      act(() => control().click());
+    }
+
+    // The page's own "Refresh" stays available for its other reads.
+    const [reads, tags] = [inputsOf(read).length, inputsOf(TAGS).length];
+    expect(refreshPage().isDisabled()).toBe(false);
+    act(() => refreshPage().click());
+    await waitFor(() => expect(inputsOf(read).length).toBeGreaterThan(reads));
+    await waitFor(() => expect(inputsOf(TAGS).length).toBeGreaterThan(tags));
+    await waitFor(() => expect(sections()).toContain(details));
+    expect(emptySlot()).toHaveTextContent('501 Not Implemented for DescribeEvents');
     expect(inputsOf(EVENTS)).toHaveLength(1);
-    expect(screen.getByRole('heading', { name: details })).toBeInTheDocument();
+
+    // Another emulator may implement it, so a new connection asks once more.
+    holdEvents({ [source]: [series('back', 1)] });
+    connect(NOT_STARTED);
+    connect(CONNECTED);
+    await expectMessages(['back 0']);
+    expect(inputsOf(EVENTS)).toHaveLength(2);
+    expect(refreshEvents().isDisabled()).toBe(false);
+  });
+
+  it('that failed otherwise are asked for again by the refresh of the page and of the section', async () => {
+    handlers.set(EVENTS, () => refused('InternalFailure', 'broke'));
+    open(`${route}shared-db`);
+    await expectEmpty('InternalFailure: broke');
+    expect(refreshEvents().isDisabled()).toBe(false);
+    act(() => refreshEvents().click());
+    await expectRequests(2);
+    await expectEmpty('InternalFailure: broke');
+    holdEvents({ [source]: [series('back', 1)] });
+    act(() => refreshPage().click());
+    await expectMessages(['back 0']);
   });
 
   it.each([
@@ -353,9 +401,9 @@ describe.each(SURFACES)('the events of %s', (_, surface) => {
     handlers.set(EVENTS, () => answer);
     open(`${route}shared-db`);
     for (const each of words) await expectEmpty(each);
-    expect(screen.getByRole('heading', { name: details })).toBeInTheDocument();
+    expect(sections()).toContain(details);
     holdEvents({ [source]: [series('back', 1)] });
-    fireEvent.click(within(emptySlot()).getByRole('button', { name: 'Retry' }));
+    act(() => retry().click());
     await expectMessages(['back 0']);
   });
 
@@ -365,7 +413,9 @@ describe.each(SURFACES)('the events of %s', (_, surface) => {
     await expectEmpty(`The EmuForge engine at ${ENGINE} did not answer`);
     connect(NOT_STARTED);
     expect(emptySlot()).toHaveTextContent('Not started on port 9573');
-    expect(within(emptySlot()).getByRole('link', { name: 'Connection status' })).toHaveAttribute('href', '/');
+    const status = eventsTable()?.findEmptySlot()?.findLink()?.getElement();
+    expect(text(status)).toBe('Connection status');
+    expect(status).toHaveAttribute('href', '/');
     holdEvents({ [source]: [series('back', 1)] });
     connect(CONNECTED);
     await expectMessages(['back 0']);
@@ -422,7 +472,7 @@ describe('a history that is still being read', () => {
     await expectRequests(2);
     // The refresh is asked of the page, whose control stays pressable while the events load.
     holdEvents({ 'db-instance/shared-db': [series('latest', 20), series('latest', 1, 20)] });
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    act(() => refreshPage().click());
     const latest = messagesOf(series('latest', 21));
     await expectMessages(latest);
     await act(async () => late.give(eventsXml(series('late', 1, 30))));
@@ -441,7 +491,7 @@ describe('a history that is still being read', () => {
     await expectMessages(['shown 1', 'shown 0']);
     await act(async () => late.give(eventsXml(series('late', 1, 30), 'yet more')));
     expect(messages()).toEqual(['shown 1', 'shown 0']);
-    expect(screen.getByRole('heading', { name: details })).toBeInTheDocument();
+    expect(sections()).toContain(details);
     const [type = '', id = ''] = source.split('/');
     expect(inputsOf(EVENTS).slice(2)).toEqual([FIRST(type, id)]);
   });

@@ -1,19 +1,19 @@
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
-import SpaceBetween from '@cloudscape-design/components/space-between';
-import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useImperativeHandle, useState, type ReactNode, type Ref } from 'react';
+import { useCallback, useImperativeHandle, useState, type Ref } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
-import { ReadFailure, readFailureState, useAnnouncer, type ReadFailureState } from '../../../components/failure-states';
+import { readFailureState, useAnnouncer, type ReadFailureState } from '../../../components/failure-states';
 import { creationDateText } from '../../../components/format-date';
 import { ValueText } from '../../../components/value-text';
+import { unsupportedControl } from '../db-snapshot-unsupported';
 import { NONE } from '../format';
-import { DESCRIBE_EVENTS, type EventSource, type SourceEvent } from '../source-event-api';
+import type { EventSource, SourceEvent } from '../source-event-api';
 import { useSourceEvents } from '../source-event-queries';
+import { RdsReadFailure } from './db-snapshot-read-failure';
 
 // "Events" of one DB instance or DB cluster (issue 585): its whole history as the emulator returns it, or none of it
 // with the reason. Its reads and failures are the section's own and touch nothing else on the page.
@@ -44,7 +44,7 @@ const columns: TableProps.ColumnDefinition<SourceEvent>[] = [
 ];
 
 export interface SourceEventsRef {
-  /** Reads the events again, as the page's own "Refresh" does. */
+  /** Reads the events again for the page's own "Refresh", unless the emulator does not implement the read. */
   refresh: () => void;
 }
 
@@ -59,24 +59,15 @@ function eventsFailure(failure: RequestFailure, connection: AreaConnection): Rea
   return failure.kind === 'other' && !state.recovery ? { ...state, first: LOAD_FAILED, firstText: LOAD_FAILED } : state;
 }
 
-/** The emulator lacks the operation, so nothing is offered that would ask for it again. */
-function Unsupported({ state }: { state: ReadFailureState }) {
-  return (
-    <Box textAlign="center" color="inherit">
-      <SpaceBetween size="xxs">
-        <StatusIndicator type={state.type}>{state.first}</StatusIndicator>
-        <Box variant="p" color="inherit">
-          {state.detail}
-        </Box>
-      </SpaceBetween>
-    </Box>
-  );
-}
-
 function EventsSection({ source, connection, ref }: SourceEventsProps) {
   const { value: events, failure, loading, refresh } = useSourceEvents(connection.engineOrigin, source);
   const [announcement, announce] = useAnnouncer();
-  useImperativeHandle(ref, () => ({ refresh }), [refresh]);
+  const unsupported = failure?.kind === 'not-implemented';
+  /** Reads the events again, unless the emulator answered that it does not implement the read. */
+  const readAgain = useCallback(() => {
+    if (!unsupported) refresh();
+  }, [unsupported, refresh]);
+  useImperativeHandle(ref, () => ({ refresh: readAgain }), [readAgain]);
 
   // Kept from the previous render, as React's own pattern for it, so each change is acted on once.
   const failureState = failure === undefined ? undefined : eventsFailure(failure, connection);
@@ -93,20 +84,6 @@ function EventsSection({ source, connection, ref }: SourceEventsProps) {
     if (connectionKind === 'connected' && (seenConnection !== undefined || failure !== undefined)) refresh();
   }
 
-  const unsupported = failure?.kind === 'not-implemented';
-  let empty: ReactNode;
-  if (failureState === undefined) {
-    empty = (
-      <Box textAlign="center" variant="strong" color="inherit">
-        No events returned for this identifier.
-      </Box>
-    );
-  } else if (unsupported) {
-    empty = <Unsupported state={failureState} />;
-  } else {
-    empty = <ReadFailure state={failureState} onRetry={refresh} />;
-  }
-
   return (
     <>
       {/* No `trackBy`: the API gives an event no identity, and two alike are two events. */}
@@ -118,7 +95,15 @@ function EventsSection({ source, connection, ref }: SourceEventsProps) {
         wrapLines
         loading={loading}
         loadingText="Loading events"
-        empty={empty}
+        empty={
+          failure === undefined || failureState === undefined ? (
+            <Box textAlign="center" variant="strong" color="inherit">
+              No events returned for this identifier.
+            </Box>
+          ) : (
+            <RdsReadFailure failure={failure} state={failureState} onRetry={readAgain} />
+          )
+        }
         header={
           <Header
             variant="h2"
@@ -129,11 +114,8 @@ function EventsSection({ source, connection, ref }: SourceEventsProps) {
                 iconName="refresh"
                 ariaLabel="Refresh events"
                 loading={loading}
-                disabled={unsupported}
-                {...(unsupported ? { disabledReason: `The emulator does not implement ${DESCRIBE_EVENTS}.` } : {})}
-                onClick={() => {
-                  if (!unsupported) refresh();
-                }}
+                {...unsupportedControl(failure)}
+                onClick={readAgain}
               />
             }
           >
