@@ -24,11 +24,13 @@ import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import { RefusalAlert } from '../components/db-snapshot-refusal';
+import { SnapshotTagsRegion, type ResourceTagsRef } from '../components/resource-tags';
 import { StatusValue } from '../components/status';
 import { refreshGuidance, useAcceptedOperation } from '../db-snapshot-accepted';
 import { DB_SNAPSHOT_OPERATIONS, type DbSnapshot } from '../db-snapshot-api';
 import { useDbSnapshotActions, useDbSnapshotListing } from '../db-snapshot-queries';
 import { DB_SNAPSHOTS_TITLE, engineText, INSTANCES_PATH, NONE, restoreDbSnapshotHref } from '../format';
+import { useSnapshotTags } from '../resource-tag-target';
 
 // The DB snapshots of DB instances (issue 579): every type in one list, whoever made them, a page of
 // `DescribeDBSnapshots` at a time in the API's order. A source may no longer exist, so it is a name and not a link.
@@ -104,9 +106,14 @@ export function DbSnapshotsPage({ connection }: { connection: AreaConnection }) 
   const [pending, setPending] = useState(false);
   const [deleteUnavailable, setDeleteUnavailable] = useState(false);
   const inFlight = useRef(false);
+  const tags = useSnapshotTags('db-snapshot', items);
+  const tagsRef = useRef<ResourceTagsRef>(null);
 
   const showPage = (page: number) => {
-    if (page !== currentPage) setSelectedId(undefined);
+    if (page !== currentPage) {
+      setSelectedId(undefined);
+      tags.close();
+    }
     goToPage(page);
   };
 
@@ -146,6 +153,7 @@ export function DbSnapshotsPage({ connection }: { connection: AreaConnection }) 
       if (signal.aborted) return;
       setDeletingId(undefined);
       setSelectedId(undefined);
+      tags.close();
       accept(DB_SNAPSHOT_OPERATIONS.delete);
       flash.show([{ type: 'success', content: `DB snapshot ${id} deleted.` }]);
     } catch (error) {
@@ -199,6 +207,7 @@ export function DbSnapshotsPage({ connection }: { connection: AreaConnection }) 
         selectedItems={selected === undefined ? [] : [selected]}
         onSelectionChange={({ detail }) => {
           setSelectedId(detail.selectedItems[0]?.id);
+          tags.follow(detail.selectedItems[0]?.id);
         }}
         ariaLabels={{
           selectionGroupLabel: 'DB snapshot selection',
@@ -229,8 +238,18 @@ export function DbSnapshotsPage({ connection }: { connection: AreaConnection }) 
                   loading={loading}
                   onClick={() => {
                     showPage(1);
+                    tagsRef.current?.refresh();
                   }}
                 />
+                <Button
+                  disabled={selectReason !== undefined}
+                  {...(selectReason === undefined ? {} : { disabledReason: selectReason })}
+                  onClick={() => {
+                    if (selected !== undefined) tags.open(selected.id);
+                  }}
+                >
+                  Tags
+                </Button>
                 <Button
                   disabled={selectReason !== undefined}
                   {...(selectReason === undefined ? {} : { disabledReason: selectReason })}
@@ -274,6 +293,7 @@ export function DbSnapshotsPage({ connection }: { connection: AreaConnection }) 
           />
         }
       />
+      <SnapshotTagsRegion ref={tagsRef} tags={tags} connection={connection} />
       {deletingId !== undefined && (
         <ConfirmNameDialog
           visible

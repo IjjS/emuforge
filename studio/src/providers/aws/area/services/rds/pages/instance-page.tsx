@@ -24,12 +24,13 @@ import { TakeDbSnapshotAction } from '../components/db-snapshot-take';
 import { InstanceActions } from '../components/instance-actions';
 import { ModifyInstanceDialog } from '../components/modify-instance-dialog';
 import { ProtectionValue } from '../components/protection-value';
+import { ResourceTags, type ResourceTagsRef } from '../components/resource-tags';
 import { StatusValue } from '../components/status';
-import { TagsTable } from '../components/tags-table';
 import { acceptedNote } from '../db-snapshot-accepted';
 import { clusterHref, engineText, instanceHref, INSTANCES_PATH, INSTANCES_WORD, NONE } from '../format';
 import { MODIFY_INSTANCE, type InstanceChanges } from '../modify-api';
 import { useClusterSignIn, useInstance, useInstanceAction, useModifyInstance } from '../queries';
+import { useKeptResource } from '../resource-tag-target';
 import {
   ACTION_LABELS,
   actionResultText,
@@ -335,6 +336,12 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
   // The old identifier can disappear while the rename is waiting for its write response.
   const instance = read?.found === true ? read.instance : renaming && read?.found === false ? editing : undefined;
   const failureState = failure === undefined ? undefined : readFailureState(failure, connection, 'DB instance');
+  const tagged = useKeptResource(
+    id,
+    instance === undefined ? undefined : { kind: 'instance', id: instance.id, arn: instance.arn },
+    read !== undefined,
+  );
+  const tagsRef = useRef<ResourceTagsRef>(null);
   // A member without sign-in values of its own reads its DB cluster's; that read never fails the page.
   const signInCluster =
     instance?.clusterId !== undefined && (instance.masterUsername === undefined || instance.dbName === undefined)
@@ -492,7 +499,6 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
         <Connection instance={instance} signIn={signIn.failure === undefined ? signIn.value : undefined} />
         <Details instance={instance} />
         <Network instance={instance} />
-        <TagsTable tags={instance.tags} />
       </SpaceBetween>
     );
   }
@@ -521,6 +527,7 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
                   onClick={() => {
                     refresh();
                     signIn.refresh();
+                    tagsRef.current?.refresh();
                   }}
                 />
                 {(instance !== undefined || failureState !== undefined || awaitingModifiedRead) && (
@@ -556,7 +563,11 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
           </Header>
         }
       >
-        {content}
+        <SpaceBetween size="l">
+          {content}
+          {/* Kept while the page reads, so an open tag dialog keeps what was entered. */}
+          {tagged !== undefined && <ResourceTags ref={tagsRef} resource={tagged} connection={connection} />}
+        </SpaceBetween>
       </ContentLayout>
       {editing !== undefined && (
         <ModifyInstanceDialog

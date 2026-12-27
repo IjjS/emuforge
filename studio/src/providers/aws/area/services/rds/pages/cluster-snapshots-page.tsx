@@ -21,8 +21,10 @@ import {
   RestoreSnapshotDialog,
   type RestoreSnapshotDraft,
 } from '../components/cluster-snapshot-dialogs';
+import { SnapshotTagsRegion, type ResourceTagsRef } from '../components/resource-tags';
 import { StatusValue } from '../components/status';
 import { clusterHref, CLUSTER_SNAPSHOTS_TITLE, CLUSTERS_PATH, NONE } from '../format';
+import { useSnapshotTags } from '../resource-tag-target';
 
 const columns: TableProps.ColumnDefinition<ClusterSnapshot>[] = [
   {
@@ -86,6 +88,8 @@ export function ClusterSnapshotsPage({ connection }: { connection: AreaConnectio
   const inFlight = useRef(false);
   const refreshButton = useRef<ButtonProps.Ref>(null);
   const wasDeleteOpen = useRef(false);
+  const tags = useSnapshotTags('cluster-snapshot', items);
+  const tagsRef = useRef<ResourceTagsRef>(null);
 
   const failureState =
     failure === undefined ? undefined : readFailureState(failure, connection, 'DB cluster snapshot list');
@@ -102,6 +106,7 @@ export function ClusterSnapshotsPage({ connection }: { connection: AreaConnectio
     setSeenConnection(connectionKind);
     if (connectionKind === 'connected' && (seenConnection !== undefined || failure !== undefined)) {
       setSelectedId(undefined);
+      tags.close();
       // A restarted emulator may no longer accept markers from its previous snapshot list.
       goToPage(1);
     }
@@ -150,6 +155,7 @@ export function ClusterSnapshotsPage({ connection }: { connection: AreaConnectio
         await remove(action.id, signal);
         if (!signal.aborted) {
           setSelectedId(undefined);
+          tags.close();
           flash.show([{ type: 'success', content: `DB cluster snapshot ${action.id} deleted` }]);
         }
       }
@@ -219,6 +225,7 @@ export function ClusterSnapshotsPage({ connection }: { connection: AreaConnectio
         selectedItems={selected === undefined ? [] : [selected]}
         onSelectionChange={({ detail }) => {
           setSelectedId(detail.selectedItems[0]?.id);
+          tags.follow(detail.selectedItems[0]?.id);
         }}
         ariaLabels={{
           selectionGroupLabel: 'DB cluster snapshot selection',
@@ -255,8 +262,20 @@ export function ClusterSnapshotsPage({ connection }: { connection: AreaConnectio
                   iconName="refresh"
                   ariaLabel="Refresh"
                   loading={loading}
-                  onClick={refresh}
+                  onClick={() => {
+                    refresh();
+                    tagsRef.current?.refresh();
+                  }}
                 />
+                <Button
+                  disabled={selected === undefined}
+                  {...(selected === undefined ? { disabledReason: 'Select a DB cluster snapshot.' } : {})}
+                  onClick={() => {
+                    if (selected !== undefined) tags.open(selected.id);
+                  }}
+                >
+                  Tags
+                </Button>
                 <Button
                   disabled={!canRestore}
                   ariaDescribedby={selectionStatusId}
@@ -296,11 +315,13 @@ export function ClusterSnapshotsPage({ connection }: { connection: AreaConnectio
             }}
             onChange={({ detail }) => {
               setSelectedId(undefined);
+              tags.close();
               goToPage(detail.currentPageIndex);
             }}
           />
         }
       />
+      <SnapshotTagsRegion ref={tagsRef} tags={tags} connection={connection} />
       {dialog?.kind === 'restore' && (
         <RestoreSnapshotDialog
           target={dialog.id}
