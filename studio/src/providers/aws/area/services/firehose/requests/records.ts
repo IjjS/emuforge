@@ -22,9 +22,12 @@ export interface PutRecordBatchResult {
   encrypted: boolean | undefined;
 }
 
-/** The record's exact UTF-8 bytes: nothing trimmed and no line break added. */
+/**
+ * The record's exact UTF-8 bytes: nothing trimmed and no line break added. They are this realm's `Uint8Array`, the
+ * only one the SDK sends as a blob.
+ */
 export function recordBytes(text: string): Uint8Array {
-  return new TextEncoder().encode(text);
+  return Uint8Array.from(new TextEncoder().encode(text));
 }
 
 function outcomeOf(entry: PutRecordBatchResponseEntry | undefined): RecordOutcome {
