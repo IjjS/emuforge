@@ -1162,8 +1162,12 @@ describe('create volume without a connection', () => {
       act(() => choice(name).openDropdown());
       await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
       await act(async () => check.reject(new RequestError({ kind: 'not-implemented', operation })));
-      await screen.findByText(new RegExp(`501 Not Implemented for ${operation}`));
-      expect(field(name).findConstraint()?.getElement()).toHaveTextContent(`501 Not Implemented for ${operation}`);
+      // Attributes are not observed: the wrapper marks one to find the constraint, and the wait would never end.
+      await waitFor(
+        () =>
+          expect(field(name).findConstraint()?.getElement()).toHaveTextContent(`501 Not Implemented for ${operation}`),
+        { mutationObserverOptions: { childList: true, characterData: true, subtree: true } },
+      );
       await act(async () => listed.resolve({ items: [], next: 'page-2' }));
       expect(choice(name).findTrigger().getElement()).toHaveTextContent(shown);
       expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
