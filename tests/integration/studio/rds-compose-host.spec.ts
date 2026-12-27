@@ -1,4 +1,4 @@
-import createWrapper from '@cloudscape-design/components/test-utils/selectors';
+import createWrapper, { CopyToClipboardWrapper } from '@cloudscape-design/components/test-utils/selectors';
 import { CONTAINER } from './support/screen-rules';
 import { expect, startStack, test } from './support';
 import {
@@ -75,9 +75,9 @@ test('studio.rds-compose-host-endpoints-match-describe', async ({ ctx, page }) =
     const compose = connection.locator(createWrapper(':scope').findCopyToClipboard().toSelector()).filter({ has: copy });
     await expect(copy).toBeVisible();
     await expect(copy).toBeEnabled();
-    const address = '127.0.0.1:' + row.composePort;
-    await expect(compose).toHaveText(address);
-    await expect(compose.getByText(address, { exact: true })).toBeVisible();
+    const displayed = compose.locator(new CopyToClipboardWrapper(':scope').findDisplayedText().toSelector());
+    await expect(displayed).toBeVisible();
+    await expect(displayed).toHaveText('127.0.0.1:' + row.composePort);
     await expect(connection.getByText(/database ports published.*SQL client on the machine running Compose/)).toBeVisible();
   }
 });
