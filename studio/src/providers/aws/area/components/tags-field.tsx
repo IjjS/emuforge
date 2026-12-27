@@ -25,6 +25,8 @@ interface TagsFieldProps {
   /** The most rows the field takes; with that many "Add tag" is unavailable and `maxRowsReason` says why. */
   maxRows?: number | undefined;
   maxRowsReason?: string | undefined;
+  /** What a tag may be, shown under "Add tag" at all times; the limit's reason follows it. */
+  guidance?: string | undefined;
   ref?: Ref<TagsFieldRef> | undefined;
 }
 
@@ -44,6 +46,7 @@ export function TagsField({
   readOnly = false,
   maxRows,
   maxRowsReason,
+  guidance,
   ref,
 }: TagsFieldProps) {
   const keys = useRef(new Map<number, InputProps.Ref>());
@@ -65,6 +68,16 @@ export function TagsField({
   const items = numberRemoveButtons ? rows.map((row) => ({ ...row })) : rows;
   const locked = disabled === true || readOnly;
   const atLimit = maxRows !== undefined && rows.length >= maxRows;
+  const limitReason = atLimit ? maxRowsReason : undefined;
+  const additionalInfo =
+    guidance !== undefined && limitReason !== undefined ? (
+      <>
+        <div>{guidance}</div>
+        <div>{limitReason}</div>
+      </>
+    ) : (
+      (guidance ?? limitReason)
+    );
 
   return (
     <Container header={<Header variant="h2">{header}</Header>}>
@@ -76,7 +89,7 @@ export function TagsField({
           removeButtonAriaLabel: (row: TagRow) => `Remove tag ${String(items.indexOf(row) + 1)}`,
         })}
         disableAddButton={locked || atLimit}
-        {...(atLimit && maxRowsReason !== undefined && { additionalInfo: maxRowsReason })}
+        {...(additionalInfo !== undefined && { additionalInfo })}
         isItemRemovable={() => !locked}
         onAddButtonClick={() => onChange([...rows, { key: '', value: '' }])}
         onRemoveButtonClick={({ detail }) => onChange(rows.filter((_, index) => index !== detail.itemIndex))}

@@ -256,7 +256,7 @@ function Editing({
         <Container>
           <KeyValuePairs
             columns={4}
-            minColumnWidth={180}
+            minColumnWidth={260}
             items={[
               { label: 'Delivery stream', value: <NameText name={props.name} /> },
               { label: 'Destination', value: destinationLabel(opened.kind) },

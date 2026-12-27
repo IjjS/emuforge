@@ -1,4 +1,3 @@
-import Box from '@cloudscape-design/components/box';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import type { SelectProps } from '@cloudscape-design/components/select';
@@ -110,22 +109,18 @@ function TagsSection({ rows, onChange }: { rows: readonly TagRow[]; onChange: Ch
     return () => register(null);
   }, [bind, firstInvalid, inKey]);
   return (
-    <SpaceBetween size="xs">
-      <TagsField
-        ref={field}
-        numberRemoveButtons
-        rows={rows}
-        onChange={(next) => onChange(() => next)}
-        errors={shown ? check.errors : undefined}
-        valueErrors={shown ? check.valueErrors : undefined}
-        readOnly={pending}
-        maxRows={MAX_TAGS}
-        maxRowsReason={TAG_LIMIT_MESSAGE}
-      />
-      <Box color="text-body-secondary" fontSize="body-s">
-        Use up to 50 tags. Keys cannot start with aws:.
-      </Box>
-    </SpaceBetween>
+    <TagsField
+      ref={field}
+      numberRemoveButtons
+      rows={rows}
+      onChange={(next) => onChange(() => next)}
+      errors={shown ? check.errors : undefined}
+      valueErrors={shown ? check.valueErrors : undefined}
+      readOnly={pending}
+      maxRows={MAX_TAGS}
+      maxRowsReason={TAG_LIMIT_MESSAGE}
+      guidance="Use up to 50 tags. Keys cannot start with aws:."
+    />
   );
 }
 
