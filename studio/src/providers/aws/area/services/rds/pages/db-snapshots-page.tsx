@@ -37,18 +37,19 @@ import { useSnapshotTags } from '../resource-tag-target';
 
 const LOAD_FAILED = `Could not load ${DB_SNAPSHOTS_TITLE}.`;
 
+// With the compact table, these floors fit all seven columns at 1280 beside the side navigation: a name of 24 characters
+// stays on one line and the creation date takes two.
 const columns: TableProps.ColumnDefinition<DbSnapshot>[] = [
   {
     id: 'id',
     header: 'DB snapshot name',
     isRowHeader: true,
-    minWidth: '28ch',
+    minWidth: '25ch',
     cell: ({ id }) => <ValueText kind="name" value={id} />,
   },
   {
     id: 'status',
     header: 'Status',
-    minWidth: '16ch',
     cell: ({ status }) => <StatusValue status={status} />,
   },
   {
@@ -66,7 +67,7 @@ const columns: TableProps.ColumnDefinition<DbSnapshot>[] = [
   {
     id: 'source',
     header: 'Source DB instance',
-    minWidth: '28ch',
+    minWidth: '16ch',
     cell: ({ sourceId }) => <ValueText kind="name" value={sourceId} none={NONE} />,
   },
   {
@@ -79,7 +80,7 @@ const columns: TableProps.ColumnDefinition<DbSnapshot>[] = [
   {
     id: 'created',
     header: 'Created',
-    minWidth: '14ch',
+    minWidth: '22ch',
     cell: ({ createdAt }) => <ValueText kind="fixed" value={creationDateText(createdAt)} />,
   },
 ];
@@ -215,6 +216,7 @@ export function DbSnapshotsPage({ connection }: { connection: AreaConnection }) 
         }}
         columnDefinitions={columns}
         stickyColumns={{ first: 1 }}
+        contentDensity="compact"
         wrapLines
         loading={loading}
         loadingText={`Loading ${DB_SNAPSHOTS_TITLE}`}
