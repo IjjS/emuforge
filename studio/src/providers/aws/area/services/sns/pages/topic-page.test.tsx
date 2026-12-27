@@ -1711,6 +1711,78 @@ describe('GetTopicAttributes answered 501, across the topic page and "Create sub
     expect(reads()).toBe(2);
   });
 
+  it('to the open settings’ own read → the topic settings cannot be edited and "Create subscription" cannot be followed, each with the reason; the rest stays available', async () => {
+    vi.mocked(api.getTopic)
+      .mockResolvedValueOnce(standard({ pending: 0, policy: '{}' }))
+      .mockRejectedValue(notImplemented());
+    vi.mocked(api.listTopicTags).mockReset().mockResolvedValue([]);
+    vi.mocked(api.setTopicSetting).mockReset();
+    vi.mocked(api.listSubscriptions).mockResolvedValue({
+      subscriptions: [{ protocol: 'email', endpoint: 'dev@example.com', arn: `${ARN}:1`, pending: false }],
+    });
+    vi.mocked(api.getSubscriptionSettings).mockReset().mockResolvedValue({});
+    const router = open(pathOf(ARN));
+    await loaded();
+    const table = () => tabContent()?.findTable();
+    const actions = () => table()?.findHeaderSlot()?.findHeader()?.findActions()?.findAllButtons() ?? [];
+    await waitFor(() => {
+      expect(table()?.findRows()).toHaveLength(1);
+    });
+    expect(actions().at(-1)?.isDisabled()).toBe(false);
+    table()?.findRowSelectionArea(1)?.click();
+    actions()[0]?.click();
+    await waitFor(() => {
+      expect(pageContent()?.findAlert()).not.toBeNull();
+    });
+    const expectNotFollowed = (create: ReturnType<typeof actions>[number] | null | undefined) => {
+      expect(create?.getElement()).toHaveTextContent('Create subscription');
+      expect(create?.isDisabled()).toBe(true);
+      expect(create?.getElement()).toHaveAccessibleDescription(REASON);
+      create?.click();
+      expect(router.state.location.pathname).toBe(pathOf(ARN));
+    };
+    expectNotFollowed(actions().at(-1));
+    // "Subscription settings" and "Delete" of the selected subscription, and "Delete" of the topic.
+    expect(actions()[0]?.isDisabled()).toBe(false);
+    expect(actions()[2]?.isDisabled()).toBe(false);
+    expect(pageActions()?.findAllButtons()[1]?.isDisabled()).toBe(false);
+
+    // The list is still read again, here by a reconnection; the empty one has the action too.
+    vi.mocked(api.listSubscriptions).mockResolvedValue({ subscriptions: [] });
+    connection.set(notStartedResult());
+    connection.set(connectedResult());
+    await waitFor(() => {
+      expect(text(table()?.findEmptySlot()?.getElement())).toContain('No subscriptions');
+    });
+    expectNotFollowed(table()?.findEmptySlot()?.findButton());
+
+    PAGE.findTabs()?.findTabLinkById('settings')?.click();
+    await waitFor(() => {
+      expect(activeTab()).toBe('Settings');
+      expect(text(table()?.findEmptySlot()?.getElement())).toBe('No tags');
+    });
+    const edits = (tabContent()?.findAllContainers() ?? []).flatMap((container) => {
+      const header = container.findHeader()?.findHeader();
+      const edit = header?.findActions()?.findButton();
+      return header && edit?.getElement().textContent.startsWith('Edit') ? [{ header, edit }] : [];
+    });
+    expect(edits.map(({ header }) => text(header.findHeadingText().getElement()))).toEqual([
+      'Display name',
+      'Access policy',
+      'Encryption key',
+    ]);
+    for (const { edit } of edits) {
+      expect(edit.isDisabled()).toBe(true);
+      expect(edit.getElement()).toHaveAccessibleDescription(REASON);
+      edit.click();
+    }
+    expect(tabContent()?.findForm()).toBeNull();
+    expect(text(actions()[0]?.getElement())).toBe('Add tag');
+    expect(actions()[0]?.isDisabled()).toBe(false);
+    expect(api.setTopicSetting).not.toHaveBeenCalled();
+    expect(reads()).toBe(2);
+  });
+
   it('to the open settings’ own read, then another topic in the same page → the topic read before is not shown for it, or again on return', async () => {
     vi.mocked(api.getTopic)
       .mockResolvedValueOnce(standard({ pending: 0 }))

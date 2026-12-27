@@ -1,7 +1,7 @@
 import createWrapper, { type ModalWrapper } from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,6 +11,7 @@ import { PageFlashContext, type FlashResult } from '../../../components/page-fla
 import * as api from '../api';
 import { settingsTabHref } from '../format';
 import { TopicPage } from '../pages/topic-page';
+import { useTopicType } from '../queries';
 
 vi.mock('../api', async (importOriginal) => {
   const original = await importOriginal<typeof import('../api')>();
@@ -58,12 +59,13 @@ function TestPage() {
   );
 }
 
-function open() {
+function open(beside?: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[settingsTabHref(ARN)]}>
         <TestPage />
+        {beside}
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -277,6 +279,122 @@ describe('topic attribute editors', () => {
     await expectUnavailable('SetTopicAttributes');
     expect(screen.getByRole('button', { name: 'Edit display name' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Edit access policy' })).toBeDisabled();
+  });
+});
+
+function TypeReader() {
+  useTopicType(ENGINE, ARN);
+  return null;
+}
+
+/** Another reader of the same topic, as a subscription's settings are, that reads it once it is asked to. */
+function LaterReader() {
+  const [reads, setReads] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setReads(true);
+        }}
+      >
+        Read elsewhere
+      </button>
+      {reads && <TypeReader />}
+    </>
+  );
+}
+
+describe('GetTopicAttributes answered 501 to another reader of the topic (issue 546)', () => {
+  const REASON = 'Not implemented by the emulator: GetTopicAttributes.';
+  const settingsForm = () => settingsContent()?.findForm();
+  const saveButton = () => settingsForm()?.findActions()?.findAllButtons()[1];
+  const refuseElsewhere = async () => {
+    vi.mocked(api.getTopic).mockRejectedValue(unavailable('GetTopicAttributes'));
+    fireEvent.click(screen.getByRole('button', { name: 'Read elsewhere' }));
+    await waitFor(() => {
+      expect(PAGE.findContentLayout()?.findContent()?.findAlert()?.findContent().getElement()).toHaveTextContent(
+        'The emulator answered 501 Not Implemented for GetTopicAttributes.',
+      );
+    });
+  };
+  const expectSaveUnavailable = () => {
+    const button = saveButton();
+    expect(button?.getElement()).toHaveTextContent('Save changes');
+    expect(button?.isDisabled()).toBe(true);
+    expect(button?.getElement()).toHaveAccessibleDescription(REASON);
+    button?.click();
+    const form = settingsForm()?.getElement().closest('form');
+    if (!form) {
+      throw new Error('Missing the editor');
+    }
+    fireEvent.submit(form);
+    expect(api.setTopicSetting).not.toHaveBeenCalled();
+  };
+
+  it.each(['Display name', 'Access policy'])(
+    '%s being edited → the draft stays and cannot be saved, with the reason; "Cancel" leaves "Edit" unavailable',
+    async (label) => {
+      open(<LaterReader />);
+      const field = await editAttribute(label);
+      setField(field, 'draft');
+      await refuseElsewhere();
+      expect(screen.getByRole('textbox', { name: label })).toBe(field);
+      expect(field).toHaveValue('draft');
+      expect(field).toBeEnabled();
+      expectSaveUnavailable();
+      expect(field).toHaveValue('draft');
+
+      settingsForm()?.findActions()?.findButton()?.click();
+      expect(settingsForm()).toBeNull();
+      const edit = settingsContent()
+        ?.findAllContainers()
+        .map((container) => container.findHeader()?.findHeader())
+        .find((header) => header?.findHeadingText().getElement().textContent === label)
+        ?.findActions()
+        ?.findButton();
+      expect(edit?.getElement()).toHaveTextContent('Edit');
+      expect(edit?.isDisabled()).toBe(true);
+      expect(edit?.getElement()).toHaveAccessibleDescription(REASON);
+      expect(edit?.getElement()).toHaveFocus();
+      expect(api.getTopic).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('the encryption key being chosen → the choice stays and cannot be saved, with the reason', async () => {
+    kms.gate = undefined;
+    vi.stubGlobal('fetch', answerKms);
+    try {
+      open(<LaterReader />);
+      await chooseKey('beta');
+      expect(saveButton()?.isDisabled()).toBe(false);
+      await refuseElsewhere();
+      expect(await keyShown()).toContain('alias/beta');
+      expectSaveUnavailable();
+      expect(await keyShown()).toContain('alias/beta');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('a tag being edited → its draft stays and is saved: the tags are read and written on their own', async () => {
+    open(<LaterReader />);
+    setField(await editTag(), 'blue');
+    await refuseElsewhere();
+    expect(saveButton()?.isDisabled()).toBe(false);
+    saveButton()?.click();
+    await waitFor(() => {
+      expect(api.tagTopic).toHaveBeenCalledExactlyOnceWith(
+        ENGINE,
+        ARN,
+        { key: 'color', value: 'blue' },
+        expect.any(AbortSignal),
+      );
+    });
+    await waitFor(() => {
+      expect(api.listTopicTags).toHaveBeenCalledTimes(2);
+    });
+    expect(api.getTopic).toHaveBeenCalledTimes(2);
   });
 });
 
