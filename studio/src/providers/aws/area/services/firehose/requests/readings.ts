@@ -1,5 +1,6 @@
 import type {
   CreateDeliveryStreamInput,
+  DeliveryStreamEncryptionConfiguration,
   DestinationDescription,
   ExtendedS3DestinationDescription,
   ProcessingConfiguration,
@@ -224,4 +225,22 @@ export function canStartEncryption(stream: StreamDescription): boolean {
 /** By the reported status alone: a stopped stream still names its last key type. */
 export function canStopEncryption(stream: StreamDescription): boolean {
   return stream.DeliveryStreamEncryptionConfiguration?.Status === 'ENABLED';
+}
+
+export interface StreamEncryptionReading {
+  /** Encryption is off and the key returned with it is the last one the stream had, not one in use. */
+  historicalKey: boolean;
+  /** Encryption is being turned on or off, so neither may be asked for again yet. */
+  changing: boolean;
+}
+
+/** What a description's encryption says beyond its members. Both are false when the description has none. */
+export function readStreamEncryption(
+  encryption: DeliveryStreamEncryptionConfiguration | undefined,
+): StreamEncryptionReading {
+  const { Status: status, KeyType: keyType, KeyARN: keyArn } = encryption ?? {};
+  return {
+    historicalKey: status === 'DISABLED' && (keyType !== undefined || keyArn !== undefined),
+    changing: status === 'ENABLING' || status === 'DISABLING',
+  };
 }
