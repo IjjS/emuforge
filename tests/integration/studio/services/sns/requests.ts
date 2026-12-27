@@ -60,7 +60,8 @@ export async function refusal(call: Promise<unknown>) {
   } catch (e) {
     if (!(e instanceof Error && '$metadata' in e && (e.$metadata as { httpStatusCode: number }).httpStatusCode >= 400))
       throw e;
-    return { code: e.name, message: e.message };
+    // Query errors carry the service's Code separately from the SDK exception class.
+    return { code: 'Code' in e && typeof e.Code === 'string' ? e.Code : e.name, message: e.message };
   }
   throw new Error('Expected a direct refusal');
 }
@@ -169,9 +170,10 @@ export function direct(ctx: Ctx, port = ctx.emulatorPort) {
     await iam.attachRolePolicy(policy);
     clean(() => iam.detachRolePolicy(policy));
     const FunctionName = name();
-    const code = `import json
+    const code = `import json, base64
 def handler(event, context):
-    print("local-token=" + json.loads(event["body"])["Token"])
+    body = base64.b64decode(event["body"]) if event.get("isBase64Encoded") else event["body"]
+    print("local-token=" + json.loads(body)["Token"])
     return {"statusCode": 200, "body": "received"}
 `;
     const result = await lambda.createFunction({
@@ -196,7 +198,18 @@ def handler(event, context):
     clean(() => logs.deleteLogGroup({ logGroupName }));
     const url = (await lambda.createFunctionUrlConfig({ FunctionName, AuthType: 'NONE' })).FunctionUrl!;
     clean(() => lambda.deleteFunctionUrlConfig({ FunctionName }));
-    expect(new URL(url).origin).toBe(config.endpoint);
+    // SNS resolves the function URL inside the emulator. The host mapping has a different port.
+    const local = new URL(url);
+    expect(local.protocol).toBe('https:');
+    expect(local.hostname).toBe('127.0.0.1');
+    await lambda.addPermission({
+      FunctionName,
+      StatementId: name(),
+      Principal: '*',
+      Action: 'lambda:InvokeFunctionUrl',
+      FunctionUrlAuthType: 'NONE',
+    });
+    await lambda.addPermission({ FunctionName, StatementId: name(), Principal: '*', Action: 'lambda:InvokeFunction' });
     const arn = await sub(TopicArn, url, 'https');
     const token = await waitFor(30000, async () => {
       const records = await logs.filterLogEvents({ logGroupName });
