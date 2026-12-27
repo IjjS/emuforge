@@ -552,6 +552,64 @@ describe('a DB cluster', () => {
         expect(screen.queryByText(UNAVAILABLE)).toBeNull();
       },
     );
+
+    describe('the port for a separate port field', () => {
+      const PORT_FIELD = /separate port field/;
+      const portField = (port: number) =>
+        `If your SQL client has a separate port field, enter ${port}, not the Port reported below.`;
+
+      it.each(AURORA)('is the writer port of an $engine cluster that reports another Port', async (reported) => {
+        const { engine, port } = reported;
+        answer(found({ engine, port, endpoint: '127.0.0.1:28703' }));
+        open(PATH);
+        await loaded();
+
+        const section = screen.getByText(COMPOSE).parentElement?.parentElement as HTMLElement;
+        expect(section).toContainElement(screen.getByText(portField(28703)));
+        expect(screen.getByText(portField(28703))).toBeVisible();
+        expect(screen.getByText(GUIDANCE)).toBeVisible();
+        expect(pairsOf('Connection')['Port']).toBe(String(port));
+      });
+
+      it('follows a later answer, and goes when the reported Port is the writer port', async () => {
+        answer(found({ port: 5432, endpoint: 'db.local:28703' }));
+        open(PATH);
+        await loaded();
+        expect(screen.getByText(portField(28703))).toBeVisible();
+
+        answer(found({ port: 5432, endpoint: 'db.local:28704' }));
+        fireEvent.click(control('Refresh'));
+        expect(await screen.findByText(portField(28704))).toBeVisible();
+        expect(screen.getAllByText(PORT_FIELD)).toHaveLength(1);
+
+        answer(found({ port: 5432, endpoint: 'db.local:5432' }));
+        fireEvent.click(control('Refresh'));
+        await waitFor(() => {
+          expect(composeAddresses()).toEqual(['127.0.0.1:5432']);
+        });
+        expect(screen.queryByText(PORT_FIELD)).toBeNull();
+      });
+
+      it('is not explained when no Port is reported', async () => {
+        const cluster: clusterApi.DbCluster = { ...FULL, endpoint: 'db.local:28703' };
+        delete cluster.port;
+        answer({ found: true, cluster });
+        open(PATH);
+        await loaded();
+
+        expect(composeAddresses()).toEqual(['127.0.0.1:28703']);
+        expect(screen.queryByText(PORT_FIELD)).toBeNull();
+      });
+
+      it('is not explained when the writer endpoint has no usable port', async () => {
+        answer(found({ port: 5432, endpoint: 'db.local' }));
+        open(PATH);
+        await loaded();
+
+        expectUnavailable();
+        expect(screen.queryByText(PORT_FIELD)).toBeNull();
+      });
+    });
   });
 
   it('keeps the reported cluster endpoints when no port is reported', async () => {
