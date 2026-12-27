@@ -779,20 +779,134 @@ describe('Create subscription, the endpoint and dead-letter choices (issue 681, 
     expect(deadLetterValues()).toEqual(['', queueArn('inbox'), queueArn('audit')]);
   });
 
-  it("a FIFO topic → the dead-letter queues are FIFO whatever the endpoint's kind, and the description says FIFO", async () => {
+  const openFifo = async () => {
     vi.mocked(api.getTopic).mockResolvedValue(fifoTopic());
-    open(`/aws/sns/topics/topic/${encodeURIComponent(`${ARN}.fifo`)}/subscribe`);
+    const router = open(`/aws/sns/topics/topic/${encodeURIComponent(`${ARN}.fifo`)}/subscribe`);
     await loaded();
+    return router;
+  };
+  const deadLetterTrigger = () => text(deadLetterSelect().findTrigger().getElement());
+  const deadLetterWarning = () => fieldOf('Dead-letter queue').findWarning()?.getElement();
+
+  it('a FIFO topic, no endpoint yet → the dead-letter queues are FIFO, and the description says FIFO', async () => {
+    await openFifo();
     expect(text(descriptionOf('Dead-letter queue'))).toMatch(
       /Only FIFO queues: a dead-letter queue is of the topic's type\./,
     );
     expect(descriptionOf('Dead-letter queue')).toBeVisible();
-    await choose(queueArn('inbox'));
     deadLetterSelect().openDropdown();
     await waitFor(() => {
       expect(deadLetterSelect().findDropdown().findOptionByValue(queueArn('jobs.fifo'))).not.toBeNull();
     });
     expect(deadLetterValues()).toEqual(['', queueArn('jobs.fifo'), queueArn('ledger.fifo')]);
+  });
+
+  it.each([
+    { kind: 'standard', endpoint: 'inbox', target: 'audit' },
+    { kind: 'FIFO', endpoint: 'jobs.fifo', target: 'ledger.fifo' },
+  ])(
+    "a FIFO topic, a $kind queue as the endpoint → the other queues of the endpoint's kind, described so; the one chosen is sent",
+    async ({ kind, endpoint, target }) => {
+      await openFifo();
+      await choose(queueArn(endpoint));
+      expect(text(descriptionOf('Dead-letter queue'))).toContain(
+        `Only ${kind} queues: a dead-letter queue is of the endpoint queue's type.`,
+      );
+      expect(descriptionOf('Dead-letter queue')).toBeVisible();
+      deadLetterSelect().openDropdown();
+      await waitFor(() => {
+        expect(deadLetterSelect().findDropdown().findOptionByValue(queueArn(target))).not.toBeNull();
+      });
+      expect(deadLetterValues()).toEqual(['', queueArn(target)]);
+      deadLetterSelect().selectOptionByValue(queueArn(target));
+      submit();
+      await waitFor(() => {
+        expect(api.subscribe).toHaveBeenCalledOnce();
+      });
+      expect(vi.mocked(api.subscribe).mock.calls[0]?.[1]).toEqual({
+        topicArn: `${ARN}.fifo`,
+        protocol: 'sqs',
+        endpoint: queueArn(endpoint),
+        deadLetterTargetArn: queueArn(target),
+      });
+    },
+  );
+
+  it.each([
+    { kind: 'standard', endpoint: 'inbox', held: ['inbox', 'jobs.fifo'], empty: 'No standard queues in the emulator' },
+    { kind: 'FIFO', endpoint: 'jobs.fifo', held: ['inbox', 'jobs.fifo'], empty: 'No FIFO queues in the emulator' },
+  ])(
+    'a FIFO topic, the one $kind queue as the endpoint → the empty dead-letter list names that kind',
+    async ({ endpoint, held, empty }) => {
+      queueNames = held;
+      await openFifo();
+      await choose(queueArn(endpoint));
+      deadLetterSelect().openDropdown();
+      await waitFor(() => {
+        expect(text(deadLetterSelect().findDropdown().getElement())).toContain(empty);
+      });
+      expect(deadLetterValues()).toEqual(['']);
+    },
+  );
+
+  it('a FIFO topic, a FIFO dead-letter queue, then a standard endpoint → cleared, the field says why until another is chosen; not sent', async () => {
+    await openFifo();
+    await chooseDeadLetter(queueArn('ledger.fifo'));
+    expect(deadLetterWarning()).toBeUndefined();
+    await choose(queueArn('inbox'));
+    const why =
+      'ledger.fifo was cleared: the endpoint is a standard queue, so its dead-letter queue must be standard too.';
+    expect(deadLetterTrigger()).toContain('None');
+    expect(text(deadLetterWarning())).toBe(why);
+    expect(deadLetterWarning()).toBeVisible();
+    // Another endpoint of the same kind: the reason still holds.
+    await choose(queueArn('audit'));
+    expect(text(deadLetterWarning())).toBe(why);
+    await chooseDeadLetter(queueArn('inbox'));
+    expect(deadLetterWarning()).toBeUndefined();
+    submit();
+    await waitFor(() => {
+      expect(api.subscribe).toHaveBeenCalledOnce();
+    });
+    expect(vi.mocked(api.subscribe).mock.calls[0]?.[1]).toMatchObject({ deadLetterTargetArn: queueArn('inbox') });
+  });
+
+  it('a FIFO topic, the endpoint changed from a standard queue to a FIFO one → the standard choice cleared with why, and the subscription created without it', async () => {
+    await openFifo();
+    await choose(queueArn('inbox'));
+    await chooseDeadLetter(queueArn('audit'));
+    await choose(queueArn('jobs.fifo'));
+    expect(deadLetterTrigger()).toContain('None');
+    expect(text(deadLetterWarning())).toBe(
+      'audit was cleared: the endpoint is a FIFO queue, so its dead-letter queue must be FIFO too.',
+    );
+    submit();
+    await waitFor(() => {
+      expect(api.subscribe).toHaveBeenCalledOnce();
+    });
+    expect(vi.mocked(api.subscribe).mock.calls[0]?.[1]).toEqual({
+      topicArn: `${ARN}.fifo`,
+      protocol: 'sqs',
+      endpoint: queueArn('jobs.fifo'),
+    });
+  });
+
+  it('a FIFO topic, the endpoint back on a queue of the cleared choice\'s kind → the reason goes, the field stays on "None"', async () => {
+    await openFifo();
+    await chooseDeadLetter(queueArn('ledger.fifo'));
+    await choose(queueArn('inbox'));
+    expect(deadLetterWarning()).toBeDefined();
+    await choose(queueArn('jobs.fifo'));
+    expect(deadLetterWarning()).toBeUndefined();
+    expect(deadLetterTrigger()).toContain('None');
+  });
+
+  it('a FIFO topic, a FIFO dead-letter queue, then a FIFO endpoint → kept, nothing said', async () => {
+    await openFifo();
+    await chooseDeadLetter(queueArn('ledger.fifo'));
+    await choose(queueArn('jobs.fifo'));
+    expect(deadLetterTrigger()).toContain('ledger.fifo');
+    expect(deadLetterWarning()).toBeUndefined();
   });
 
   it('the endpoint queue is not offered as the dead-letter queue', async () => {

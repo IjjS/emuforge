@@ -98,10 +98,40 @@ interface SubscribeForm {
   endpoint: EndpointChoice | undefined;
   /** The queue for messages the subscription cannot deliver; `undefined` for "None". */
   deadLetter: QueueItem | undefined;
+  /** The dead-letter queue the endpoint chosen after it cleared, being of the other kind; said until it is replaced. */
+  clearedDeadLetter?: QueueItem | undefined;
   allow: boolean;
 }
 
 const START: SubscribeForm = { protocol: 'sqs', endpoint: undefined, deadLetter: undefined, allow: true };
+
+/**
+ * The form with `endpoint` chosen. A queue takes a dead-letter queue of its own kind, whatever the topic's, and never
+ * itself: a dead-letter queue that is either starts again, and one of the other kind is kept aside for the field to say
+ * why. Only a queue decides this; the other protocols are a standard topic's, whose queues are all standard.
+ */
+function withEndpoint(form: SubscribeForm, endpoint: EndpointChoice): SubscribeForm {
+  if (endpoint.protocol !== 'sqs') {
+    return { ...form, endpoint };
+  }
+  const { deadLetter, clearedDeadLetter } = form;
+  if (deadLetter !== undefined && deadLetter.fifo !== endpoint.fifo) {
+    return { ...form, endpoint, deadLetter: undefined, clearedDeadLetter: deadLetter };
+  }
+  return {
+    ...form,
+    endpoint,
+    deadLetter: deadLetter?.arn === endpoint.arn ? undefined : deadLetter,
+    // Back on a queue of its kind, what was cleared could be chosen again: the reason no longer holds.
+    clearedDeadLetter: clearedDeadLetter?.fifo === endpoint.fifo ? undefined : clearedDeadLetter,
+  };
+}
+
+/** Why the dead-letter field is back on "None": the queue chosen was not of the endpoint queue's kind. */
+function clearedText(cleared: QueueItem): string {
+  const kind = cleared.fifo ? 'standard' : 'FIFO';
+  return `${cleared.name} was cleared: the endpoint is a ${kind} queue, so its dead-letter queue must be ${kind} too.`;
+}
 
 /** Whether anything differs from what the form showed when it opened (`aws-area.md`, entry 5). */
 function differs(form: SubscribeForm): boolean {
@@ -317,6 +347,10 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
   const read = topic.value;
   // The topic's type, read with the form's own `GetTopicAttributes`; the choices are held until it is.
   const topicFifo = read?.found === true ? read.topic.fifo : undefined;
+  // The dead-letter queue is of the endpoint queue's kind; of the topic's before a queue is chosen and for the others.
+  const endpointQueue = form.endpoint?.protocol === 'sqs' ? form.endpoint : undefined;
+  const deadLetterFifo = endpointQueue?.fifo ?? topicFifo === true;
+  const deadLetterKind = deadLetterFifo ? 'fifo' : 'standard';
   const deliveryProtocol = deliveryProtocolOf(form.protocol);
   const topicFailure = topic.failure === undefined ? undefined : readFailureState(topic.failure, connection, 'topic');
   // A failed read of the topic is said once, as the topic's page says it; "Retry" shows the loading state between, so a
@@ -416,15 +450,7 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
                   errors={endpointErrors}
                   ref={endpointRef}
                   onChange={(endpoint) => {
-                    // The queue chosen as the endpoint cannot also hold its own dead letters: that choice starts again.
-                    setForm((current) => ({
-                      ...current,
-                      endpoint,
-                      deadLetter:
-                        endpoint.protocol === 'sqs' && current.deadLetter?.arn === endpoint.arn
-                          ? undefined
-                          : current.deadLetter,
-                    }));
+                    setForm((current) => withEndpoint(current, endpoint));
                   }}
                 />
                 {deliveryProtocol !== undefined && (
@@ -440,25 +466,30 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
                 )}
                 <FormField
                   label={DEAD_LETTER_LABEL}
-                  description={topicFifo === undefined ? undefined : deadLetterDescription(topicFifo)}
+                  description={
+                    topicFifo === undefined
+                      ? undefined
+                      : deadLetterDescription(deadLetterFifo, endpointQueue !== undefined)
+                  }
+                  warningText={form.clearedDeadLetter === undefined ? undefined : clearedText(form.clearedDeadLetter)}
                 >
                   <ChoiceSelect<QueueItem>
                     source={{
                       ...queueChoices(engineOrigin, {
-                        kind: topicFifo === true ? 'fifo' : 'standard',
-                        without: form.endpoint?.protocol === 'sqs' ? [form.endpoint.arn] : [],
+                        kind: deadLetterKind,
+                        without: endpointQueue === undefined ? [] : [endpointQueue.arn],
                       }),
                       ready: topicFifo !== undefined,
                     }}
                     connection={connection}
                     things="queues"
-                    none={noQueuesText(topicFifo === true ? 'fifo' : 'standard')}
+                    none={noQueuesText(deadLetterKind)}
                     fixed={NO_DEAD_LETTER}
                     fixedDescription={NO_DEAD_LETTER_ON_CREATE}
                     triggerVariant="option"
                     value={form.deadLetter}
                     onChange={(deadLetter) => {
-                      setForm((current) => ({ ...current, deadLetter }));
+                      setForm((current) => ({ ...current, deadLetter, clearedDeadLetter: undefined }));
                     }}
                   />
                 </FormField>
