@@ -738,6 +738,135 @@ describe.each([
       },
     );
 
+    describe('focus', () => {
+      const confirm = (label: string) => inDialog().getByRole('button', { name: label });
+      const status = () => inDialog().queryByRole('link', { name: 'Connection status' });
+      const focus = (element: HTMLElement) => {
+        act(() => element.focus());
+        expect(element).toHaveFocus();
+      };
+      const onTitle = () =>
+        expect(dialog().findHeader().getElement()).toContainElement(document.activeElement as HTMLElement);
+      /** Esc where focus is, as a keyboard sends it, with no Tab before it. */
+      async function escapes() {
+        fireEvent.keyDown(document.activeElement as Element, { key: 'Escape', code: 'Escape', keyCode: 27 });
+        await closed();
+        expect(requests()).toEqual([]);
+      }
+      /** The action filled in, with focus on its button. */
+      async function ready() {
+        await open(ENV, TEAM);
+        const label = await action.open();
+        focus(confirm(label));
+        return label;
+      }
+      /** The open action's reading failed, with focus on "Retry". */
+      async function failed() {
+        await ready();
+        subject.fails(refused(subject.readOperation, 'InternalError', 'broke'));
+        fireEvent.click(button('Refresh'));
+        await waitFor(() => expect(text(dialog().getElement())).toContain('InternalError: broke'));
+        focus(confirm('Retry'));
+      }
+
+      it.each<[string, CheckResult]>([
+        ['the emulator', STOPPED],
+        ['the engine', { kind: 'engine-unreachable', checkedAt: 0 } as CheckResult],
+      ])('on its button, %s lost → on the title; Esc closes', async (_, lost) => {
+        const label = await ready();
+        hand(lost);
+        expect(isDisabled(confirm(label))).toBe(true);
+        onTitle();
+        await escapes();
+      });
+
+      it('on its button, lost and back → still on the title, the input kept; Esc closes', async () => {
+        const label = await ready();
+        hand(STOPPED);
+        hand(CONNECTED);
+        await waitFor(() => expect(isDisabled(confirm(label))).toBe(false));
+        onTitle();
+        expect(action.input()).toEqual(action.typed);
+        await escapes();
+      });
+
+      it('on "Connection status", back → on the title; Esc closes', async () => {
+        await ready();
+        hand(STOPPED);
+        focus(status() as HTMLElement);
+        hand(CONNECTED);
+        await waitFor(() => expect(status()).toBeNull());
+        onTitle();
+        await escapes();
+      });
+
+      it('"Retry" pressed → on the title while it reads and once it is answered; Esc closes', async () => {
+        await failed();
+        const reads = subject.holdReads();
+        press('Retry');
+        await waitFor(() => expect(text(dialog().getElement())).toContain(`Reading the ${subject.word} again.`));
+        onTitle();
+        await reads.returns(0, [ENV, TEAM]);
+        await waitFor(() => expect(text(dialog().getElement())).not.toContain(`Reading the ${subject.word} again.`));
+        onTitle();
+        await escapes();
+      });
+
+      it.each(['field', 'Cancel', 'close'])('on a working control (%s) → there through an outage', async (which) => {
+        await open(ENV, TEAM);
+        await action.open();
+        const control = () => {
+          if (which === 'field') return field(action.kind === 'delete' ? CONFIRM : 'Value');
+          if (which === 'Cancel') return confirm('Cancel');
+          return dialog().findDismissButton().getElement();
+        };
+        focus(control());
+        hand(STOPPED);
+        await settled();
+        expect(control()).toHaveFocus();
+        hand(CONNECTED);
+        await waitFor(() => expect(status()).toBeNull());
+        await settled();
+        expect(control()).toHaveFocus();
+        await escapes();
+      });
+
+      it.each(['field', 'button'])(
+        'sent from its %s → in the dialog while in flight, through an outage too; refused → on the reason',
+        async (from) => {
+          const writes = hold(action.request);
+          const label = await ready();
+          const sent = confirm(label);
+          const input = field(action.kind === 'delete' ? CONFIRM : 'Value');
+          if (from === 'field') focus(input);
+          const form = dialog().findContent().find('form')?.getElement();
+          if (from === 'button') press(label);
+          else if (form !== undefined) fireEvent.submit(form);
+          else fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', keyCode: 13 });
+          await waitFor(() => expect(writes).toHaveLength(1));
+          // The area's confirmation disables its button while it deletes, so focus is on the title then.
+          const sender = document.activeElement as HTMLElement;
+          if (from === 'field') expect(input).toHaveFocus();
+          else if (action.kind === 'delete') onTitle();
+          else expect(sent).toHaveFocus();
+          for (const result of [STOPPED, CONNECTED]) {
+            hand(result);
+            await settled();
+            expect(sender).toHaveFocus();
+          }
+          fireEvent.keyDown(sender, { key: 'Escape', code: 'Escape', keyCode: 27 });
+          expect(PAGE.findModal()).not.toBeNull();
+          await answer(() => writes[0]?.reject(refused(operation, 'InvalidParameterValue', 'aws: is reserved')));
+          await waitFor(() =>
+            expect(document.activeElement).toHaveTextContent('InvalidParameterValue: aws: is reserved'),
+          );
+          expect(dialog().getElement()).toContainElement(document.activeElement as HTMLElement);
+          expect(action.input()).toEqual(action.typed);
+          expect(writes).toHaveLength(1);
+        },
+      );
+    });
+
     it('refused, then another resource → the dialog and its draft gone', async () => {
       const { router, write } = await submitted();
       await write((call) => call.reject(refused(operation, 'InvalidParameterValue', 'aws: is reserved')));
