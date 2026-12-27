@@ -104,7 +104,7 @@ export function ParametersTable({
   unavailable,
   onEdit,
 }: ParametersTableProps) {
-  const { items, loading, currentPage, pagesCount, openEnd, pastEnd } = listing;
+  const { items, failure: readFailure, loading, currentPage, pagesCount, openEnd, pastEnd } = listing;
   const rows = items ?? [];
   const selected = rows.find(({ name }) => name === selectedName);
   let editReason = unavailable;
@@ -173,7 +173,7 @@ export function ParametersTable({
           currentPageIndex={currentPage}
           pagesCount={pagesCount}
           openEnd={openEnd}
-          disabled={loading}
+          disabled={loading || readFailure?.kind === 'not-implemented'}
           ariaLabels={{
             nextPageLabel: 'Next',
             previousPageLabel: 'Previous',

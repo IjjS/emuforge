@@ -5,7 +5,7 @@ import { useRef, useState } from 'react';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { actionFailureItem } from '../../../components/failure-states';
 import { nameIdentity } from '../../../components/name-identity';
-import { usePageFlash, type FlashItem } from '../../../components/page-flash';
+import { usePageFlash, type FlashItem, type FlashResult } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ParameterGroupForm } from '../components/parameter-group-form';
@@ -17,6 +17,26 @@ import { useParameterGroupActions } from '../parameter-group-queries';
 
 interface CreatePageProps {
   connection: AreaConnection;
+}
+
+/** What the list says of a created group: the name the emulator gave it, as the link to its page, or that it gave none. */
+function createdItems(kind: ParameterGroupKind, name: string | undefined): FlashResult {
+  const { one } = PARAMETER_GROUP_WORDS[kind];
+  return name === undefined
+    ? [
+        { type: 'success', content: `${one} created.` },
+        { type: 'info', content: `The emulator did not return the name of the new ${one}.` },
+      ]
+    : [
+        {
+          type: 'success',
+          content: (
+            <>
+              {one} <ParameterGroupFlashLink kind={kind} name={name} /> created.
+            </>
+          ),
+        },
+      ];
 }
 
 /** "Create" of `kind`: a created group leads back to its list, whose flash links to it by the name the emulator gave it. */
@@ -42,20 +62,7 @@ function ParameterGroupCreatePage({ kind, connection }: CreatePageProps & { kind
     try {
       const name = await create(group, signal);
       if (signal.aborted) return;
-      flash.handOver(
-        listPath,
-        [
-          {
-            type: 'success',
-            content: (
-              <>
-                {one} <ParameterGroupFlashLink kind={kind} name={name} /> created.
-              </>
-            ),
-          },
-        ],
-        acceptedNote(operation),
-      );
+      flash.handOver(listPath, createdItems(kind, name), acceptedNote(operation));
     } catch (error) {
       if (signal.aborted) return;
       const refused = failureOf(error, operation);

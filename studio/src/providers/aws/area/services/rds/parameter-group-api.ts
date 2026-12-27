@@ -22,7 +22,8 @@ import { CHOICE_OPERATIONS, CHOICES_PAGE_SIZE } from './choices-api';
 
 // The calls of the parameter group screens (issue 582). DB parameter groups and DB cluster parameter groups are two
 // kinds that may hold equal names: each has commands and a name member of its own, and no call reaches the other kind.
-// The emulator may give a new group another name than the one asked for (it lowers its case).
+// The emulator may give a new group another name than the one asked for (it lowers its case), so a creation answers the
+// name it gave and never the one asked for.
 
 export type ParameterGroupKind = 'db' | 'cluster';
 
@@ -195,12 +196,12 @@ export async function getDbParameterGroup(
   return named(dbGroups(output.DBParameterGroups), name);
 }
 
-/** Creates a DB parameter group; answers the name the emulator gave it. */
+/** Creates a DB parameter group; answers the name the emulator gave it, `undefined` when its answer has none. */
 export async function createDbParameterGroup(
   endpoint: string,
   { name, description, family, tags }: NewParameterGroup,
   signal: AbortSignal,
-): Promise<string> {
+): Promise<string | undefined> {
   const output = await sendRds(
     endpoint,
     PARAMETER_GROUP_OPERATIONS.db.create,
@@ -216,7 +217,7 @@ export async function createDbParameterGroup(
       ),
     signal,
   );
-  return text(output.DBParameterGroup?.DBParameterGroupName) ?? name;
+  return text(output.DBParameterGroup?.DBParameterGroupName);
 }
 
 /** One page of the parameters of the DB parameter group `name`. */
@@ -298,12 +299,12 @@ export async function getClusterParameterGroup(
   return named(clusterGroups(output.DBClusterParameterGroups), name);
 }
 
-/** Creates a DB cluster parameter group; answers the name the emulator gave it. */
+/** Creates a DB cluster parameter group; answers the name the emulator gave it, `undefined` when its answer has none. */
 export async function createClusterParameterGroup(
   endpoint: string,
   { name, description, family, tags }: NewParameterGroup,
   signal: AbortSignal,
-): Promise<string> {
+): Promise<string | undefined> {
   const output = await sendRds(
     endpoint,
     PARAMETER_GROUP_OPERATIONS.cluster.create,
@@ -319,7 +320,7 @@ export async function createClusterParameterGroup(
       ),
     signal,
   );
-  return text(output.DBClusterParameterGroup?.DBClusterParameterGroupName) ?? name;
+  return text(output.DBClusterParameterGroup?.DBClusterParameterGroupName);
 }
 
 /** One page of the parameters of the DB cluster parameter group `name`. */

@@ -13,7 +13,6 @@ import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
 import {
   actionFailureItem,
-  ReadFailure,
   readFailureState,
   useAnnouncer,
   type ReadFailureState,
@@ -26,9 +25,11 @@ import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { RdsReadFailure } from '../components/db-snapshot-read-failure';
 import { ParameterEditorDialog } from '../components/parameter-editor-dialog';
 import { ParametersTable } from '../components/parameters-table';
 import { refreshGuidance, useAcceptedOperation } from '../db-snapshot-accepted';
+import { unsupportedReason } from '../db-snapshot-unsupported';
 import { NONE } from '../format';
 import {
   PARAMETER_GROUP_OPERATIONS,
@@ -127,6 +128,17 @@ function ParameterGroupPage({ kind, connection, params }: ScreenPageProps & { ki
     refreshGroup();
     showPage(1);
   };
+  // "Refresh" sends both reads; one the emulator does not implement is left out, and with both it is unavailable.
+  const groupUnsupported = unsupportedReason(groupFailure);
+  const parametersUnsupported = unsupportedReason(listing.failure);
+  const refreshReason =
+    groupUnsupported !== undefined && parametersUnsupported !== undefined
+      ? `${groupUnsupported} ${parametersUnsupported}`
+      : undefined;
+  const handleRefresh = () => {
+    if (groupUnsupported === undefined) refreshGroup();
+    if (parametersUnsupported === undefined) showPage(1);
+  };
 
   const missing = group === null || isMissing(groupFailure);
   const groupState = groupFailure === undefined || missing ? undefined : failureStateOf(groupFailure, connection, one);
@@ -184,9 +196,14 @@ function ParameterGroupPage({ kind, connection, params }: ScreenPageProps & { ki
   };
 
   let details;
-  if (groupState !== undefined) {
+  if (groupFailure !== undefined && groupState !== undefined) {
     details = (
-      <ReadFailure state={groupState} guidance={refreshGuidance(acceptedOfGroup, one)} onRetry={refreshGroup} />
+      <RdsReadFailure
+        failure={groupFailure}
+        state={groupState}
+        guidance={refreshGuidance(acceptedOfGroup, one)}
+        onRetry={refreshGroup}
+      />
     );
   } else if (group === undefined || group === null) {
     details = (
@@ -200,7 +217,18 @@ function ParameterGroupPage({ kind, connection, params }: ScreenPageProps & { ki
 
   return (
     <SpaceBetween size="l">
-      <Header variant="h1" actions={<Button iconName="refresh" ariaLabel="Refresh" onClick={refreshAll} />}>
+      <Header
+        variant="h1"
+        actions={
+          <Button
+            iconName="refresh"
+            ariaLabel="Refresh"
+            disabled={refreshReason !== undefined}
+            {...(refreshReason === undefined ? {} : { disabledReason: refreshReason })}
+            onClick={handleRefresh}
+          />
+        }
+      >
         <NameText name={name} />
       </Header>
       {missing ? (
@@ -212,8 +240,10 @@ function ParameterGroupPage({ kind, connection, params }: ScreenPageProps & { ki
             listing={listing}
             onPage={showPage}
             failure={
+              listing.failure &&
               parametersState && (
-                <ReadFailure
+                <RdsReadFailure
+                  failure={listing.failure}
                   state={parametersState}
                   guidance={refreshGuidance(acceptedHere, 'parameters')}
                   onRetry={listing.refresh}
