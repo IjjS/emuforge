@@ -31,8 +31,11 @@ let endpoint: string;
 let port = 9760;
 let sent: Sent[];
 let sessions: number;
+/** Holds back the sessions asked for until it resolves. */
+let sessionHeld: Promise<void> | undefined;
 
 beforeEach(() => {
+  sessionHeld = undefined;
   port += 1;
   endpoint = `http://127.0.0.1:${String(port)}`;
   sent = [];
@@ -41,7 +44,9 @@ beforeEach(() => {
     const request = new Request(input, init);
     if (new URL(request.url).pathname === SESSION_PATH) {
       sessions += 1;
-      return Response.json({ token: `session-${String(sessions)}` });
+      const token = `session-${String(sessions)}`;
+      await sessionHeld;
+      return Response.json({ token });
     }
     const body = JSON.parse(await request.clone().text()) as Record<string, unknown>;
     return new Promise<Response>((resolve, reject) => {
@@ -562,6 +567,40 @@ describe('what a stream may be sent', () => {
     }
     expect(api.canStopEncryption(streamOf())).toBe(false);
   });
+
+  const KEY_ARN = 'arn:aws:kms:us-east-1:000000000000:key/k-1';
+  it.each<[string, Parameters<typeof api.readStreamEncryption>[0], api.StreamEncryptionReading]>([
+    ['nothing', undefined, { historicalKey: false, changing: false }],
+    ['no status', { KeyType: 'AWS_OWNED_CMK' }, { historicalKey: false, changing: false }],
+    ['DISABLED without a key', { Status: 'DISABLED' }, { historicalKey: false, changing: false }],
+    [
+      'DISABLED with a failure and no key',
+      { Status: 'DISABLED', FailureDescription: { Type: 'UNKNOWN_ERROR', Details: 'x' } },
+      { historicalKey: false, changing: false },
+    ],
+    [
+      'DISABLED with the last key type',
+      { Status: 'DISABLED', KeyType: 'AWS_OWNED_CMK' },
+      { historicalKey: true, changing: false },
+    ],
+    ['DISABLED with the last key', { Status: 'DISABLED', KeyARN: KEY_ARN }, { historicalKey: true, changing: false }],
+    ...(['ENABLING', 'DISABLING'] as const).map(
+      (Status): [string, Parameters<typeof api.readStreamEncryption>[0], api.StreamEncryptionReading] => [
+        `${Status} with its key`,
+        { Status, KeyType: 'CUSTOMER_MANAGED_CMK', KeyARN: KEY_ARN },
+        { historicalKey: false, changing: true },
+      ],
+    ),
+    ...(['ENABLED', 'ENABLING_FAILED', 'DISABLING_FAILED'] as const).map(
+      (Status): [string, Parameters<typeof api.readStreamEncryption>[0], api.StreamEncryptionReading] => [
+        `${Status} with its key`,
+        { Status, KeyType: 'CUSTOMER_MANAGED_CMK', KeyARN: KEY_ARN },
+        { historicalKey: false, changing: false },
+      ],
+    ),
+  ])('reads encryption described with %s', (_, encryption, reading) => {
+    expect(api.readStreamEncryption(encryption)).toEqual(reading);
+  });
 });
 
 const PUTS = [
@@ -850,5 +889,98 @@ describe('the hooks', () => {
     await act(async () => Promise.resolve());
     expect(sent.slice(5).map(({ request }) => request.signal.aborted)).toEqual([false, false, false, false]);
     expect(sent).toHaveLength(9);
+  });
+
+  /** Sessions asked for from now on wait for the returned release. */
+  function holdSessions() {
+    let release: () => void = () => undefined;
+    sessionHeld = new Promise((resolve) => {
+      release = resolve;
+    });
+    return () => act(async () => release());
+  }
+
+  type WriteView = ReturnType<typeof mount<string | undefined, ReturnType<(typeof WRITES)[number]['use']>>>;
+  const SWITCHES: { change: string; apply: (view: WriteView) => void }[] = [
+    { change: 'the page shows another target', apply: ({ rerender }) => rerender('two') },
+    {
+      change: 'the page is replaced by one of another target',
+      apply: ({ unmount }) => {
+        unmount();
+        mount(() => hooks.useCreateStream(on('two')), undefined);
+      },
+    },
+    {
+      change: 'the target changes and changes back',
+      apply: ({ rerender }) => {
+        rerender('two');
+        rerender('one');
+      },
+    },
+    { change: 'no Firehose page is left to see a change', apply: ({ unmount }) => unmount() },
+  ];
+  const UNCHANGED: typeof SWITCHES = [
+    { change: 'the page stays', apply: () => undefined },
+    { change: 'the engine names no target for a while', apply: ({ rerender }) => rerender(undefined) },
+    {
+      change: 'another page of the same target replaces it',
+      apply: ({ unmount }) => {
+        unmount();
+        mount(() => hooks.useCreateStream(on('one')), undefined);
+      },
+    },
+  ];
+  const ONCE_ONLY = ['PutRecord', 'PutRecordBatch'];
+
+  /** Submit `use`'s write and leave it waiting: for its first session, or for one after a refusal. */
+  async function waiting(use: (typeof WRITES)[number]['use'], wait: 'first' | 'renewed') {
+    const view: WriteView = mount((target: string | undefined) => use(on(target)), 'one');
+    const accepted = vi.fn();
+    let release = holdSessions();
+    act(() => view.result.current.submit(accepted));
+    await waitFor(() => expect(sessions).toBe(1));
+    if (wait === 'renewed') {
+      await release();
+      const refused = await call(1);
+      release = holdSessions();
+      await reply(refused, refusal('SessionInvalid'), 401);
+      await waitFor(() => expect(sessions).toBe(2));
+    }
+    return { view, accepted, release, before: sent.length };
+  }
+
+  const WAITS = WRITES.flatMap(({ write, use }) =>
+    (ONCE_ONLY.includes(write) ? (['first'] as const) : (['first', 'renewed'] as const)).map((wait) => ({
+      write,
+      use,
+      wait,
+    })),
+  );
+
+  describe.each(WAITS)('$write waiting for its $wait session', ({ write, use, wait }) => {
+    it.each(SWITCHES)('is never sent once $change', async ({ apply }) => {
+      const { view, accepted, release, before } = await waiting(use, wait);
+      apply(view);
+      // Asks for the same session after the write, so the write would have left first.
+      const probe = api.describeDeliveryStream(endpoint, 'probe', signal());
+      await release();
+      const next = await call(before + 1);
+      expect([next.operation, next.body]).toEqual(['DescribeDeliveryStream', { DeliveryStreamName: 'probe' }]);
+      await reply(next, described('probe'));
+      await probe;
+      expect(sent).toHaveLength(before + 1);
+      expect(accepted).not.toHaveBeenCalled();
+    });
+
+    it.each(UNCHANGED)('is sent once when $change', async ({ apply }) => {
+      const { view, accepted, release, before } = await waiting(use, wait);
+      apply(view);
+      await release();
+      const request = await call(before + 1);
+      expect(request.operation).toBe(write);
+      await reply(request, {});
+      await waitFor(() => expect(accepted).toHaveBeenCalledOnce());
+      expect(sent).toHaveLength(before + 1);
+    });
   });
 });

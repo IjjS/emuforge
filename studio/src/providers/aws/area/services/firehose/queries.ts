@@ -46,12 +46,56 @@ interface Scope {
   target: string | undefined;
 }
 
+/** What the mounted Firehose hooks last saw of the target behind one engine address. */
+interface Sighting {
+  target: string | undefined;
+  /** How often another target took the place of the one before. */
+  switches: number;
+  /** The hooks mounted now. With none, a switch goes unseen. */
+  viewers: number;
+}
+
+/** By engine address, outside React: a change of target unmounts the page whose write can still wait for a session. */
+const sightings = new Map<string, Sighting>();
+
+function sightingOf(endpoint: string): Sighting {
+  let sighting = sightings.get(endpoint);
+  if (sighting === undefined) {
+    sighting = { target: undefined, switches: 0, viewers: 0 };
+    sightings.set(endpoint, sighting);
+  }
+  return sighting;
+}
+
+/**
+ * Whether what is sent to `endpoint` still reaches the target of this moment. Not once another target was seen, even
+ * if the first one is back, nor while no Firehose page is open to see a change.
+ */
+function targetCheck(endpoint: string): () => boolean {
+  const sighting = sightingOf(endpoint);
+  const { switches } = sighting;
+  return () => sighting.viewers > 0 && sighting.switches === switches;
+}
+
 /** The connection's target. While the engine names none, the page stays with the one last named. */
 function useScope({ engineOrigin, result }: AreaConnection): Scope {
   const named = result === undefined ? undefined : targetOf(result);
   const [held, setHeld] = useState(named);
   if (named !== undefined && named !== held) setHeld(named);
-  return { endpoint: engineOrigin, target: named ?? held };
+  const target = named ?? held;
+  useLayoutEffect(() => {
+    if (engineOrigin === undefined) return;
+    const sighting = sightingOf(engineOrigin);
+    sighting.viewers += 1;
+    if (target !== undefined) {
+      if (!sameTarget(sighting.target, target)) sighting.switches += 1;
+      sighting.target = target;
+    }
+    return () => {
+      sighting.viewers -= 1;
+    };
+  }, [engineOrigin, target]);
+  return { endpoint: engineOrigin, target };
 }
 
 function sameTarget(one: string | undefined, other: string | undefined): boolean {
@@ -275,8 +319,9 @@ function useFirehoseWrite<Input, Result>({
       const attempt: Attempt = { endpoint, target, subject };
       const started = visit.current;
       const controller = new AbortController();
-      // A write that still waits for a session when the browser reconnects is dropped, not sent late.
-      const release = bindAwsMutationAuthorization(controller);
+      // Checked at each dispatch. A write that still waits for a session, its first or a renewed one, when the
+      // browser reconnects or the target changes is dropped, not sent late or to another target.
+      const release = bindAwsMutationAuthorization(controller, { isEmulatorCurrent: targetCheck(endpoint) });
       const settle = (failure?: RequestFailure) => {
         release();
         running.current.delete(attempt);
