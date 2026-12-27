@@ -86,9 +86,12 @@ export const NO_DEAD_LETTER = 'None';
 export const NO_DEAD_LETTER_ON_CREATE = 'Nothing is sent. The subscription records no dead-letter queue.';
 export const NO_DEAD_LETTER_ON_SETTINGS = "The subscription's dead-letter queue is removed.";
 
-/** The dead-letter field's description: the queue is of the topic's type. */
-export function deadLetterDescription(fifo: boolean): string {
-  return `The subscription records this queue for messages it cannot deliver. Its policy must let the topic send to it. Only ${fifo ? 'FIFO' : 'standard'} queues: a dead-letter queue is of the topic's type.`;
+/**
+ * The dead-letter field's description, for the kind of queue it offers. The emulator takes a queue of the SQS
+ * endpoint's type; before such an endpoint is selected, and for the other protocols, the topic's type decides.
+ */
+export function deadLetterDescription(fifo: boolean, sqsEndpoint = false): string {
+  return `The subscription records this queue for messages it cannot deliver. Its policy must let the topic send to it. Only ${fifo ? 'FIFO' : 'standard'} queues: a dead-letter queue is of the ${sqsEndpoint ? "endpoint queue's" : "topic's"} type.`;
 }
 
 /** What the endpoint's queue field says of its kind; a FIFO topic delivers to both kinds, so it says nothing. */

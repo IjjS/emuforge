@@ -925,7 +925,7 @@ describe('subscription settings, the options and the dead-letter queue (issue 68
     expect(deadLetterTrigger()).toHaveTextContent("The subscription's dead-letter queue is removed.");
     expect(writeButton('save-dead-letter').isDisabled()).toBe(true);
     expect(field('dead-letter-queue')?.findDescription()?.getElement()).toHaveTextContent(
-      "Only standard queues: a dead-letter queue is of the topic's type.",
+      "Only standard queues: a dead-letter queue is of the endpoint queue's type.",
     );
   });
 
@@ -946,7 +946,7 @@ describe('subscription settings, the options and the dead-letter queue (issue 68
     expect(writeButton('save-dead-letter').isDisabled()).toBe(true);
   });
 
-  it("the list is of the topic's kind and leaves out the subscription's own queue", async () => {
+  it("a standard topic → the list is of standard queues and leaves out the subscription's own queue", async () => {
     queueNames = ['orders', 'audit', 'jobs', 'ledger.fifo'];
     await openSettings();
     await waitFor(() => expectPolicy(POLICY));
@@ -954,26 +954,71 @@ describe('subscription settings, the options and the dead-letter queue (issue 68
     expect(offered()).toEqual(['', queueArn('audit'), queueArn('jobs')]);
   });
 
-  it('a FIFO topic → the list is of FIFO queues, described so', async () => {
-    vi.mocked(api.getTopic).mockResolvedValue({
-      found: true,
-      topic: { arn: TOPIC, fifo: true, contentBasedDeduplication: false },
+  const topicOf = (fifo: boolean) =>
+    ({ found: true, topic: { arn: TOPIC, fifo, contentBasedDeduplication: false } }) as const;
+  const subscribed = (protocol: string, endpoint: string) => {
+    vi.mocked(api.listSubscriptions).mockResolvedValue({
+      subscriptions: [{ arn: ARN, endpoint, protocol, pending: false }],
     });
-    await openSettings();
-    await waitFor(() => expectPolicy(POLICY));
-    await openDeadLetterList(queueArn('ledger.fifo'));
-    expect(offered()).toEqual(['', queueArn('ledger.fifo')]);
-    expect(field('dead-letter-queue')?.findDescription()?.getElement()).toHaveTextContent('Only FIFO queues');
-  });
+  };
 
   it.each([
-    { type: 'standard', fifo: false, listed: 'audit', described: 'Only standard queues' },
-    { type: 'FIFO', fifo: true, listed: 'ledger.fifo', described: 'Only FIFO queues' },
+    { type: 'standard', endpoint: 'orders', listed: 'audit', described: 'Only standard queues' },
+    { type: 'FIFO', endpoint: 'orders.fifo', listed: 'ledger.fifo', described: 'Only FIFO queues' },
   ])(
-    "GetTopicAttributes answered 501 to the panel → a $type topic's queues are offered from the type the page shows, there and in the panel opened again; not sent again",
+    "a FIFO topic with a $type SQS endpoint → queues of the endpoint's kind without the endpoint, described so, and the chosen one saved",
+    async ({ endpoint, listed, described }) => {
+      queueNames = ['orders', 'orders.fifo', 'audit', 'ledger.fifo'];
+      vi.mocked(api.getTopic).mockResolvedValue(topicOf(true));
+      subscribed('sqs', queueArn(endpoint));
+      await openSettings();
+      await waitFor(() => expectPolicy(POLICY));
+      await openDeadLetterList(queueArn(listed));
+      expect(offered()).toEqual(['', queueArn(listed)]);
+      expect(field('dead-letter-queue')?.findDescription()?.getElement()).toHaveTextContent(
+        `${described}: a dead-letter queue is of the endpoint queue's type.`,
+      );
+      deadLetter().selectOptionByValue(queueArn(listed));
+      writeButton('save-dead-letter').click();
+      await expectWriteSuccess();
+      expect(api.setSubscriptionSetting).toHaveBeenCalledExactlyOnceWith(
+        ENGINE,
+        ARN,
+        { name: 'RedrivePolicy', value: redrive(listed) },
+        expect.any(AbortSignal),
+      );
+    },
+  );
+
+  it.each([
+    { type: 'standard', fifo: false, listed: ['orders', 'audit'], described: 'Only standard queues' },
+    { type: 'FIFO', fifo: true, listed: ['ledger.fifo'], described: 'Only FIFO queues' },
+  ])(
+    "a $type topic with an endpoint of another protocol → queues of the topic's kind, described so",
     async ({ fifo, listed, described }) => {
+      vi.mocked(api.getTopic).mockResolvedValue(topicOf(fifo));
+      subscribed('lambda', FUNCTION_ARN);
+      await openSettings();
+      await waitFor(() => expectPolicy(POLICY));
+      await openDeadLetterList(queueArn(listed[0] ?? ''));
+      expect(offered()).toEqual(['', ...listed.map(queueArn)]);
+      expect(field('dead-letter-queue')?.findDescription()?.getElement()).toHaveTextContent(
+        `${described}: a dead-letter queue is of the topic's type.`,
+      );
+    },
+  );
+
+  it.each([
+    { topic: 'standard', type: 'standard', endpoint: 'orders', listed: 'audit', described: 'Only standard queues' },
+    { topic: 'FIFO', type: 'standard', endpoint: 'orders', listed: 'audit', described: 'Only standard queues' },
+    { topic: 'FIFO', type: 'FIFO', endpoint: 'orders.fifo', listed: 'ledger.fifo', described: 'Only FIFO queues' },
+  ])(
+    "GetTopicAttributes answered 501 to the panel, a $topic topic with a $type SQS endpoint → queues of the endpoint's kind are offered, there and in the panel opened again; not sent again",
+    async ({ topic, endpoint, listed, described }) => {
+      queueNames = ['orders', 'orders.fifo', 'audit', 'ledger.fifo'];
+      subscribed('sqs', queueArn(endpoint));
       vi.mocked(api.getTopic)
-        .mockResolvedValueOnce({ found: true, topic: { arn: TOPIC, fifo, contentBasedDeduplication: false } })
+        .mockResolvedValueOnce(topicOf(topic === 'FIFO'))
         .mockRejectedValue(new RequestError({ kind: 'not-implemented', operation: 'GetTopicAttributes' }));
       const expectOffered = async () => {
         await waitFor(() => expectPolicy(POLICY));

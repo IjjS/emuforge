@@ -96,9 +96,19 @@ describe('the dead-letter queue of a subscription (issue 681)', () => {
   it("the sentences name the topic's kind", () => {
     expect(deadLetterDescription(false)).toContain('Only standard queues');
     expect(deadLetterDescription(true)).toContain('Only FIFO queues');
+    expect(deadLetterDescription(false)).toContain("a dead-letter queue is of the topic's type.");
     expect(queueFieldDescription(false)).toBe(
       'Only standard queues: a standard topic does not deliver to a FIFO queue.',
     );
     expect(queueFieldDescription(true)).toBeUndefined();
+  });
+
+  it("with an SQS endpoint selected, the dead-letter sentence names the endpoint queue's kind", () => {
+    expect(deadLetterDescription(false, true)).toContain(
+      "Only standard queues: a dead-letter queue is of the endpoint queue's type.",
+    );
+    expect(deadLetterDescription(true, true)).toContain(
+      "Only FIFO queues: a dead-letter queue is of the endpoint queue's type.",
+    );
   });
 });
