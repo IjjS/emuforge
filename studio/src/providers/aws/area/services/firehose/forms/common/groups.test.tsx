@@ -31,6 +31,7 @@ import {
   secretsErrors,
   secretsInput,
 } from './groups';
+import { choosePlaceholder } from './options';
 import { processingDraft, processingErrors, processingInput } from './processing';
 import { ProcessingFields } from './processing-fields';
 import { s3Configuration, s3Draft, s3Errors, s3Update, type HeldS3 } from './s3';
@@ -352,6 +353,51 @@ describe('groups on create', () => {
   it('describes a held resource by what the emulator returned', async () => {
     open(SECRETS);
     expect(await offered('Secret', secretArn('token'))).toBe(`token${secretArn('token')}`);
+  });
+});
+
+describe('what a closed field shows', () => {
+  // The area's own way of breaking a value (value-text.test.tsx) is what keeps it whole on a narrow page.
+  const whole = (label: string, scope?: HTMLElement) =>
+    [...shown(label, scope).querySelectorAll('.aws-area-value')].map((value) => value.textContent);
+
+  it('shows a held and a chosen value whole, with all that describes it, and names the field by it', async () => {
+    open(SECRETS, { Enabled: true, SecretARN: secretArn('gone') });
+    expect(whole('Secret')).toEqual([secretArn('gone')]);
+    expect(whole('Secrets Manager')).toEqual(['On', 'Sends the secret and role chosen here as in use.']);
+    await choose('Secret', secretArn('token'));
+    expect(whole('Secret')).toEqual(['token', secretArn('token')]);
+    expect(shown('Secret')).toHaveAccessibleName(`Secret token ${secretArn('token')}`);
+  });
+
+  it('says beside the value how a line break is written as a delimiter', () => {
+    open(PROCESSING, HELD_PROCESSING);
+    const row = screen.getByRole('group', { name: 'Parameter 1 of processor 2' });
+    expect(whole('Parameter', row)[1]).toMatch(/Write a line break as the two characters \\n\.$/);
+    expect(field('Value', row).findConstraint()?.getElement()).toHaveTextContent(
+      'Write a line break as the two characters \\n. 1–5120 characters, not spaces alone.',
+    );
+    const retries = screen.getByRole('group', { name: 'Parameter 2 of processor 1' });
+    expect(field('Value', retries).findConstraint()?.getElement()).toHaveTextContent(
+      /^1–5120 characters, not spaces alone\.$/,
+    );
+  });
+
+  it('keeps acronyms and product names in what an empty field asks for', () => {
+    open(S3);
+    expect(shown('IAM role')).toHaveTextContent('Choose IAM role');
+    expect(shown('Bucket')).toHaveTextContent('Choose bucket');
+    expect(
+      ['MSK cluster', 'KMS key', 'Glue catalog - optional', 'Secret access role', 'Schema Region'].map(
+        choosePlaceholder,
+      ),
+    ).toEqual([
+      'Choose MSK cluster',
+      'Choose KMS key',
+      'Choose Glue catalog',
+      'Choose secret access role',
+      'Choose schema Region',
+    ]);
   });
 });
 

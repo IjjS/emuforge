@@ -14,11 +14,12 @@ import { identityOption } from '../../../../components/name-identity';
 import type { ChoiceOption, ChoiceSource } from '../../../../components/use-paged-choices';
 import { failureOf, noEndpoint } from '../../../../components/use-token-listing';
 import { firehoseRoleChoices, ROLE_GUIDANCE } from '../../choices/common/sources';
+import { chosenProps } from './chosen-props';
 import type { FieldProps } from './controls';
 import type { Change } from './contract';
 import { dependent, dependentError, settle, type Dependent } from './dependent';
 import { useFields } from './fields-context';
-import { NOT_SET } from './options';
+import { choosePlaceholder, NOT_SET } from './options';
 
 /** A choice as its field shows it, with what the emulator returned for it. */
 interface Listed<T> {
@@ -106,6 +107,7 @@ function HeldSelect<T>({
     notSet,
   );
   const shownChoice = selected === undefined ? undefined : identityOption(held.optionOf(selected));
+  const shownOption = lockedBy === undefined ? (shownChoice ?? (unanswered ? null : (notSet ?? null))) : null;
 
   return (
     <div ref={fieldRef}>
@@ -116,11 +118,11 @@ function HeldSelect<T>({
         // A 501 has nothing to try again.
         {...(choices.failure?.kind === 'not-implemented' && { recoveryText: '' })}
         options={shown}
-        selectedOption={lockedBy === undefined ? (shownChoice ?? (unanswered ? null : (notSet ?? null))) : null}
-        placeholder={lockedBy === undefined ? `Choose ${label.toLowerCase()}` : `Choose ${lockedBy} first`}
+        selectedOption={shownOption}
+        placeholder={lockedBy === undefined ? choosePlaceholder(label) : `Choose ${lockedBy} first`}
         readOnly={pending}
         invalid={errors[path] !== undefined || unanswered}
-        triggerVariant="option"
+        {...chosenProps(shownOption)}
         dropdownRole="dialog"
         onChange={({ detail }: { detail: SelectProps.ChangeDetail }) => {
           const next = detail.selectedOption.value;

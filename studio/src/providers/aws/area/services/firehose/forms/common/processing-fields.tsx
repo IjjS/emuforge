@@ -20,7 +20,7 @@ import {
   namesResource,
   newParameter,
   newProcessor,
-  PARAMETER_VALUE_GUIDANCE,
+  valueGuidance,
   withName,
   withType,
   type ParameterDraft,
@@ -56,7 +56,7 @@ function ValueField({ path, row, onChange }: { path: string; row: ParameterDraft
       <TextField
         path={path}
         label="Value"
-        constraint={PARAMETER_VALUE_GUIDANCE}
+        constraint={valueGuidance(ParameterName)}
         value={ParameterValue}
         onChange={handleChange}
       />
