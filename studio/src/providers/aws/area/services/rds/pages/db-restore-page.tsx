@@ -151,7 +151,7 @@ export function DbRestorePage({ connection, params }: ScreenPageProps) {
     );
   } else {
     content = (
-      <>
+      <SpaceBetween size="l">
         <Summary snapshot={snapshot} />
         <DbRestoreForm
           connection={connection}
@@ -162,7 +162,7 @@ export function DbRestorePage({ connection, params }: ScreenPageProps) {
           onTry={() => setFailure(undefined)}
           onRestore={(identifier, settings) => void handleRestore(identifier, settings)}
         />
-      </>
+      </SpaceBetween>
     );
   }
 
