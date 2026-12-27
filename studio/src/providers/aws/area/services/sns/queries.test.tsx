@@ -20,6 +20,7 @@ import {
   useTopic,
   useTopicListing,
   useTopicTags,
+  useTopicType,
   useUnsubscribe,
 } from './queries';
 
@@ -401,6 +402,48 @@ describe('confirming a subscription', () => {
     });
     expect([lists.length, topics.length]).toEqual([1, 1]);
   });
+});
+
+describe('GetTopicAttributes answered 501', () => {
+  const OTHER_ENDPOINT = 'http://127.0.0.1:9998';
+  const notImplemented = { kind: 'not-implemented', operation: 'GetTopicAttributes' } as const;
+
+  it.each([
+    ['the page', useTopic, useTopicType],
+    ['the settings', useTopicType, useTopic],
+  ] as const)(
+    "to %s's read → no other read of a topic is sent, a refresh included; behind another engine address it is",
+    async (_, first, second) => {
+      const calls = held(api.getTopic);
+      const refused = renderHook(() => first(ENDPOINT, TOPIC), { wrapper });
+      const call = await nth(calls, 0);
+      act(() => {
+        call.reject(new RequestError(notImplemented));
+      });
+      await waitFor(() => expect(refused.result.current.failure).toEqual(notImplemented));
+
+      const { result, rerender } = renderHook(({ endpoint }) => second(endpoint, TOPIC), {
+        wrapper,
+        initialProps: { endpoint: ENDPOINT },
+      });
+      expect(result.current).toMatchObject({ value: undefined, failure: notImplemented, loading: false });
+      act(() => {
+        refused.result.current.refresh();
+        result.current.refresh();
+      });
+      expect(calls).toHaveLength(1);
+
+      rerender({ endpoint: OTHER_ENDPOINT });
+      const elsewhere = await nth(calls, 1);
+      expect(elsewhere.args.slice(0, 2)).toEqual([OTHER_ENDPOINT, TOPIC]);
+      act(() => {
+        elsewhere.resolve({ found: false });
+      });
+      await waitFor(() => expect(result.current.value).toEqual({ found: false }));
+      expect(refused.result.current.failure).toEqual(notImplemented);
+      expect(calls).toHaveLength(2);
+    },
+  );
 });
 
 describe('the deliveries', () => {
