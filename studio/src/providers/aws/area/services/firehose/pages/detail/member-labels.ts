@@ -1,4 +1,5 @@
 import type { ValueKind } from '../../../../components/value-text';
+import { sourceLabel } from '../list/labels';
 
 // How a member of a description reads on the page. A member without an entry here still shows, with its name split
 // into words, so a setting the emulator adds later is not lost.
@@ -111,6 +112,15 @@ const FIXED: ReadonlySet<string> = new Set([
   'Type',
   'WriterVersion',
 ]);
+
+/** What a returned value is called in the list and the forms; `undefined` when they give it no other name. */
+export function memberWords(member: string, value: unknown): string | undefined {
+  if (typeof value === 'boolean') return value ? 'On' : 'Off';
+  if (member === 'NoEncryptionConfig' && value === 'NoEncryption') return 'No encryption';
+  if (member !== 'DeliveryStreamType' || typeof value !== 'string') return undefined;
+  const label = sourceLabel(value);
+  return label === value ? undefined : label;
+}
 
 /** How a text value of `member` breaks, and whether it is one to take to another tool. */
 export function memberText(member: string): { kind: ValueKind; copy: boolean } {

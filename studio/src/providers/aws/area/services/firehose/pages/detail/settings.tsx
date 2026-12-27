@@ -1,7 +1,7 @@
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import ExpandableSection from '@cloudscape-design/components/expandable-section';
-import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
+import KeyValuePairs, { type KeyValuePairsProps } from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { borderWidthField, colorBorderDividerDefault, spaceScaledM } from '@cloudscape-design/design-tokens';
 import { useState, type ReactNode } from 'react';
@@ -10,11 +10,31 @@ import { CopyValue } from '../../../../components/copy-value';
 import { creationDateText } from '../../../../components/format-date';
 import { NameText } from '../../../../components/name-text';
 import { ValueText } from '../../../../components/value-text';
-import { entryTitle, memberLabel, memberText } from './member-labels';
+import { entryTitle, memberLabel, memberText, memberWords } from './member-labels';
 
 // Any part of a description as returned: absent members do not show, and a blank, a false and a zero read apart.
 
-const COLUMNS = { columns: 3, minColumnWidth: 260 } as const;
+interface PairItem extends KeyValuePairsProps.Pair {
+  /** Takes the whole width, as an address does, so that it wraps as little as it can. */
+  wide?: boolean;
+}
+
+/** Labels and values in the order given: a wide one has a row of its own, the others share columns. */
+export function Pairs({ items }: { items: readonly PairItem[] }) {
+  const runs: { wide: boolean; items: KeyValuePairsProps.Pair[] }[] = [];
+  for (const { wide = false, ...item } of items) {
+    const last = runs.at(-1);
+    if (last?.wide === wide) last.items.push(item);
+    else runs.push({ wide, items: [item] });
+  }
+  return (
+    <SpaceBetween size="m">
+      {runs.map((run, at) => (
+        <KeyValuePairs key={at} columns={run.wide ? 1 : 3} minColumnWidth={260} items={run.items} />
+      ))}
+    </SpaceBetween>
+  );
+}
 
 const EMPTY = (
   <Box variant="span" color="text-body-secondary">
@@ -58,6 +78,18 @@ function TextValue({ member, label, value }: { member: string; label: string; va
   return copy ? <CopyValue label={label} kind={kind} value={value} /> : <ValueText kind={kind} value={value} />;
 }
 
+/** A value in the words the forms use, with the value as returned beside it. */
+function WordedValue({ words, value }: { words: string; value: string }) {
+  return (
+    <>
+      <ValueText kind="fixed" value={words} />{' '}
+      <Box variant="span" color="text-body-secondary">
+        (<ValueText kind="fixed" value={value} />)
+      </Box>
+    </>
+  );
+}
+
 type Leaf = string | number | boolean | Date | readonly string[];
 
 function isLeaf(value: unknown): value is Leaf {
@@ -70,6 +102,8 @@ function isLeaf(value: unknown): value is Leaf {
 
 function LeafValue({ member, value }: { member: string; value: Leaf }) {
   const label = memberLabel(member);
+  const words = memberWords(member, value);
+  if (words !== undefined) return <WordedValue words={words} value={String(value)} />;
   if (typeof value === 'string') return <TextValue member={member} label={label} value={value} />;
   if (value instanceof Date) return <ValueText kind="fixed" value={creationDateText(value)} />;
   if (typeof value !== 'object') return <ValueText kind="fixed" value={String(value)} />;
@@ -88,17 +122,21 @@ function LeafValue({ member, value }: { member: string; value: Leaf }) {
 /** Pairs the user named, in the order returned. */
 function NamedValues({ pairs }: { pairs: readonly (readonly [name: unknown, value: unknown])[] }) {
   return (
-    <KeyValuePairs
-      {...COLUMNS}
+    <Pairs
       items={pairs.map(([name, value]) => {
         const text = typeof name === 'string' ? name : '';
         return {
           label: <NameText name={text} none={EMPTY} />,
           value: typeof value === 'string' ? <TextValue member={text} label={text} value={value} /> : '-',
+          wide: isAddress(text),
         };
       })}
     />
   );
+}
+
+function isAddress(member: string): boolean {
+  return memberText(member).kind === 'address';
 }
 
 function headingFor(level: number): 'h3' | 'h4' | 'h5' {
@@ -163,16 +201,19 @@ export function Settings({ settings, level }: SettingsProps) {
     Leaf | object,
   ][];
   if (members.length === 0) return <Box color="text-body-secondary">No settings returned.</Box>;
-  const leaves = members.flatMap(([member, value]) => (isLeaf(value) ? [{ member, value }] : []));
+  const leaves = members
+    .flatMap(([member, value]) => (isLeaf(value) ? [{ member, value }] : []))
+    // The addresses stand together, before the short values.
+    .sort((one, other) => Number(isAddress(other.member)) - Number(isAddress(one.member)));
   const groups = members.flatMap(([member, value]) => (isLeaf(value) ? [] : [{ member, value }]));
   return (
     <SpaceBetween size="m">
       {leaves.length > 0 && (
-        <KeyValuePairs
-          {...COLUMNS}
+        <Pairs
           items={leaves.map(({ member, value }) => ({
             label: memberLabel(member),
             value: <LeafValue member={member} value={value} />,
+            wide: isAddress(member),
           }))}
         />
       )}

@@ -13,7 +13,7 @@ import type { StreamDescription } from '../../requests/streams';
 import { destinationLabel, sourceLabel } from '../list/labels';
 import { StatusText } from '../list/status-text';
 import { DestinationDetails } from './destination-details';
-import { SettingGroup, Settings } from './settings';
+import { Pairs, SettingGroup, Settings } from './settings';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -30,9 +30,7 @@ function Overview({ stream }: { stream: StreamDescription }) {
   const route = sourceType ? `${sourceLabel(sourceType)} → ${destinations}` : destinations;
   return (
     <Section title="Overview">
-      <KeyValuePairs
-        columns={3}
-        minColumnWidth={260}
+      <Pairs
         items={[
           { label: 'Status', value: <StatusText status={status} /> },
           { label: 'Source and destination', value: <ValueText kind="fixed" value={route} /> },
@@ -40,6 +38,7 @@ function Overview({ stream }: { stream: StreamDescription }) {
           {
             label: 'Delivery stream ARN',
             value: <CopyValue label="Delivery stream ARN" value={stream.DeliveryStreamARN} none="-" />,
+            wide: true,
           },
           ...(createdAt === undefined
             ? []
