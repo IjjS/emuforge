@@ -6,14 +6,16 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
 import { NameText } from '../../../components/name-text';
 import { usePageFlash } from '../../../components/page-flash';
+import type { StreamSlotProps } from '../pages/detail/detail-page';
 import { useDeleteStream, usePutRecord, usePutRecordBatch, useStartEncryption, useStopEncryption } from '../queries';
 import { canStartEncryption, canStopEncryption, recordOperations } from '../requests/readings';
 import type { StreamDescription } from '../requests/streams';
 import { StartEncryptionDialog, StopEncryptionDialog } from './encryption-dialogs';
-import { WriteFailure } from './failures';
 import { RecordsDialog } from './records-dialog';
-import { NOT_LOADED, type StreamSlotProps } from './slot';
 import { clearRefusal, unavailableReason } from './unavailable-reason';
+import { WriteFailure } from './write-failure';
+
+const NOT_LOADED = 'The delivery stream is not loaded.';
 
 export interface StreamActionsProps extends StreamSlotProps {
   /**

@@ -11,9 +11,9 @@ import { NameText } from '../../../components/name-text';
 import { usePageFlash } from '../../../components/page-flash';
 import type { Tag } from '../../../components/tags';
 import { ValueText } from '../../../components/value-text';
+import type { StreamSlotProps } from '../pages/detail/detail-page';
+import { FirehoseReadFailure } from '../pages/list/read-failure';
 import { useStreamTags, useTagStream, useUntagStream } from '../queries';
-import { TagsReadFailure } from './failures';
-import type { StreamSlotProps } from './slot';
 import { EditTagsDialog, RemoveTagsDialog } from './tag-dialogs';
 import { clearRefusal, unavailableReason } from './unavailable-reason';
 
@@ -79,7 +79,8 @@ function TagsOfStream({ connection, name, refreshes }: StreamTagsProps) {
   let empty = <strong>No tags</strong>;
   if (failure !== undefined) {
     empty = (
-      <TagsReadFailure
+      <FirehoseReadFailure
+        item="tags"
         failure={failure}
         connection={connection}
         accepted={accepted !== undefined}

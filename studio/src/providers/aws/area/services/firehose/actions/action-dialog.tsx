@@ -5,7 +5,7 @@ import { useId, type ReactNode } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal, type AreaModalProps } from '../../../components/area-modal';
-import { WriteFailure } from './failures';
+import { WriteFailure } from './write-failure';
 import { unavailableReason } from './unavailable-reason';
 
 interface ActionDialogProps {
