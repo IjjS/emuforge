@@ -6,7 +6,7 @@ import Input from '@cloudscape-design/components/input';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { AreaModal } from '../../../components/area-modal';
@@ -162,6 +162,17 @@ export function RuleEditor({
   const messages = fieldMessages(rule, fields);
   const replacement = Object.keys(messages).length > 0 ? undefined : replacementOf(rule, fields);
   const down = connection.result !== undefined && connection.result.kind !== 'connected';
+
+  // Focus whose control went away or was disabled goes to the title, always there and with nothing to press by
+  // mistake: from the page's body Esc would not reach the dialog. After the fields' own effects, which come first.
+  const title = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (active === null || active === document.body || active.matches('[role="dialog"] :disabled')) {
+      title.current?.focus();
+    }
+  });
+
   const canSave = replacement !== undefined && block === undefined && !down && connection.engineOrigin !== undefined;
 
   const handleSubmit = (event: FormEvent) => {
@@ -180,7 +191,8 @@ export function RuleEditor({
   const input = (name: keyof RuleFields, numeric = false) => (
     <Input
       value={fields[name]}
-      disabled={pending}
+      // Not disabled: Enter saves from here, and focus stays while it does.
+      readOnly={pending}
       invalid={messages[name] !== undefined}
       autoComplete={false}
       spellcheck={name === 'description'}
@@ -199,7 +211,11 @@ export function RuleEditor({
   return (
     <AreaModal
       visible
-      header={EDIT_RULE_TITLE}
+      header={
+        <span ref={title} tabIndex={-1}>
+          {EDIT_RULE_TITLE}
+        </span>
+      }
       closeAriaLabel="Close"
       onDismiss={handleCancel}
       footer={
@@ -208,7 +224,14 @@ export function RuleEditor({
             <Button variant="link" disabled={pending} onClick={handleCancel}>
               Cancel
             </Button>
-            <Button variant="primary" form={formId} loading={pending} loadingText={SAVING} disabled={!canSave}>
+            <Button
+              variant="primary"
+              form={formId}
+              loading={pending}
+              loadingText={SAVING}
+              // While it saves, `loading` alone keeps it from being pressed, and keeps focus on it.
+              disabled={!canSave && !pending}
+            >
               Save changes
             </Button>
           </SpaceBetween>
