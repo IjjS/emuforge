@@ -349,8 +349,38 @@ function topicKey(endpoint: string | undefined, arn: string) {
 }
 
 /**
- * The topic's attributes, or "not found". With `keeps`, a found topic stays the value while "Refresh" reads that same
- * topic again; after a failed read, "not found" or a change of topic there is nothing to keep.
+ * `GetTopicAttributes` for a read of its own, and whether the emulator behind `endpoint` answered 501 to it, to any
+ * reader and for any topic: then no reader sends it again.
+ */
+function useTopicRequest(endpoint: string | undefined, arn: string) {
+  const operation = OPERATIONS.getTopicAttributes;
+  const { unavailable, remember } = useUnavailableOperations(endpoint);
+  const request = async ({ signal }: { signal: AbortSignal }) => {
+    if (endpoint === undefined) {
+      noEndpoint();
+    }
+    try {
+      return await getTopic(endpoint, arn, signal);
+    } catch (error) {
+      remember(failureOf(error, operation));
+      throw error;
+    }
+  };
+  return { request, notImplemented: unavailable.includes(operation) };
+}
+
+/** What a reader of the topic shows once `GetTopicAttributes` answered 501, here or elsewhere. */
+const TOPIC_NOT_IMPLEMENTED: SnsRead<TopicRead> = {
+  value: undefined,
+  failure: { kind: 'not-implemented', operation: OPERATIONS.getTopicAttributes },
+  loading: false,
+  refresh: () => undefined,
+};
+
+/**
+ * The topic's attributes, or "not found"; not asked again once `GetTopicAttributes` answered 501, on this page or
+ * another. With `keeps`, a found topic stays the value while "Refresh" reads that same topic again; after a failed
+ * read, "not found" or a change of topic there is nothing to keep.
  */
 export function useTopic(endpoint: string | undefined, arn: string, enabled = true, keeps = false): SnsRead<TopicRead> {
   const [mount] = useState(() => (mounts += 1));
@@ -363,11 +393,12 @@ export function useTopic(endpoint: string | undefined, arn: string, enabled = tr
     setReading(reading);
   }
   const { generation, again } = reading;
+  const { request, notImplemented } = useTopicRequest(endpoint, arn);
   const key = [...topicKey(endpoint, arn), mount];
   const query = useQuery({
     queryKey: [...key, generation],
-    queryFn: ({ signal }) => (endpoint === undefined ? noEndpoint() : getTopic(endpoint, arn, signal)),
-    enabled: enabled && endpoint !== undefined,
+    queryFn: request,
+    enabled: enabled && !notImplemented && endpoint !== undefined,
     placeholderData: (previous, previousQuery) =>
       again && JSON.stringify(previousQuery?.queryKey.slice(0, -1)) === JSON.stringify(key) ? previous : undefined,
     staleTime: 0,
@@ -381,6 +412,9 @@ export function useTopic(endpoint: string | undefined, arn: string, enabled = tr
       setReading((current) => ({ ...current, generation: current.generation + 1, again: canKeep }));
     }
   }, [enabled, canKeep]);
+  if (notImplemented) {
+    return TOPIC_NOT_IMPLEMENTED;
+  }
   return {
     value: query.data,
     failure: query.isError ? failureOf(query.error, OPERATIONS.getTopicAttributes) : undefined,
@@ -393,12 +427,16 @@ function topicTypeKey(endpoint: string | undefined, arn: string) {
   return [...SNS_KEY, 'topic-type', arn, endpoint];
 }
 
-/** The topic as a subscription's settings need it, for its type: a read of their own beside the page's. */
+/**
+ * The topic as a subscription's settings need it, for its type: a read of their own beside the page's, not asked again
+ * once `GetTopicAttributes` answered 501 to either.
+ */
 export function useTopicType(endpoint: string | undefined, arn: string): SnsRead<TopicRead> {
+  const { request, notImplemented } = useTopicRequest(endpoint, arn);
   const query = useQuery({
     queryKey: topicTypeKey(endpoint, arn),
-    queryFn: ({ signal }) => (endpoint === undefined ? noEndpoint() : getTopic(endpoint, arn, signal)),
-    enabled: endpoint !== undefined,
+    queryFn: request,
+    enabled: endpoint !== undefined && !notImplemented,
     staleTime: 0,
     gcTime: 0,
     retry: false,
@@ -408,6 +446,9 @@ export function useTopicType(endpoint: string | undefined, arn: string): SnsRead
   const refresh = useCallback(() => {
     void refetch();
   }, [refetch]);
+  if (notImplemented) {
+    return TOPIC_NOT_IMPLEMENTED;
+  }
   return {
     value: query.data,
     failure: query.isError ? failureOf(query.error, OPERATIONS.getTopicAttributes) : undefined,

@@ -259,22 +259,15 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
     const key = operationKey(operation);
     setUnavailableOperations((current) => new Set([...current, key]));
   };
-  const attributesUnavailable = unavailableOperations.has(operationKey(OPERATIONS.getTopicAttributes));
-  const reading = useTopic(endpoint, arn, !attributesUnavailable, !inSettings);
+  const reading = useTopic(endpoint, arn, true, !inSettings);
   const { value: read, failure, refresh } = reading;
   const readTabAgain = useReadTabAgain(endpoint, arn);
   const topic = read?.found === true ? read.topic : undefined;
   const confirmUnavailable = unavailableOperations.has(operationKey(OPERATIONS.confirmSubscription));
   const tagsUnavailable = unavailableOperations.has(operationKey(OPERATIONS.listTagsForResource));
-  const tags = useTopicTags(
-    endpoint,
-    arn,
-    inSettings && topic !== undefined && !attributesUnavailable && !tagsUnavailable,
-  );
-  const operationUnavailable = attributesUnavailable || failure?.kind === 'not-implemented';
-  if (!attributesUnavailable && failure?.kind === 'not-implemented') {
-    rememberUnavailable(OPERATIONS.getTopicAttributes);
-  }
+  const tags = useTopicTags(endpoint, arn, inSettings && topic !== undefined && !tagsUnavailable);
+  // Kept by `useTopic` for every page of SNS, so a topic page opened later says so at once and reads nothing.
+  const operationUnavailable = failure?.kind === 'not-implemented';
   if (inSettings && !tagsUnavailable && tags.failure?.kind === 'not-implemented') {
     rememberUnavailable(OPERATIONS.listTagsForResource);
   }

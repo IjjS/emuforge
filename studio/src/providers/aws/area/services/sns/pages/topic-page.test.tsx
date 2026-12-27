@@ -247,6 +247,11 @@ function details(): Record<string, string> {
   return result;
 }
 
+/** The page's own controls: the actions of its header, "Refresh" first, and what stands below the header. */
+const pageActions = () => PAGE.findContentLayout()?.findHeader()?.findHeader()?.findActions();
+const pageContent = () => PAGE.findContentLayout()?.findContent();
+const tabContent = () => PAGE.findTabs()?.findTabContent();
+
 function activeTab(): string {
   return text(PAGE.findTabs()?.findActiveTab()?.getElement());
 }
@@ -367,7 +372,7 @@ describe("a topic's page", () => {
     ['Publish', 'the first read'],
     ['Publish', 'a refresh'],
   ])('on "%s", %s answered 501 → the operation named, "Refresh" unavailable, nothing read again', async (tab, when) => {
-    const refresh = () => PAGE.findContentLayout()?.findHeader()?.findHeader()?.findActions()?.findButton();
+    const refresh = () => pageActions()?.findButton();
     if (when === 'a refresh') {
       vi.mocked(api.getTopic).mockResolvedValueOnce(standard());
     }
@@ -381,7 +386,7 @@ describe("a topic's page", () => {
     }
     const expectUnavailable = () =>
       waitFor(() => {
-        const alert = PAGE.findContentLayout()?.findContent()?.findAlert();
+        const alert = pageContent()?.findAlert();
         expect(text(alert?.findHeader()?.getElement())).toBe('Not implemented by the emulator');
         expect(text(alert?.findContent().getElement())).toBe(
           'The emulator answered 501 Not Implemented for GetTopicAttributes.',
@@ -390,7 +395,7 @@ describe("a topic's page", () => {
     await expectUnavailable();
     const calls = when === 'a refresh' ? 2 : 1;
     expect(refresh()?.isDisabled()).toBe(true);
-    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(pageContent()?.findAllButtons()).toHaveLength(0);
     refresh()?.click();
     connection.set(notStartedResult());
     connection.set(connectedResult());
@@ -608,7 +613,9 @@ describe('confirming a subscription from a topic page (issue 546, R2)', () => {
   async function send() {
     open(pathOf(ARN));
     await waitFor(() => expect(status()).toBe('Pending confirmation'));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm subscription' }));
+    const confirm = tabContent()?.findAlert()?.findActionSlot()?.findButton();
+    expect(confirm?.getElement()).toHaveTextContent('Confirm subscription');
+    confirm?.click();
     await waitFor(() => expect(token()).toBeVisible());
     fireEvent.change(token(), { target: { value: 'genuine' } });
     submit()?.click();
@@ -640,7 +647,8 @@ describe('confirming a subscription from a topic page (issue 546, R2)', () => {
       expect(successes()).toEqual(SUCCESS);
       await (order === 'counts first' ? answers.list() : answers.counts());
       expect(successes()).toEqual(SUCCESS);
-      expect(screen.queryByRole('button', { name: 'Confirm subscription' })).toBeNull();
+      // What waits for a token goes, and "Confirm subscription" with it.
+      expect(tabContent()?.findAlert()).toBeNull();
       expect(document.activeElement).toHaveAccessibleName('Refresh');
     },
   );
@@ -667,10 +675,11 @@ describe('confirming a subscription from a topic page (issue 546, R2)', () => {
       vi.mocked(api.listSubscriptions).mockResolvedValue({ subscriptions: [row(false)] });
       vi.mocked(api.confirmSubscription).mockResolvedValue(CONFIRMED);
       await send();
-      const retry = await screen.findByRole('button', { name: 'Retry' });
+      const failed = () => (which === 'the counts' ? pageContent() : PAGE.findTable()?.findEmptySlot());
+      await waitFor(() => expect(text(failed()?.getElement())).toContain('InternalError: it broke'));
+      expect(failed()?.findButton()?.getElement()).toHaveTextContent('Retry');
       expect(successes()).toEqual(SUCCESS);
-      expect(text(document.querySelector('main'))).toContain('InternalError: it broke');
-      fireEvent.click(retry);
+      failed()?.findButton()?.click();
       await waitFor(() => expect(status()).toBe('Confirmed'));
       expect(details()['Subscriptions']).toBe('1 confirmed, 0 pending');
       expect(successes()).toEqual(SUCCESS);
@@ -1151,32 +1160,57 @@ describe('publishing from a topic page (issue 546, R3 and R4)', () => {
     arn: `${ARN}:${name}`,
     pending: false,
   });
-  /** The tab's "Result". */
-  const container = () =>
-    text(
-      (PAGE.findTabs()?.findTabContent()?.findAllContainers() ?? [])
-        .find((each) => text(each.findHeader()?.getElement()) === 'Result')
-        ?.getElement(),
+  /** The tab's "Result", the container below the form. */
+  const resultContainer = () => {
+    const form = tabContent()?.findForm()?.getElement();
+    const below = tabContent()
+      ?.findAllContainers()
+      .find((each) => form?.contains(each.getElement()) === false);
+    expect(text(below?.findHeader()?.getElement())).toBe('Result');
+    return below;
+  };
+  const container = () => text(resultContainer()?.getElement());
+  const rows = () => {
+    const table = tabContent()?.findTable();
+    return (table?.findRows() ?? []).map((_, row) =>
+      (table?.findColumnHeaders() ?? []).map((_header, column) =>
+        text(table?.findBodyCell(row + 1, column + 1)?.getElement()),
+      ),
     );
-  const rows = () =>
-    (PAGE.findTabs()?.findTabContent()?.findTable()?.findRows() ?? []).map((row) =>
-      row.findAll('td, th').map((cell) => text(cell.getElement())),
-    );
-  const field = (name: string) => screen.getByRole('textbox', { name });
-  const fill = (name: string, value: string) => {
+  };
+  const modes = () => tabContent()?.findRadioGroup();
+  /** The fields of one message, or of a batch's one entry, by their place below "Messages to send". */
+  const PLACES = { single: { Message: 2 }, batch: { 'Entry ID': 1, Message: 3 } };
+  const field = (name: 'Message' | 'Entry ID') => {
+    const places: Partial<Record<typeof name, number>> =
+      modes()?.findInputByValue('batch')?.getElement().checked === true ? PLACES.batch : PLACES.single;
+    const found = tabContent()?.findAllFormFields()[places[name] ?? -1];
+    expect(text(found?.findLabel()?.getElement())).toBe(name);
+    const control = found?.findControl();
+    const native = control?.findTextarea()?.findNativeTextarea() ?? control?.findInput()?.findNativeInput();
+    return native?.getElement() as HTMLElement;
+  };
+  const fill = (name: 'Message' | 'Entry ID', value: string) => {
     fireEvent.change(field(name), { target: { value } });
   };
+  const chooseBatch = () => {
+    const batch = modes()?.findInputByValue('batch')?.getElement() as HTMLInputElement;
+    expect(batch).toHaveAccessibleName(/^Batch of messages/);
+    fireEvent.click(batch);
+  };
   const goTo = async (tab: 'Subscriptions' | 'Publish') => {
-    fireEvent.click(screen.getByRole('tab', { name: tab }));
+    const link = PAGE.findTabs()?.findTabLinkById(tab.toLowerCase());
+    expect(link?.getElement()).toHaveTextContent(tab);
+    link?.click();
     await waitFor(() => {
       expect(activeTab()).toBe(tab);
     });
   };
-  const submit = () => screen.getByRole('button', { name: /^Publish(ing)?( batch)?$/ });
+  const submit = () => tabContent()?.findForm()?.findActions()?.findButton()?.getElement() as HTMLButtonElement;
   /** Presses the form's button and submits the form itself, as Enter in a field does. */
   const send = () => {
     fireEvent.click(submit());
-    fireEvent.submit(submit().closest('form') as HTMLFormElement);
+    fireEvent.submit(submit().form as HTMLFormElement);
   };
 
   beforeEach(() => {
@@ -1240,7 +1274,7 @@ describe('publishing from a topic page (issue 546, R3 and R4)', () => {
     vi.mocked(api.publishBatch).mockResolvedValue({ successful: [{ id: 'a', messageId: 'm-a' }], failed: [] });
     open(`${pathOf(ARN)}?tab=publish`);
     await loaded();
-    fireEvent.click(screen.getByRole('radio', { name: /^Batch of messages/ }));
+    chooseBatch();
     fill('Entry ID', 'a');
     fill('Message', 'hello');
     send();
@@ -1285,7 +1319,7 @@ describe('publishing from a topic page (issue 546, R3 and R4)', () => {
       open(`${pathOf(ARN)}?tab=publish`);
       await loaded();
       if (mode === 'batch') {
-        fireEvent.click(screen.getByRole('radio', { name: /^Batch of messages/ }));
+        chooseBatch();
         fill('Entry ID', 'a');
       }
       fill('Message', 'hello');
@@ -1315,17 +1349,25 @@ describe('publishing from a topic page (issue 546, R3 and R4)', () => {
     await loaded();
     fill('Message', 'hello');
     send();
-    await screen.findByText('Loading subscriptions');
+    const statuses = () =>
+      resultContainer()
+        ?.findContent()
+        .findAllStatusIndicators()
+        .map((status) => text(status.getElement()));
+    await waitFor(() => {
+      expect(statuses()).toEqual(['Published', 'Loading subscriptions']);
+    });
     const ids = () => {
-      const pairs = PAGE.findTabs()?.findTabContent()?.findKeyValuePairs()?.findItems() ?? [];
+      const pairs = resultContainer()?.findContent().findKeyValuePairs()?.findItems() ?? [];
       return pairs.map((item) => text(item.findValue()?.getElement()));
     };
-    expect(screen.getByText('Published', { selector: '[role="tabpanel"] *:not([aria-live] *)' })).toBeInTheDocument();
     expect(ids()).toEqual(['m-1', '10']);
     read.reject(
       new RequestError({ kind: 'other', operation: 'ListSubscriptionsByTopic', code: 'InternalError', message: 'no' }),
     );
-    await screen.findByRole('button', { name: 'Retry' });
+    await waitFor(() => {
+      expect(resultContainer()?.findContent().findAllButtons().at(-1)?.getElement()).toHaveTextContent('Retry');
+    });
     expect(ids()).toEqual(['m-1', '10']);
     expect(api.publish).toHaveBeenCalledTimes(1);
   });
@@ -1335,24 +1377,17 @@ describe('publishing from a topic page (issue 546, R3 and R4)', () => {
     const EXPLANATION =
       'The emulator answered 501 Not Implemented for ListSubscriptionsByTopic, so Studio cannot show the subscription list.';
     const lists = () => vi.mocked(api.listSubscriptions).mock.calls.length;
-    const resultContent = () =>
-      PAGE.findTabs()
-        ?.findTabContent()
-        ?.findAllContainers()
-        .find((each) => text(each.findHeader()?.getElement()) === 'Result')
-        ?.findContent();
-    const emptySlot = () => PAGE.findTabs()?.findTabContent()?.findTable()?.findEmptySlot();
+    const emptySlot = () => tabContent()?.findTable()?.findEmptySlot();
     /** The explanation in the open tab, its "Retry" shown and unavailable; pressing it changes nothing. */
     const expectUnavailable = async (tab: 'Subscriptions' | 'Publish') => {
-      const place = () => (tab === 'Publish' ? resultContent() : emptySlot());
-      const retry = () =>
-        place()
-          ?.findAllButtons()
-          .find((each) => text(each.findTextRegion()?.getElement()) === 'Retry');
+      const place = () => (tab === 'Publish' ? resultContainer()?.findContent() : emptySlot());
+      // Last in either place: in "Result" the copy controls of the message's IDs stand before it.
+      const retry = () => place()?.findAllButtons().at(-1);
       await waitFor(() => {
         expect(text(place()?.getElement())).toContain(EXPLANATION);
       });
       expect(text(place()?.getElement())).toContain('Not implemented by the emulator');
+      expect(text(retry()?.findTextRegion()?.getElement())).toBe('Retry');
       expect(retry()?.isDisabled()).toBe(true);
       retry()?.focus();
       expect(text(retry()?.findDisabledReason()?.getElement())).toBe(
@@ -1371,7 +1406,7 @@ describe('publishing from a topic page (issue 546, R3 and R4)', () => {
     /** The topic read again by its "Refresh", then by a reconnection. */
     const readTopicAgain = async () => {
       const topicReads = vi.mocked(api.getTopic).mock.calls.length;
-      const refresh = PAGE.findContentLayout()?.findHeader()?.findHeader()?.findActions()?.findButton();
+      const refresh = pageActions()?.findButton();
       expect(refresh?.getElement()).toHaveAccessibleName('Refresh');
       refresh?.click();
       await waitFor(() => {
@@ -1489,5 +1524,125 @@ describe('publishing from a topic page (issue 546, R3 and R4)', () => {
       });
       expect(lists()).toBe(4);
     });
+  });
+});
+
+describe('GetTopicAttributes answered 501, across the topic page and "Create subscription" (issue 546)', () => {
+  const OTHER = 'arn:aws:sns:us-east-1:000000000000:invoices';
+  const formOf = (arn: string) => `${pathOf(arn)}/subscribe`;
+  const REASON = 'Not implemented by the emulator: GetTopicAttributes.';
+  const notImplemented = () => new RequestError({ kind: 'not-implemented', operation: 'GetTopicAttributes' });
+  const broke = () =>
+    new RequestError({ kind: 'other', operation: 'GetTopicAttributes', code: 'InternalError', message: 'it broke' });
+  const heading = () => text(PAGE.findContentLayout()?.findHeader()?.findHeader()?.findHeadingText().getElement());
+  const reads = () => vi.mocked(api.getTopic).mock.calls.length;
+
+  /** "Create subscription" of the open topic page, in the actions of its subscriptions. */
+  const openForm = () => {
+    const create = tabContent()?.findTable()?.findHeaderSlot()?.findHeader()?.findActions()?.findAllButtons().at(-1);
+    expect(create?.getElement()).toHaveTextContent('Create subscription');
+    create?.click();
+  };
+  const followTopicBreadcrumb = (name: string) => {
+    const crumb = PAGE.findBreadcrumbGroup()?.findBreadcrumbLinks().at(-2);
+    expect(crumb?.getElement()).toHaveTextContent(name);
+    crumb?.click();
+  };
+  /** What stands in the form's place while its topic is not read. */
+  const formPlace = () => PAGE.findAppLayout()?.findContentRegion()?.findContainer()?.findContent();
+  /** The form's place says the operation is not implemented; its "Retry" is shown, unavailable, and sends nothing. */
+  const expectFormUnavailable = async () => {
+    const retry = () => formPlace()?.findButton();
+    await waitFor(() => {
+      expect(text(formPlace()?.findStatusIndicator()?.getElement())).toBe('Not implemented by the emulator');
+    });
+    expect(text(formPlace()?.getElement())).toContain('501 Not Implemented for GetTopicAttributes');
+    expect(text(retry()?.findTextRegion()?.getElement())).toBe('Retry');
+    expect(retry()?.isDisabled()).toBe(true);
+    expect(retry()?.getElement()).toHaveAccessibleDescription(REASON);
+    retry()?.click();
+    expect(PAGE.findForm()).toBeNull();
+  };
+  /** The topic page names the operation; its "Refresh" is shown, unavailable, and sends nothing. */
+  const expectPageUnavailable = async (name: string) => {
+    await waitFor(() => {
+      expect(heading()).toBe(name);
+      expect(text(pageContent()?.findAlert()?.findContent().getElement())).toBe(
+        'The emulator answered 501 Not Implemented for GetTopicAttributes.',
+      );
+    });
+    const refresh = pageActions()?.findButton();
+    expect(refresh?.getElement()).toHaveAccessibleName('Refresh');
+    expect(refresh?.isDisabled()).toBe(true);
+    refresh?.click();
+    expect(PAGE.findTabs()).toBeNull();
+  };
+
+  beforeEach(() => {
+    shown.realSubscriptions = true;
+    vi.mocked(api.getTopic).mockReset();
+    vi.mocked(api.listSubscriptions).mockReset().mockResolvedValue({ subscriptions: [] });
+  });
+  afterEach(() => {
+    shown.realSubscriptions = false;
+  });
+
+  it('to the form → not sent by the topic page its breadcrumb opens, by the form opened again or for another topic', async () => {
+    vi.mocked(api.getTopic).mockResolvedValueOnce(standard()).mockRejectedValue(notImplemented());
+    const router = open(pathOf(ARN));
+    await loaded();
+    openForm();
+    await expectFormUnavailable();
+    expect(reads()).toBe(2);
+
+    followTopicBreadcrumb('orders');
+    await expectPageUnavailable('orders');
+    await act(() => router.navigate(formOf(ARN)));
+    await expectFormUnavailable();
+    await act(() => router.navigate(pathOf(OTHER)));
+    await expectPageUnavailable('invoices');
+    await act(() => router.navigate(formOf(OTHER)));
+    await expectFormUnavailable();
+    expect(reads()).toBe(2);
+  });
+
+  it('to the topic page → not sent by the form, or by the page opened again from it', async () => {
+    vi.mocked(api.getTopic).mockRejectedValue(notImplemented());
+    const router = open(pathOf(ARN));
+    await expectPageUnavailable('orders');
+    await act(() => router.navigate(formOf(ARN)));
+    await expectFormUnavailable();
+    followTopicBreadcrumb('orders');
+    await expectPageUnavailable('orders');
+    expect(reads()).toBe(1);
+  });
+
+  it('any other refusal of the form’s read is not remembered → the topic page reads the topic, and so does the form again', async () => {
+    vi.mocked(api.getTopic)
+      .mockRejectedValueOnce(broke())
+      .mockResolvedValueOnce(standard())
+      .mockRejectedValueOnce(broke());
+    open(formOf(ARN));
+    const expectRefused = async () => {
+      await waitFor(() => {
+        expect(text(formPlace()?.getElement())).toContain('InternalError: it broke');
+      });
+      expect(formPlace()?.findButton()?.getElement()).toHaveTextContent('Retry');
+      expect(formPlace()?.findButton()?.isDisabled()).toBe(false);
+    };
+    await expectRefused();
+    followTopicBreadcrumb('orders');
+    await loaded();
+    expect(pageActions()?.findButton()?.isDisabled()).toBe(false);
+    openForm();
+    await expectRefused();
+    expect(reads()).toBe(3);
+
+    vi.mocked(api.getTopic).mockResolvedValue({ found: false });
+    formPlace()?.findButton()?.click();
+    await waitFor(() => {
+      expect(text(formPlace()?.getElement())).toContain('Topic not found');
+    });
+    expect(reads()).toBe(4);
   });
 });
