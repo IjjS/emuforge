@@ -102,7 +102,12 @@ function writerPort(endpoint: string | undefined): number | undefined {
 function Connection({ cluster }: { cluster: DbCluster }) {
   return (
     <Container header={<Header variant="h2">Connection</Header>}>
-      <ComposeHostEndpoint kind="cluster" engine={cluster.engine} port={writerPort(cluster.endpoint)} />
+      <ComposeHostEndpoint
+        kind="cluster"
+        engine={cluster.engine}
+        port={writerPort(cluster.endpoint)}
+        reportedPort={cluster.port}
+      />
       <SpaceBetween size="s">
         <Header variant="h3" description={CONNECTION_DESCRIPTION}>
           Reported by the emulator
