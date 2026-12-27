@@ -1,6 +1,6 @@
 import { test, expect, startStack } from './support';
 import { ACTION } from './support/frame';
-import { addTag } from './support/form-choices';
+import { addTag, formField } from './support/form-choices';
 import { direct, target, world } from './services/firehose/direct';
 import { screens } from './services/firehose/screens';
 
@@ -70,7 +70,7 @@ test('studio.firehose-edit', async ({ ctx, page }) => {
   await ui.detail(d);
   await ui.main.getByRole('link', { name: 'Edit destination' }).click(ACTION);
   await ui.title('Edit destination');
-  await ui.main.getByRole('textbox', { name: 'Prefix - optional' }).fill('changed/', ACTION);
+  await formField(ui.main, 'Prefix - optional').getByRole('textbox', { name: 'Prefix' }).fill('changed/', ACTION);
   await ui.button('Save changes');
   const next = await w.active(w.name, d.VersionId);
   expect(next.Destinations[0].ExtendedS3DestinationDescription.Prefix).toBe('changed/');
