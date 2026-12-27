@@ -1,3 +1,5 @@
+import './parameter-group-link.css';
+
 import Link from '@cloudscape-design/components/link';
 
 import { NameText } from '../../../components/name-text';
@@ -15,7 +17,9 @@ export function ParameterGroupFlashLink({ kind, name }: { kind: ParameterGroupKi
       color="inverted"
       onFollow={handleFollow}
     >
-      <NameText name={name} />
+      <span className="rds-parameter-group-flash-link">
+        <NameText name={name} />
+      </span>
     </Link>
   );
 }

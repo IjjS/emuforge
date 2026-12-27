@@ -1,0 +1,8 @@
+/* The group's name in the flash of its creation (issue 579, final critique r2). The link's own underline is not painted
+   through the box that holds a name, and in a flash the link has the sentence's colour, so the name draws the underline
+   itself. The area's own elements inside Cloudscape's link; where the name breaks stays the area's
+   (`components/value-text.css`). */
+.rds-parameter-group-flash-link .aws-area-value-name {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
