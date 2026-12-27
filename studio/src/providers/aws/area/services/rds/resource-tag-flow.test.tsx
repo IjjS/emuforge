@@ -231,7 +231,7 @@ function OtherLists() {
 }
 
 const PAGE = createWrapper(document.body);
-const text = (node: Element | undefined) => (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
+const text = (node: Element | null | undefined) => (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
 function open(path: string, otherLists = false) {
   const router = createMemoryRouter([{ path: '/aws/*', element: <AreaWithStudioProps /> }], { initialEntries: [path] });
@@ -271,6 +271,16 @@ function tagRows(): string[][] {
 
 const expectTags = (expected: string[][]) => waitFor(() => expect(tagRows()).toEqual(expected));
 const emptySlot = () => tagsTable()?.findEmptySlot()?.getElement() as HTMLElement;
+const retry = () => within(emptySlot()).getByRole('button', { name: 'Retry' });
+const loadingText = () => text(tagsTable()?.findLoadingText()?.getElement());
+
+/** What the page shows of `surface` itself: its list's empty slot, or its own page's content. */
+const resourceProblem = ({ listed }: Surface) =>
+  text(
+    listed
+      ? PAGE.findTable()?.findEmptySlot()?.getElement()
+      : PAGE.findContentLayout()?.findContent().findContainer()?.findContent().getElement(),
+  );
 
 /** A control of the page, outside any dialog. */
 function control(name: string): HTMLElement {
@@ -292,18 +302,39 @@ function reasonOf(node: HTMLElement): string {
     .trim();
 }
 
+function modal() {
+  const found = PAGE.findModal();
+  if (found === null) throw new Error('No dialog is open.');
+  return found;
+}
+
+const modalText = () => text(modal().findContent().getElement());
+const dialogOf = async () => within(await waitFor(() => modal().getElement()));
+
 async function press(name: string) {
   await waitFor(() => expect(isDisabled(control(name))).toBe(false));
   fireEvent.click(control(name));
-  return within(await screen.findByRole('dialog'));
+  return dialogOf();
 }
+
+/** The error of the dialog's field `label`. Never read inside a `waitFor`: jsdom touches the tree to answer it. */
+const errorOf = (label: string) =>
+  text(
+    modal()
+      .findContent()
+      .findAllFormFields()
+      .find((each) => text(each.findLabel()?.getElement()) === label)
+      ?.findError()
+      ?.getElement(),
+  );
+const refusalText = () => text(modal().findContent().findAlert()?.getElement());
 
 type Dialog = Awaited<ReturnType<typeof press>>;
 const field = (dialog: Dialog, name: string) => dialog.getByRole<HTMLInputElement>('textbox', { name });
 const enter = (dialog: Dialog, name: string, value: string) =>
   fireEvent.change(field(dialog, name), { target: { value } });
 const submit = (dialog: Dialog, name: string) => fireEvent.click(dialog.getByRole('button', { name }));
-const expectClosed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+const expectClosed = () => waitFor(() => expect(PAGE.findModal()).toBeNull());
 
 const flashes = (type: 'success' | 'error' | 'info') =>
   (PAGE.findFlashbar()?.findItemsByType(type) ?? []).map((item) => text(item.findContent()?.getElement()));
@@ -340,7 +371,7 @@ describe.each(SURFACES)('the tags of %s', (_, surface) => {
       ['rds:made', 'y'],
     ]);
     await openTags(surface, true);
-    expect(screen.getByText(`These ${notice} are in your local emulator`)).toBeInTheDocument();
+    expect(text(PAGE.findAlert()?.findHeader()?.getElement())).toBe(`These ${notice} are in your local emulator`);
     await expectTags([
       ['team', 'studio'],
       ['aws:made', 'x'],
@@ -356,7 +387,7 @@ describe.each(SURFACES)('the tags of %s', (_, surface) => {
 
     let reads = inputsOf(read).length;
     let dialog = await press('Add tag');
-    expect(screen.getByRole('dialog')).toHaveTextContent(`Add a tag to ${target}.`);
+    expect(modalText()).toContain(`Add a tag to ${target}.`);
     enter(dialog, 'Key', ' cost center ');
     enter(dialog, 'Value', ' a  b ');
     submit(dialog, 'Add tag');
@@ -372,7 +403,7 @@ describe.each(SURFACES)('the tags of %s', (_, surface) => {
     reads = inputsOf(read).length;
     await select('team');
     dialog = await press('Edit value');
-    expect(screen.getByRole('dialog')).toHaveTextContent(`Edit the value of team on ${target}.`);
+    expect(modalText()).toContain(`Edit the value of team on ${target}.`);
     expect(dialog.queryByRole('textbox', { name: 'Key' })).toBeNull();
     expect(field(dialog, 'Value')).toHaveValue('studio');
     enter(dialog, 'Value', '');
@@ -388,7 +419,7 @@ describe.each(SURFACES)('the tags of %s', (_, surface) => {
       const writes = inputsOf(REMOVE).length;
       await select(key);
       dialog = await press('Remove tag');
-      expect(screen.getByRole('dialog')).toHaveTextContent(`Remove tag ${key} from ${target}?`);
+      expect(modalText()).toBe(`Remove tag ${key} from ${target}?`);
       submit(dialog, 'Cancel');
       await expectClosed();
       expect(inputsOf(REMOVE)).toHaveLength(writes);
@@ -445,7 +476,7 @@ describe.each(SURFACES)('the tags of %s', (_, surface) => {
     });
     submit(dialog, 'Add tag');
     await expectSuccess(`Tag new saved on ${target}.`);
-    expect((await screen.findAllByText(/resource broke/)).length).toBeGreaterThan(0);
+    await waitFor(() => expect(resourceProblem(surface)).toContain('resource broke'));
     await act(async () =>
       fresh.give(
         tagsXml([
@@ -464,6 +495,8 @@ describe.each(SURFACES)('the tags of %s', (_, surface) => {
     expect(flashes('success')).toEqual([`Tag new saved on ${target}.`]);
   });
 });
+
+const USED = 'This key is already used. Edit its value instead.';
 
 describe('what is entered', () => {
   it('an empty inventory differs from a tag with no value, an empty one and markup, and reading writes nothing', async () => {
@@ -512,11 +545,11 @@ describe('what is entered', () => {
     await expectTags([['team', 'studio']]);
     const dialog = await press('Add tag');
     submit(dialog, 'Add tag');
-    expect(await dialog.findByText('Enter a key.')).toBeInTheDocument();
+    expect(errorOf('Key')).toBe('Enter a key.');
     expect(field(dialog, 'Key')).toHaveFocus();
     enter(dialog, 'Key', 'team');
     submit(dialog, 'Add tag');
-    expect(await dialog.findByText('This key is already used. Edit its value instead.')).toBeInTheDocument();
+    expect(errorOf('Key')).toBe(USED);
     expect(inputsOf(SAVE)).toEqual([]);
     enter(dialog, 'Key', 'Team');
     submit(dialog, 'Add tag');
@@ -524,6 +557,50 @@ describe('what is entered', () => {
       ['team', 'studio'],
       ['Team', 'Empty string'],
     ]);
+  });
+
+  it.each([
+    ['is pending', undefined, ''],
+    ['failed', refused('InternalFailure', 'broke'), 'Could not load tags.'],
+    ['is not implemented', refused('NotImplemented', '', 501), 'Not implemented by the emulator'],
+  ])('a key read before is not added over while the next read %s', async (_, answer, words) => {
+    hold(INSTANCE, [['team', 'studio']]);
+    await openTags(INSTANCE);
+    await expectTags([['team', 'studio']]);
+    const dialog = await press('Add tag');
+    enter(dialog, 'Key', 'team');
+    enter(dialog, 'Value', 'mine');
+    const next = later();
+    handlers.set(LIST, () => answer ?? next.answer);
+    const lists = inputsOf(LIST).length;
+    connect(NOT_STARTED);
+    connect(CONNECTED);
+    await waitFor(() => expect(inputsOf(LIST).length).toBeGreaterThan(lists));
+    if (answer === undefined) {
+      expect(loadingText()).toBe('Loading tags');
+    } else {
+      await waitFor(() => expect(emptySlot()).toHaveTextContent(words));
+    }
+    submit(dialog, 'Add tag');
+    expect(errorOf('Key')).toBe(USED);
+    fireEvent.keyDown(field(dialog, 'Value'), { key: 'Enter', keyCode: 13 });
+    expect(inputsOf(SAVE)).toEqual([]);
+
+    // A newer read decides again: the key is gone, so it can be added.
+    hold(INSTANCE, [['other', '1']]);
+    if (answer === undefined) {
+      await act(async () => next.give(tagsXml([['other', '1']])));
+    } else {
+      connect(NOT_STARTED);
+      connect(CONNECTED);
+    }
+    await expectTags([['other', '1']]);
+    submit(dialog, 'Add tag');
+    await expectTags([
+      ['other', '1'],
+      ['team', 'mine'],
+    ]);
+    expect(inputsOf(SAVE)).toHaveLength(1);
   });
 
   it('an edit starts from the latest read', async () => {
@@ -552,13 +629,13 @@ describe('a refused write', () => {
     enter(dialog, 'Key', 'aws:mine');
     enter(dialog, 'Value', 'v');
     submit(dialog, 'Add tag');
-    expect(await dialog.findByText(/Refused as asked\./)).toHaveTextContent(code);
+    await waitFor(() => expect(refusalText()).toContain(`${code}: Refused as asked.`));
     expect(field(dialog, 'Key')).toHaveValue('aws:mine');
     expect(field(dialog, 'Value')).toHaveValue('v');
     expect(flashes('success')).toEqual([]);
     submit(dialog, 'Add tag');
     await waitFor(() => expect(inputsOf(SAVE)).toHaveLength(2));
-    expect(await dialog.findByText(/Refused as asked\./)).toBeInTheDocument();
+    await waitFor(() => expect(refusalText()).toContain(`${code}: Refused as asked.`));
     submit(dialog, 'Cancel');
     await expectTags([['team', 'studio']]);
   });
@@ -574,8 +651,8 @@ describe('a refused write', () => {
     await select('team');
     const dialog = await press('Remove tag');
     submit(dialog, 'Remove tag');
-    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent(words));
-    expect(screen.getByRole('dialog')).toHaveTextContent('Remove tag team from DB snapshot Before-Upgrade?');
+    await waitFor(() => expect(refusalText()).toContain(words));
+    expect(modalText()).toContain('Remove tag team from DB snapshot Before-Upgrade?');
     expect(flashes('success')).toEqual([]);
   });
 
@@ -586,9 +663,7 @@ describe('a refused write', () => {
     const dialog = await press('Add tag');
     enter(dialog, 'Key', 'k');
     submit(dialog, 'Add tag');
-    await waitFor(() =>
-      expect(screen.getByRole('dialog')).toHaveTextContent(`The EmuForge engine at ${ENGINE} did not answer`),
-    );
+    await waitFor(() => expect(refusalText()).toContain(`The EmuForge engine at ${ENGINE} did not answer`));
     expect(field(dialog, 'Key')).toHaveValue('k');
   });
 
@@ -625,7 +700,7 @@ describe('a refused write', () => {
     fireEvent.keyDown(field(dialog, 'Value'), { key: 'Enter', keyCode: 13 });
     expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
     fireEvent.click(dialog.getByRole('button', { name: 'Close' }));
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(PAGE.findModal()).not.toBeNull();
     expect(flashes('success')).toEqual([]);
     await act(async () => answer.give(''));
     await expectSuccess('Tag k saved on DB instance app-db.');
@@ -646,7 +721,7 @@ describe('the read of the tags', () => {
     expect(flashes('success')).toEqual(['Tag team removed from DB cluster app-aur.']);
     expect(reasonOf(control('Add tag'))).toBe('Read the tags before changing them.');
     hold(CLUSTER, [['other', '1']]);
-    fireEvent.click(within(emptySlot()).getByRole('button', { name: 'Retry' }));
+    fireEvent.click(retry());
     await expectTags([['other', '1']]);
     handlers.set(LIST, () => refused('InternalFailure', 'broke'));
     fireEvent.click(control('Refresh tags'));
@@ -668,11 +743,58 @@ describe('the read of the tags', () => {
     const first = later();
     handlers.set(LIST, () => first.answer);
     await openTags(INSTANCE);
-    expect(await screen.findByText('Loading tags')).toBeInTheDocument();
+    await waitFor(() => expect(loadingText()).toBe('Loading tags'));
     await act(async () => first.give(answer));
     await waitFor(() => expect(emptySlot()).toHaveTextContent(words[0] ?? ''));
     for (const each of words) expect(emptySlot()).toHaveTextContent(each);
     expect(screen.getByRole('heading', { name: 'DB instance details' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['a DB instance', INSTANCE],
+    ['a DB snapshot', SNAPSHOT],
+  ])('of %s that is not implemented is not sent again, while the resource still is', async (_, surface) => {
+    hold(surface, [['team', 'studio']]);
+    handlers.set(LIST, () => refused('NotImplemented', '', 501));
+    await openTags(surface);
+    await waitFor(() => expect(emptySlot()).toHaveTextContent(`501 Not Implemented for ${LIST}`));
+    const reason = `The emulator does not implement ${LIST}.`;
+    const lists = inputsOf(LIST).length;
+    const controls = () => [retry(), ...['Refresh tags', 'Add tag', 'Edit value', 'Remove tag'].map(control)];
+    for (const each of controls()) {
+      expect(isDisabled(each)).toBe(true);
+      expect(reasonOf(each)).toBe(reason);
+      await act(async () => fireEvent.click(each));
+    }
+    const reads = inputsOf(surface.read).length;
+    expect(isDisabled(control('Refresh'))).toBe(false);
+    fireEvent.click(control('Refresh'));
+    await waitFor(() => expect(inputsOf(surface.read).length).toBeGreaterThan(reads));
+    await waitFor(() => expect(isDisabled(control('Refresh'))).toBe(false));
+    expect(emptySlot()).toHaveTextContent(`501 Not Implemented for ${LIST}`);
+    expect(inputsOf(LIST)).toHaveLength(lists);
+
+    // Another emulator may implement it, so a new connection asks once more.
+    hold(surface, [['team', 'studio']]);
+    connect(NOT_STARTED);
+    connect(CONNECTED);
+    await expectTags([['team', 'studio']]);
+  });
+
+  it('that is not implemented is not sent again after an accepted write, which keeps its result', async () => {
+    hold(CLUSTER, [['team', 'studio']]);
+    await openTags(CLUSTER);
+    const dialog = await press('Add tag');
+    enter(dialog, 'Key', 'new');
+    handlers.set(LIST, () => refused('NotImplemented', '', 501));
+    connect(NOT_STARTED);
+    connect(CONNECTED);
+    await waitFor(() => expect(emptySlot()).toHaveTextContent(`501 Not Implemented for ${LIST}`));
+    const lists = inputsOf(LIST).length;
+    submit(dialog, 'Add tag');
+    await expectSuccess('Tag new saved on DB cluster app-aur.');
+    expect(emptySlot()).toHaveTextContent('AddTagsToResource succeeded. Could not refresh tags.');
+    expect(inputsOf(LIST)).toHaveLength(lists);
   });
 
   it('names an engine that does not answer and an emulator that is not started, and reads again once connected', async () => {
@@ -700,6 +822,36 @@ describe('the read of the tags', () => {
     await waitFor(() => expect(inputsOf(INSTANCE.read).length).toBeGreaterThan(reads));
     await expectTags([['team', 'studio']]);
     expect(field(dialog, 'Key')).toHaveValue('half-typed');
+  });
+});
+
+describe.each([
+  ['DB instance', INSTANCE, 'DBInstanceNotFound'],
+  ['DB cluster', CLUSTER, 'DBClusterNotFoundFault'],
+])('the tags of a %s that a read reports missing', (word, surface, code) => {
+  it('stay closed through the next read and its failure, and are read afresh once it is returned', async () => {
+    hold(surface, [['team', 'studio']]);
+    await openTags(surface);
+    await expectTags([['team', 'studio']]);
+    handlers.set(surface.read, () => refused(code, 'gone', 404));
+    fireEvent.click(control('Refresh'));
+    await waitFor(() => expect(resourceProblem(surface)).toContain(`${word} not found`));
+    expect(tagsTable()).toBeUndefined();
+
+    const lists = inputsOf(LIST).length;
+    const next = later();
+    handlers.set(surface.read, () => next.answer);
+    fireEvent.click(control('Refresh'));
+    await waitFor(() => expect(resourceProblem(surface)).toContain(`Loading ${word}`));
+    expect(tagsTable()).toBeUndefined();
+    await act(async () => next.give(refused('InternalFailure', 'broke')));
+    await waitFor(() => expect(resourceProblem(surface)).toContain('broke'));
+    expect(tagsTable()).toBeUndefined();
+    expect(inputsOf(LIST)).toHaveLength(lists);
+
+    hold(surface, [['new', '1']]);
+    fireEvent.click(control('Refresh'));
+    await expectTags([['new', '1']]);
   });
 });
 
@@ -755,6 +907,101 @@ describe.each([
     fireEvent.click(control('Refresh'));
     await waitFor(() => expect(screen.queryByRole('radio', { name: surface.id })).toBeNull());
     await waitFor(() => expect(tagsTable()).toBeUndefined());
+
+    // Neither the next read, its failure nor the snapshot's return opens them again.
+    const lists = inputsOf(LIST).length;
+    const next = later();
+    handlers.set(surface.read, () => next.answer);
+    fireEvent.click(control('Refresh'));
+    await waitFor(() => expect(PAGE.findTable()?.findLoadingText()).not.toBeNull());
+    expect(tagsTable()).toBeUndefined();
+    await act(async () => next.give(refused('InternalFailure', 'broke')));
+    await waitFor(() => expect(resourceProblem(surface)).toContain('broke'));
+    expect(tagsTable()).toBeUndefined();
+    hold(surface, [['first', '1']], [other]);
+    fireEvent.click(control('Refresh'));
+    await screen.findByRole('radio', { name: surface.id });
+    expect(tagsTable()).toBeUndefined();
+    expect(inputsOf(LIST)).toHaveLength(lists);
+  });
+
+  const nextPage = () => PAGE.findPagination()?.findNextPageButton().getElement() as HTMLElement;
+  it.each([
+    ['another snapshot is selected', () => select(other.id)],
+    ['another page is shown', async () => fireEvent.click(nextPage())],
+  ])('the result of a tag goes once %s', async (_, leave) => {
+    hold(surface, [['first', '1']], [other]);
+    held.set(other.arn, [['second', '2']]);
+    handlers.set(surface.read, ({ Marker }) =>
+      Marker === undefined
+        ? `${RESOURCES[surface.read]?.([surface, other]) ?? ''}<Marker>page-2</Marker>`
+        : (RESOURCES[surface.read]?.([{ id: 'later' }]) ?? ''),
+    );
+    await openTags(surface);
+    await select('first');
+    submit(await press('Remove tag'), 'Remove tag');
+    await expectSuccess(`Tag first removed from ${surface.word} ${surface.id}.`);
+    await waitFor(() => expect(isDisabled(nextPage())).toBe(false));
+    await leave();
+    await waitFor(() => expect(flashes('success')).toEqual([]));
+  });
+
+  it.each([
+    ['another ARN', arnOf('snapshot', 'made-again')],
+    ['no ARN', undefined],
+  ])('the result of a tag stays while the list is read, and goes once its snapshot has %s', async (_, arn) => {
+    hold(surface, [['first', '1']], [other]);
+    await openTags(surface);
+    await select('first');
+    submit(await press('Remove tag'), 'Remove tag');
+    const result = `Tag first removed from ${surface.word} ${surface.id}.`;
+    await expectSuccess(result);
+    const refreshList = async (answer: Promise<Answer>) => {
+      await waitFor(() => expect(isDisabled(control('Refresh'))).toBe(false));
+      handlers.set(surface.read, () => answer);
+      const reads = inputsOf(surface.read).length;
+      fireEvent.click(control('Refresh'));
+      await waitFor(() => expect(inputsOf(surface.read).length).toBeGreaterThan(reads));
+      await waitFor(() => expect(PAGE.findTable()?.findLoadingText()).not.toBeNull());
+    };
+    const listOf = (row: Row) => RESOURCES[surface.read]?.([row, other]) ?? '';
+
+    // The same ARN again keeps it.
+    const same = later();
+    await refreshList(same.answer);
+    expect(flashes('success')).toEqual([result]);
+    await act(async () => same.give(listOf(surface)));
+    await screen.findByRole('radio', { name: surface.id });
+    expect(flashes('success')).toEqual([result]);
+
+    if (arn !== undefined) held.set(arn, [['second', '2']]);
+    const changed = later();
+    await refreshList(changed.answer);
+    expect(flashes('success')).toEqual([result]);
+    await act(async () => changed.give(listOf(arn === undefined ? { id: surface.id } : { id: surface.id, arn })));
+    await screen.findByRole('radio', { name: surface.id });
+    await waitFor(() => expect(flashes('success')).toEqual([]));
+    if (arn === undefined) {
+      expect(emptySlot()).toHaveTextContent('No ARN was returned for this resource.');
+    } else {
+      await expectTags([['second', '2']]);
+    }
+  });
+
+  it('the result of a tag outlasts the snapshot itself, until another one is selected', async () => {
+    hold(surface, [['first', '1']], [other]);
+    await openTags(surface);
+    await select('first');
+    handlers.set(REMOVE, () => {
+      handlers.set(surface.read, () => RESOURCES[surface.read]?.([other]) ?? '');
+      return '';
+    });
+    submit(await press('Remove tag'), 'Remove tag');
+    await waitFor(() => expect(screen.queryByRole('radio', { name: surface.id })).toBeNull());
+    await waitFor(() => expect(tagsTable()).toBeUndefined());
+    await expectSuccess(`Tag first removed from ${surface.word} ${surface.id}.`);
+    await select(other.id);
+    await waitFor(() => expect(flashes('success')).toEqual([]));
   });
 });
 
@@ -766,14 +1013,19 @@ it('the actions of a DB cluster snapshot stay as they are while its tags are sho
   });
   await openTags(CLUSTER_SNAPSHOT);
   await expectTags([['team', 'studio']]);
+  await select('team');
+  submit(await press('Remove tag'), 'Remove tag');
+  await expectSuccess('Tag team removed from DB cluster snapshot aur-nightly.');
+  await waitFor(() => expect(isDisabled(control('Restore'))).toBe(false));
   fireEvent.click(control('Restore'));
-  submit(within(await screen.findByRole('dialog')), 'Cancel');
+  submit(await dialogOf(), 'Cancel');
   await expectClosed();
   fireEvent.click(control('Delete'));
-  const dialog = within(await screen.findByRole('dialog'));
+  const dialog = await dialogOf();
   fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'delete' } });
   submit(dialog, 'Delete');
   await expectSuccess('DB cluster snapshot aur-nightly deleted');
   expect(inputsOf('DeleteDBClusterSnapshot')).toEqual([{ DBClusterSnapshotIdentifier: 'aur-nightly' }]);
   await waitFor(() => expect(tagsTable()).toBeUndefined());
+  expect(flashes('success')).toEqual(['DB cluster snapshot aur-nightly deleted']);
 });

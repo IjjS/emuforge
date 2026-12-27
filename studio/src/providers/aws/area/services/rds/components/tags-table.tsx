@@ -5,9 +5,11 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import type { ReactNode } from 'react';
 
+import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { holdsHiddenWhiteSpace, nameIdentity } from '../../../components/name-identity';
 import { NameText } from '../../../components/name-text';
 import { ValueText } from '../../../components/value-text';
+import { unsupportedControl } from '../db-snapshot-unsupported';
 import type { ResourceTag } from '../resource-tag-api';
 
 /** The value as returned; no value and the empty string each say which they are. */
@@ -60,6 +62,8 @@ export interface TagsTableProps {
   problem: ReactNode;
   selectedKey: string | undefined;
   onSelect: (key: string | undefined) => void;
+  /** Why the tags could not be read; one the emulator does not implement is not asked for again. */
+  failure?: RequestFailure | undefined;
   /** Reads the tags again; without it nothing can be read. */
   onRefresh: (() => void) | undefined;
   add: TagControl;
@@ -75,6 +79,7 @@ export function TagsTable({
   problem,
   selectedKey,
   onSelect,
+  failure,
   onRefresh,
   add,
   edit,
@@ -115,6 +120,7 @@ export function TagsTable({
                 ariaLabel="Refresh tags"
                 disabled={onRefresh === undefined}
                 loading={loading}
+                {...unsupportedControl(failure)}
                 onClick={() => onRefresh?.()}
               />
               <ControlButton label="Edit value" control={edit} />
