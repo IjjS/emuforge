@@ -53,6 +53,7 @@ export function SplunkFields({ path, start, draft, onChange }: GroupProps<Splunk
       </FieldGroup>
       <DeliveryFields
         path={path}
+        destination="Splunk"
         start={start.delivery}
         draft={draft.delivery}
         onChange={partOf(onChange, 'delivery')}

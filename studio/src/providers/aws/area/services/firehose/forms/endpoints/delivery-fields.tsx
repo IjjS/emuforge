@@ -16,12 +16,18 @@ export const BACKUP_GUIDANCE = 'Once enabled, S3 backup cannot be turned off her
 /** The settings the three families share. They stand under the path of their family, as the API nests them. */
 export function DeliveryFields<Mode extends string>({
   path,
+  destination,
   start,
   draft,
   onChange,
   modes: { options, permanent },
   buffering,
-}: GroupProps<DeliveryDraft<Mode>> & { modes: BackupModes<Mode>; buffering: BufferingLimits }) {
+}: GroupProps<DeliveryDraft<Mode>> & {
+  /** What the records go to, in the heading of its own settings: "Splunk". */
+  destination: string;
+  modes: BackupModes<Mode>;
+  buffering: BufferingLimits;
+}) {
   const stored = start.S3Configuration.BucketARN !== undefined;
   const settled = permanent !== undefined && start.S3BackupMode === permanent;
   const groupProps = <Key extends keyof DeliveryDraft<Mode>>(key: Key) => ({
@@ -51,30 +57,35 @@ export function DeliveryFields<Mode extends string>({
         />
         <S3Fields {...groupProps('S3Configuration')} title="S3 location settings" />
       </FieldGroup>
-      <OptionalSection
-        header="Buffering and retries - optional"
-        paths={[`${path}.BufferingHints`, `${path}.RetryOptions`]}
-        defaultExpanded={stored}
+      <FieldGroup
+        title={`Delivery to ${destination}`}
+        description="These settings are apart from those of the S3 location."
       >
-        <SpaceBetween size="m">
-          <BufferingFields {...groupProps('BufferingHints')} limits={buffering} />
-          <RetryFields {...groupProps('RetryOptions')} />
-        </SpaceBetween>
-      </OptionalSection>
-      <OptionalSection
-        header="Record processing - optional"
-        paths={[`${path}.ProcessingConfiguration`]}
-        defaultExpanded={stored}
-      >
-        <ProcessingFields {...groupProps('ProcessingConfiguration')} />
-      </OptionalSection>
-      <OptionalSection
-        header="Destination error logging - optional"
-        paths={[`${path}.CloudWatchLoggingOptions`]}
-        defaultExpanded={stored}
-      >
-        <LoggingFields {...groupProps('CloudWatchLoggingOptions')} />
-      </OptionalSection>
+        <OptionalSection
+          header="Buffering and retries - optional"
+          paths={[`${path}.BufferingHints`, `${path}.RetryOptions`]}
+          defaultExpanded={stored}
+        >
+          <SpaceBetween size="m">
+            <BufferingFields {...groupProps('BufferingHints')} limits={buffering} />
+            <RetryFields {...groupProps('RetryOptions')} />
+          </SpaceBetween>
+        </OptionalSection>
+        <OptionalSection
+          header="Record processing - optional"
+          paths={[`${path}.ProcessingConfiguration`]}
+          defaultExpanded={stored}
+        >
+          <ProcessingFields {...groupProps('ProcessingConfiguration')} />
+        </OptionalSection>
+        <OptionalSection
+          header="Destination error logging - optional"
+          paths={[`${path}.CloudWatchLoggingOptions`]}
+          defaultExpanded={stored}
+        >
+          <LoggingFields {...groupProps('CloudWatchLoggingOptions')} />
+        </OptionalSection>
+      </FieldGroup>
     </SpaceBetween>
   );
 }

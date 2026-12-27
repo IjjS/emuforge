@@ -200,6 +200,7 @@ export function HttpFields({ path, start, draft, onChange }: GroupProps<HttpDraf
       />
       <DeliveryFields
         path={path}
+        destination="the HTTP endpoint"
         start={start.delivery}
         draft={draft.delivery}
         onChange={partOf(onChange, 'delivery')}
