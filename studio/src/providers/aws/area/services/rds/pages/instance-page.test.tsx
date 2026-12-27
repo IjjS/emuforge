@@ -653,7 +653,7 @@ describe('a DB instance', () => {
     expect(vi.mocked(api.actOnInstance).mock.calls[0]?.slice(1, 3)).toEqual(['delete', 'app-db']);
   });
 
-  it('a refusal of "Delete" → the failure in the flash, the dialog closed, the page as it was', async () => {
+  it('a refusal of "Delete" → the failure in the open dialog, the page as it was', async () => {
     vi.mocked(api.getInstance).mockResolvedValue(found());
     vi.mocked(api.actOnInstance).mockRejectedValue(
       new RequestError({
@@ -667,11 +667,10 @@ describe('a DB instance', () => {
     await loaded();
     fireEvent.click(control('Delete'));
     await confirmDelete();
-    await waitFor(() => {
-      expect(flashes('error')).toHaveLength(1);
-    });
-    expect(flashes('error')[0]).toContain('InvalidParameterCombination');
-    expect(screen.queryByRole('dialog')).toBeNull();
+    const refusal = await screen.findByText(/Cannot delete protected DB Instance/);
+    expect(refusal).toHaveTextContent('InvalidParameterCombination');
+    expect(screen.getByRole('dialog')).toContainElement(refusal);
+    expect(flashes('error')).toEqual([]);
     expect(router.state.location.pathname).toBe(PATH);
     await loaded();
   });

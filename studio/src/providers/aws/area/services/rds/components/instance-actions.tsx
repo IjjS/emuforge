@@ -3,6 +3,7 @@ import ButtonDropdown from '@cloudscape-design/components/button-dropdown';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useState } from 'react';
 
+import type { FlashItem } from '../../../components/page-flash';
 import {
   ACTION_LABELS,
   availability,
@@ -25,31 +26,52 @@ export interface InstanceActionsProps {
   pending: boolean;
   /** Group the detail header's lifecycle actions when the viewport is narrow. */
   compact?: boolean;
-  /** An action chosen, and for "Delete" confirmed, for `target`. */
-  onAction: (action: InstanceAction, target: ActionTarget) => void;
+  /** Leave out the controls while the page has no instance to show; an open delete dialog stays. */
+  hidden?: boolean;
+  /** Why the page's last delete was refused: the dialog stays open with it once the request ends. */
+  deleteRefusal?: FlashItem | undefined;
+  /** The emulator does not implement the delete. */
+  deleteUnavailable?: boolean;
+  /** An action chosen, and for "Delete" confirmed, for `target`; a delete with its final DB snapshot's name, if any. */
+  onAction: (action: InstanceAction, target: ActionTarget, finalSnapshotName?: string) => void;
 }
 
 const SELECT_ONE = 'Select one DB instance.';
+const DELETE_UNAVAILABLE = 'The emulator does not implement DeleteDBInstance.';
 
-export function InstanceActions({ instance, pending, compact = false, onAction }: InstanceActionsProps) {
+export function InstanceActions({
+  instance,
+  pending,
+  compact = false,
+  hidden = false,
+  deleteRefusal,
+  deleteUnavailable = false,
+  onAction,
+}: InstanceActionsProps) {
   const [deleteFor, setDeleteFor] = useState<ActionTarget>();
-  // Kept from the previous render, as React's own pattern for it: once the request ends, the dialog closes.
+  const [refusal, setRefusal] = useState<FlashItem>();
+  // Kept from the previous render, as React's own pattern for it: once the request ends, the dialog closes unless the
+  // delete was refused.
   const [wasPending, setWasPending] = useState(pending);
   if (pending !== wasPending) {
     setWasPending(pending);
-    if (!pending) {
+    setRefusal(pending ? undefined : deleteRefusal);
+    if (!pending && deleteRefusal === undefined) {
       setDeleteFor(undefined);
     }
   }
 
-  const allowed = (action: InstanceAction): Availability =>
-    instance === undefined ? { available: false, reason: SELECT_ONE } : availability(action, instance);
+  const allowed = (action: InstanceAction): Availability => {
+    if (action === 'delete' && deleteUnavailable) return { available: false, reason: DELETE_UNAVAILABLE };
+    return instance === undefined ? { available: false, reason: SELECT_ONE } : availability(action, instance);
+  };
 
   const handlePress = (action: InstanceAction) => {
     if (instance === undefined || pending || !allowed(action).available) {
       return;
     }
     if (action === 'delete') {
+      setRefusal(undefined);
       setDeleteFor(instance);
     } else {
       onAction(action, instance);
@@ -58,7 +80,7 @@ export function InstanceActions({ instance, pending, compact = false, onAction }
 
   return (
     <>
-      {compact ? (
+      {hidden ? null : compact ? (
         <ButtonDropdown
           disabled={pending}
           items={INSTANCE_ACTIONS.map((action) => {
@@ -99,9 +121,13 @@ export function InstanceActions({ instance, pending, compact = false, onAction }
         visible={deleteFor !== undefined}
         id={deleteFor?.id ?? ''}
         pending={pending}
-        onConfirm={() => {
-          if (deleteFor !== undefined && !pending) {
+        refusal={refusal}
+        onConfirm={(finalSnapshotName) => {
+          if (deleteFor === undefined || pending) return;
+          if (finalSnapshotName === undefined) {
             onAction('delete', deleteFor);
+          } else {
+            onAction('delete', deleteFor, finalSnapshotName);
           }
         }}
         onDismiss={() => {
