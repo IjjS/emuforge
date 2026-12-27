@@ -148,8 +148,20 @@ function RowStatus({ id, read, connection, onRetry }: UpdateRowStatusProps & { o
       </div>
     );
   }
-  if (value === undefined) return <StatusIndicator type="loading">Loading update</StatusIndicator>;
-  if (!value.found) return <StatusIndicator type="warning">Not found</StatusIndicator>;
+  if (value === undefined) {
+    return (
+      <StatusIndicator type="loading">
+        <ValueText kind="fixed" value="Loading update" />
+      </StatusIndicator>
+    );
+  }
+  if (!value.found) {
+    return (
+      <StatusIndicator type="warning">
+        <ValueText kind="fixed" value="Not found" />
+      </StatusIndicator>
+    );
+  }
   return <StatusText status={value.value.status} typeOf={updateStatusType} />;
 }
 
