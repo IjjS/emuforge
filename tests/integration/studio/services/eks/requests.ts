@@ -1,3 +1,4 @@
+import { observe } from './observed';
 import { expect, type StudioCode } from '../../support/request-check';
 import type { Ctx } from '../../support/check';
 import { world } from './direct';
@@ -11,8 +12,9 @@ export async function setup(ctx: Ctx, studio: StudioCode, port = ctx.emulatorPor
   const api = await load('api');
   const e = studio.endpoint,
     s = studio.signal;
-  const call = (method: string, ...args: unknown[]) => api[method](e, ...args, s);
-  return { ...world(ctx, port), api, e, s, load, call, studio };
+  const observed = observe(ctx, studio);
+  const call = (method: string, ...args: unknown[]) => observed.request(method, args, () => api[method](e, ...args, s));
+  return { ...world(ctx, port), api, e, s, load, call, studio, observed };
 }
 export type Fixture = Awaited<ReturnType<typeof setup>>;
 

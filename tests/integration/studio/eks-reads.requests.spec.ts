@@ -1,12 +1,10 @@
 import { VersionStatus } from '@aws-sdk/client-eks';
 import { expect, test, ownEmulatorStudio } from './support/request-check';
-import { sentBodies } from './support/sent-bodies';
 import { detail, setup, pages, type Fixture } from './services/eks/requests';
-import type { Ctx } from './support/check';
 
-async function listing(ctx: Ctx, w: Fixture, kind: 'clusters' | 'updates' | 'insights') {
+async function listing(w: Fixture, kind: 'clusters' | 'updates' | 'insights') {
   const { name, api, e, s, eks } = w;
-  const sent = sentBodies(ctx);
+
   const suffix = kind === 'clusters' ? '/clusters' : '/clusters/' + name + '/' + kind;
   const small = kind === 'clusters' ? 4 : 2;
   const direct = await pages(async (nextToken) => {
@@ -26,7 +24,7 @@ async function listing(ctx: Ctx, w: Fixture, kind: 'clusters' | 'updates' | 'ins
   for (const size of [undefined, small]) {
     let count = 0;
     const result = await pages(async (token) => {
-      const start = sent.length;
+      const start = w.observed.mark();
       const args = size === undefined ? [] : [size];
       const page =
         kind === 'clusters'
@@ -34,16 +32,13 @@ async function listing(ctx: Ctx, w: Fixture, kind: 'clusters' | 'updates' | 'ins
           : kind === 'updates'
             ? await api.listUpdates(e, name, token, s, ...args)
             : await api.listInsights(e, name, token, s, ...args);
-      const calls = sent.slice(start).filter((r) => r.path.split('?')[0].endsWith(suffix));
-      expect(calls).toHaveLength(1);
-      const request = calls[0];
-      if (kind === 'insights') expect(JSON.parse(request.text)).toEqual({ maxResults: size ?? 25, nextToken: token });
-      else {
-        const query = new URLSearchParams(request.path.split('?')[1]);
-        expect(query.getAll('maxResults')).toEqual([String(size ?? 25)]);
-        expect(query.getAll('nextToken')).toEqual(token ? [token] : []);
-        if (kind === 'clusters') expect(query.getAll('include')).toEqual(['all']);
-      }
+      const input = { maxResults: size ?? 25, nextToken: token };
+      w.observed.rest(
+        start,
+        kind === 'insights'
+          ? { method: 'POST', path: suffix, body: input }
+          : { method: 'GET', path: suffix, query: { ...input, ...(kind === 'clusters' ? { include: ['all'] } : {}) } },
+      );
       if (count++ === 0 && size) expect(page.next).toBeTruthy();
       expect(page.items.length).toBeLessThanOrEqual(size ?? 25);
       return page;
@@ -66,7 +61,7 @@ test('studio.eks-request-list', async ({ ctx }) => {
     await w.eks.registerCluster({ ...input, name });
     names.push(name);
   }
-  expect((await listing(ctx, w, 'clusters')).sort()).toEqual(names.sort());
+  expect((await listing(w, 'clusters')).sort()).toEqual(names.sort());
 });
 
 test('studio.eks-request-updates', async ({ ctx, studio }) => {
@@ -79,13 +74,13 @@ test('studio.eks-request-updates', async ({ ctx, studio }) => {
     expect((await w.active()).deletionProtection).toBe(deletionProtection);
     ids.push(update!.id);
   }
-  expect((await listing(ctx, w, 'updates')).sort()).toEqual(ids.sort());
+  expect((await listing(w, 'updates')).sort()).toEqual(ids.sort());
 });
 
 test('studio.eks-request-insights', async ({ ctx, studio }) => {
   const w = await setup(ctx, studio);
   await w.seed((await w.base()).input);
-  await listing(ctx, w, 'insights');
+  await listing(w, 'insights');
 });
 
 test('studio.eks-request-detail', async ({ ctx, studio }) => {
@@ -180,7 +175,9 @@ for (const trusted of [false, true]) {
     const roles = [await w.role('connector', 'ssm'), await w.role('other', 'ec2')];
     const choices = await w.load('choices/sources');
     const source = trusted ? choices.connectorRoleChoices(w.e) : choices.clusterRoleChoices(w.e);
-    const rows = await pages((token) => source.read(w.e, undefined, token, w.s));
+    const rows = await pages((token) =>
+      w.observed.choices('iam', token, () => source.read(w.e, undefined, token, w.s)),
+    );
     for (const role of roles) {
       const row = rows.find((r) => r.arn === role.Arn);
       if (trusted && role === roles[1]) expect(row).toBeUndefined();
@@ -200,7 +197,9 @@ test('studio.eks-request-vpcs', async ({ ctx, studio }) => {
   const w = await setup(ctx, studio);
   const { VpcId, label } = await w.network();
   const direct = (await w.ec2.describeVpcs({ VpcIds: [VpcId] })).Vpcs![0];
-  const rows = await pages((token) => w.call('listVpcChoices', token));
+  const rows = await pages((token) =>
+    w.observed.ec2('DescribeVpcs', token, [], () => w.api.listVpcChoices(w.e, token, w.s)),
+  );
   expect(rows.find((r) => r.id === VpcId)).toEqual({
     id: VpcId,
     name: label,
@@ -214,7 +213,11 @@ test('studio.eks-request-subnets', async ({ ctx, studio }) => {
   const { VpcId, subnetIds, label } = await w.network();
   await w.network('other');
   const direct = (await w.ec2.describeSubnets({ SubnetIds: subnetIds })).Subnets!;
-  const rows = await pages((token) => w.api.listSubnetChoices(w.e, token, w.s, VpcId));
+  const rows = await pages((token) =>
+    w.observed.ec2('DescribeSubnets', token, [['vpc-id', VpcId]], () =>
+      w.api.listSubnetChoices(w.e, token, w.s, VpcId),
+    ),
+  );
   expect(rows.map((r) => r.id).sort()).toEqual(subnetIds.sort());
   for (const subnet of direct)
     expect(rows.find((r) => r.id === subnet.SubnetId)).toMatchObject({
@@ -233,7 +236,19 @@ for (const text of [undefined, 'front']) {
     await w.group(VpcId, 'other');
     await w.group((await w.network('other')).VpcId, 'frontend');
     const source = w.api.securityGroupChoices(w.e, VpcId);
-    const rows = await pages((token) => source.read(w.e, text, token, w.s));
+    const rows = await pages((token) =>
+      w.observed.ec2(
+        'DescribeSecurityGroups',
+        token,
+        text
+          ? [
+              ['vpc-id', VpcId],
+              ['group-name', '*' + text + '*'],
+            ]
+          : [['vpc-id', VpcId]],
+        () => source.read(w.e, text, token, w.s),
+      ),
+    );
     const groups = (await w.ec2.describeSecurityGroups({ Filters: [{ Name: 'vpc-id', Values: [VpcId] }] }))
       .SecurityGroups!;
     const direct = groups.filter((g) => !text || g.GroupName!.includes(text));
@@ -253,7 +268,7 @@ test('studio.eks-request-keys', async ({ ctx }) => {
   await w.kms.createAlias({ AliasName, TargetKeyId: enabled.KeyId });
   await w.kms.disableKey({ KeyId: disabled.KeyId });
   const source = w.api.kmsKeyChoices(w.e);
-  const rows = await pages((token) => source.read(w.e, undefined, token, w.s));
+  const rows = await pages((token) => w.observed.choices('kms', token, () => source.read(w.e, undefined, token, w.s)));
   expect(rows.find((r) => r.arn === enabled.Arn)).toMatchObject({
     id: enabled.KeyId,
     aliases: [AliasName],
@@ -287,7 +302,11 @@ for (const text of [undefined, 'large']) {
       });
       return { items: page.InstanceTypes, next: page.NextToken };
     });
-    const rows = await pages((token) => w.call('listInstanceTypeChoices', text, token));
+    const rows = await pages((token) =>
+      w.observed.ec2('DescribeInstanceTypes', token, text ? [['instance-type', '*' + text + '*']] : [], () =>
+        w.api.listInstanceTypeChoices(w.e, text, token, w.s),
+      ),
+    );
     expect(rows.length).toBeGreaterThan(0);
     expect(rows).toEqual(
       direct.map((t) => ({
@@ -304,7 +323,9 @@ test('studio.eks-request-placement', async ({ ctx, studio }) => {
   const w = await setup(ctx, studio);
   const name = await w.placement();
   const group = (await w.ec2.describePlacementGroups({ GroupNames: [name] })).PlacementGroups![0];
-  expect(await w.call('describePlacementGroups')).toContainEqual({
+  expect(
+    await w.observed.ec2('DescribePlacementGroups', undefined, [], () => w.api.describePlacementGroups(w.e, w.s)),
+  ).toContainEqual({
     name,
     id: group.GroupId,
     state: group.State,

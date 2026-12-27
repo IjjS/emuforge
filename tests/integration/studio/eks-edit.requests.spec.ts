@@ -48,6 +48,7 @@ const cases = [
   'threshold',
   'period',
   'combined',
+  'combined-refused',
 ];
 for (const kind of cases) {
   test('studio.eks-request-edit-' + kind, async ({ ctx, studio }) => {
@@ -165,6 +166,7 @@ for (const kind of cases) {
           horizontalPodAutoscalerControllerConfig: controller.horizontalPodAutoscalerControllerConfig,
         };
         break;
+      case 'combined-refused':
       case 'combined': {
         const { version, tier } = await w.versions();
         Object.assign(start, {
@@ -178,7 +180,7 @@ for (const kind of cases) {
           accessConfig: { authenticationMode: 'API' },
           upgradePolicy: { supportType: 'STANDARD' },
           zonalShiftConfig: { enabled: true },
-          remoteNetworkConfig: remote,
+          remoteNetworkConfig: kind === 'combined-refused' ? multiple : remote,
           controlPlaneScalingConfig: { tier },
           deletionProtection: true,
         });
@@ -188,6 +190,16 @@ for (const kind of cases) {
         throw new Error(kind);
     }
     const before = await w.seed({ ...input, ...start });
+    if (kind === 'combined-refused') {
+      const request = { name: w.name, ...patch };
+      await sameRefusal(
+        'UpdateClusterConfig',
+        () => w.eks.updateClusterConfig(request),
+        () => w.call('updateClusterConfig', request),
+      );
+      expect(settings(await w.active())).toEqual(settings(before));
+      return;
+    }
     const { isNodeRoleLocked } = await w.load('compute/compute-model');
     if (patch.computeConfig)
       expect(isNodeRoleLocked({ mode: 'edit', cluster: before })).toBe(['auto-off', 'pools'].includes(kind));

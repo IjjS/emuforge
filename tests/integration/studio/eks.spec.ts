@@ -10,13 +10,11 @@ test('studio.eks-list', async ({ ctx, page }) => {
   const registered = await w.register({ source: w.name + '-external' }, w.name + '-external');
   const ui = screens(page);
   for (const record of [managed, registered]) {
-    await ui.detail(record.name!);
-    await expect(ui.main).toContainText(record.status!);
-    await expect(ui.main).toContainText(record.arn!);
+    await ui.detail(record.name!, true);
+    await ui.overview(1, 'Status', record.status!);
+    await ui.overview(record === managed ? 5 : 4, 'Cluster ARN', record.arn!);
     if (record === managed) await ui.main.getByRole('tab', { name: 'Tags' }).click(ACTION);
-    await expect(ui.rows).toHaveCount(1);
-    await expect(ui.rows).toContainText('source');
-    await expect(ui.rows).toContainText(record.tags!.source);
+    await ui.tag('source', record.tags!.source);
   }
 });
 
@@ -72,7 +70,7 @@ test('studio.eks-change-version', async ({ ctx, page }) => {
   const ui = screens(page);
   await ui.detail(clusterName);
   await ui.main.getByRole('tab', { name: 'Updates and insights' }).click(ACTION);
-  await ui.firstInsight.click(ACTION);
+  await ui.selectInsight(id);
   const finding = ui.main.getByRole('group', { name: 'Insight ' + id });
   for (const value of [id, insight!.name, insight!.insightStatus?.status, insight!.description])
     await expect(finding).toContainText(value!);
@@ -90,7 +88,7 @@ test('studio.eks-change-version', async ({ ctx, page }) => {
   await expect(detail).toContainText(update.type!);
   await ui.main.getByRole('tab', { name: 'Configuration' }).click(ACTION);
   await ui.main.getByRole('button', { name: 'Refresh', exact: true }).click(ACTION);
-  await expect(ui.main).toContainText(next);
+  await ui.overview(2, 'Kubernetes version', (await w.active()).version!);
 });
 
 test('studio.eks-delete', async ({ ctx, page }) => {

@@ -1,8 +1,7 @@
-import { sentBodies } from './support/sent-bodies';
 import { test, expect, ownEmulatorStudio } from './support/request-check';
 import { directPost } from './support/aws-clients-general';
 import { setup, detail, settings, refusal, sameRefusal, type Data, type Fixture } from './services/eks/requests';
-import { auto, remote, empty, logs, checkLogs, gateway, components } from './services/eks/config';
+import { auto, multiple, remote, empty, logs, checkLogs, gateway, components } from './services/eks/config';
 import type { Ctx } from './support/check';
 
 async function create(ctx: Ctx, w: Fixture, kind: string, port = ctx.emulatorPort) {
@@ -32,7 +31,7 @@ async function create(ctx: Ctx, w: Fixture, kind: string, port = ctx.emulatorPor
     expect(stored.storageConfig).toEqual(peer.storageConfig);
     return;
   }
-  if (kind === 'configured' || kind === 'create-composed') {
+  if (kind === 'configured' || kind === 'configured-refused' || kind === 'create-composed') {
     const { version, tier } = await w.versions();
     Object.assign(request, {
       version,
@@ -50,7 +49,7 @@ async function create(ctx: Ctx, w: Fixture, kind: string, port = ctx.emulatorPor
       upgradePolicy: { supportType: 'STANDARD' },
       deletionProtection: true,
       zonalShiftConfig: { enabled: true },
-      remoteNetworkConfig: remote,
+      remoteNetworkConfig: kind === 'configured-refused' ? multiple : remote,
       controlPlaneScalingConfig: { tier },
       tags: { source: w.name, blank: '' },
       encryptionConfig: [{ resources: ['secrets'], provider: { keyArn: (await w.key()).Arn } }],
@@ -90,17 +89,12 @@ async function create(ctx: Ctx, w: Fixture, kind: string, port = ctx.emulatorPor
       });
   }
   w.track();
-  if (request.outpostConfig) {
-    const sent = sentBodies(ctx);
+  if (request.outpostConfig || kind === 'configured-refused') {
     await sameRefusal(
       'CreateCluster',
       () => w.eks.createCluster({ ...input, ...request }),
       () => w.call('createCluster', request),
     );
-    const writes = sent.filter((r) => r.path.split('?')[0].endsWith('/clusters'));
-    expect(writes).toHaveLength(1);
-    const { clientRequestToken, ...body } = JSON.parse(writes[0].text);
-    expect(body).toEqual(request);
     expect(Boolean(await w.read())).toBe(false);
     if (kind !== 'create-composed') return;
     // The same settings without placement are a separate positive case.
@@ -141,7 +135,7 @@ async function create(ctx: Ctx, w: Fixture, kind: string, port = ctx.emulatorPor
 for (const kind of ['minimal', 'compute', 'off', 'auto', 'duplicate', 'create-gateway']) {
   test('studio.eks-request-' + kind, async ({ ctx, studio }) => create(ctx, await setup(ctx, studio), kind));
 }
-for (const kind of ['configured', 'create-composed', 'outpost-minimal', 'outpost-full']) {
+for (const kind of ['configured', 'configured-refused', 'create-composed', 'outpost-minimal', 'outpost-full']) {
   test('studio.eks-request-' + kind, async ({ ctx }) => {
     const { studio, emulatorPort } = await ownEmulatorStudio(ctx);
     await create(ctx, await setup(ctx, studio, emulatorPort), kind, emulatorPort);
