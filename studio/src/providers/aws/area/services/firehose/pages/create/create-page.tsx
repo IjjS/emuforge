@@ -2,11 +2,14 @@ import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import type { SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AreaConnection } from '../../../../components/emulator-line';
 import { usePageFlash } from '../../../../components/page-flash';
 import { useShowsResources } from '../../../../components/page-resources';
+import { MAX_TAGS, TAG_LIMIT_MESSAGE } from '../../../../components/tags';
+import { TagsField, type TagsFieldRef } from '../../../../components/tags-field';
+import type { TagRow } from '../../../../lib/tag-rows';
 import type { ScreenPageProps } from '../../../../screens';
 import type { EncryptionDraft } from '../../actions/encryption-draft';
 import { EncryptionFields } from '../../actions/encryption-fields';
@@ -29,8 +32,15 @@ import type { DestinationKind } from '../../requests/readings';
 import { TargetVisit } from '../edit/target-visit';
 import { destinationLabel } from '../list/labels';
 import { creationRequested } from '../list/outcomes';
-import { createChanged, createDraft, createErrors, createInput, destinationKind, NAME_GUIDANCE } from './draft';
-import { TagsSection } from './tags-section';
+import {
+  checkTags,
+  createChanged,
+  createDraft,
+  createErrors,
+  createInput,
+  destinationKind,
+  NAME_GUIDANCE,
+} from './draft';
 
 const DESTINATION_DESCRIPTIONS: Readonly<Record<DestinationKind, string>> = {
   S3: 'Names an S3 bucket for the records.',
@@ -76,6 +86,40 @@ function EncryptionSection({ draft, onChange }: { draft: EncryptionDraft; onChan
       keyError={errors.EncryptionKey}
       disabled={pending}
       keyRef={keyRef}
+    />
+  );
+}
+
+function TagsSection({ rows, onChange }: { rows: readonly TagRow[]; onChange: Change<readonly TagRow[]> }) {
+  const { errors, pending, bind } = useFields();
+  const field = useRef<TagsFieldRef>(null);
+  const check = checkTags(rows);
+  const shown = errors.Tags !== undefined;
+  const { firstInvalid } = check;
+  const inKey = firstInvalid !== undefined && check.errors[firstInvalid] !== undefined;
+  useEffect(() => {
+    if (firstInvalid === undefined) return;
+    const register = bind('Tags');
+    register({
+      focus: () => {
+        if (inKey) field.current?.focusKey(firstInvalid);
+        else field.current?.focusValue(firstInvalid);
+      },
+    });
+    return () => register(null);
+  }, [bind, firstInvalid, inKey]);
+  return (
+    <TagsField
+      ref={field}
+      numberRemoveButtons
+      rows={rows}
+      onChange={(next) => onChange(() => next)}
+      errors={shown ? check.errors : undefined}
+      valueErrors={shown ? check.valueErrors : undefined}
+      readOnly={pending}
+      maxRows={MAX_TAGS}
+      maxRowsReason={TAG_LIMIT_MESSAGE}
+      guidance="Use up to 50 tags. Keys cannot start with aws:."
     />
   );
 }

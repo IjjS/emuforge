@@ -643,7 +643,6 @@ describe('creating a stream', () => {
       expect(errorOf('Delivery stream name')).toBe(message);
     }
     type('Delivery stream name', 'a'.repeat(64));
-    expect(section('Tags - optional')).toHaveTextContent('Use up to 50 tags. Keys cannot start with aws:.');
     press('Add tag');
     press(CREATE_BUTTON);
     expect(screen.getByRole('textbox', { name: 'Key' })).toHaveFocus();
@@ -660,6 +659,18 @@ describe('creating a stream', () => {
     fireEvent.click(screen.getByRole('radio', { name: /^Service-owned key/ }));
     press(CREATE_BUTTON);
     await waitFor(() => expect(asks(CREATE)).toHaveLength(1));
+  });
+
+  it('keeps the guidance in the tags card and adds the reason at fifty tags', async () => {
+    await openCreate();
+    const card = section('Tags - optional');
+    expect(card).toHaveTextContent('Use up to 50 tags. Keys cannot start with aws:.');
+    expect(card).not.toHaveTextContent('You can add up to 50 tags.');
+    const add = button('Add tag');
+    for (let count = 0; count < 50; count += 1) fireEvent.click(add);
+    expect(button('Add tag')).toHaveAttribute('aria-disabled', 'true');
+    expect(within(card).getByText('Use up to 50 tags. Keys cannot start with aws:.')).toBeInTheDocument();
+    expect(within(card).getByText('You can add up to 50 tags.')).toBeInTheDocument();
   });
 
   it('keeps what is hidden out of the request and brings it back', async () => {
