@@ -289,6 +289,7 @@ export function CreatePolicyPage({ connection }: ScreenPageProps) {
                 ref={documentRef}
                 label="Policy document"
                 submits={submits}
+                precededByError={Object.keys(messages).length > 0}
                 value={values.document}
                 disabled={pending}
                 onChange={(document) => {

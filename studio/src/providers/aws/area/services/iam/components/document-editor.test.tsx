@@ -7,7 +7,7 @@ import { fontFamilyMonospace } from '@cloudscape-design/design-tokens';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { compile } from 'sass';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { documentErrorText, documentTextForDisplay, NOT_JSON_TEXT } from '../document-text';
 import { DocumentEditor } from './document-editor';
@@ -346,5 +346,92 @@ describe('the JSON error of the document editor', () => {
     '{"a":"\\u12',
   ])('names no position for %j, which only ends too early', (text) => {
     expect(documentErrorText(text)).toBe(NOT_JSON_TEXT);
+  });
+});
+
+/** The draft of issue 885, whose fault is its last sign, and the whole error a submit gives it. */
+const TRAILING_COMMA = '{"Statement": [],}';
+const TRAILING_COMMA_ERROR = 'Enter the policy as one JSON value. Line 1, column 18.';
+
+/**
+ * Watches what is brought into view from here on. For each time: whether it is the error the field names as its own,
+ * the error's text at that moment, where it is put, and what has the focus.
+ */
+function watchReveals(field: HTMLElement) {
+  const reveals: { ownError: boolean; text: string | null; block: unknown; focused: Element | null }[] = [];
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    value(this: HTMLElement, options?: ScrollIntoViewOptions) {
+      const described = (field.getAttribute('aria-describedby') ?? '').split(' ');
+      const error = described
+        .map((id) => document.getElementById(id))
+        .find((element) => element?.contains(this) === true);
+      reveals.push({
+        ownError: error !== undefined,
+        text: this.textContent,
+        block: options?.block,
+        focused: document.activeElement,
+      });
+    },
+  });
+  onTestFinished(() => {
+    if (original === undefined) {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    } else {
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+    }
+  });
+  return {
+    /** What was brought into view since the last call. */
+    take: () => reveals.splice(0),
+  };
+}
+
+// Beside the five callers' own cases (issue 881, R4).
+describe('the error of the document editor in view', () => {
+  function Submitted({ precededByError = false }: { precededByError?: boolean }) {
+    const [text, setText] = useState(TRAILING_COMMA);
+    const [submits, setSubmits] = useState(0);
+    return (
+      <>
+        <DocumentEditor
+          label="Policy document"
+          submits={submits}
+          precededByError={precededByError}
+          value={text}
+          onChange={setText}
+        />
+        <button onClick={() => setSubmits((count) => count + 1)}>Submit</button>
+      </>
+    );
+  }
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+
+  it('is brought there by a submit, not by "Format JSON", an edit or a submit of a valid text', () => {
+    render(<Submitted />);
+    const field = screen.getByRole('textbox', { name: 'Policy document' });
+    const reveals = watchReveals(field);
+
+    press('Format JSON');
+    expect(screen.getByText(TRAILING_COMMA_ERROR)).toBeInTheDocument();
+    expect(reveals.take()).toEqual([]);
+    press('Submit');
+    expect(reveals.take().map(({ ownError, text }) => [ownError, text])).toEqual([[true, TRAILING_COMMA_ERROR]]);
+    fireEvent.change(field, { target: { value: '{"Statement": ,}' } });
+    fireEvent.change(field, { target: { value: '{"Statement": []}' } });
+    press('Submit');
+    expect(reveals.take()).toEqual([]);
+  });
+
+  it('is left where it is while a field above is corrected first, until the next submit', () => {
+    const { rerender } = render(<Submitted precededByError />);
+    const reveals = watchReveals(screen.getByRole('textbox', { name: 'Policy document' }));
+    press('Submit');
+    expect(screen.getByText(TRAILING_COMMA_ERROR)).toBeInTheDocument();
+    rerender(<Submitted />);
+    expect(reveals.take()).toEqual([]);
+    press('Submit');
+    expect(reveals.take()).toHaveLength(1);
   });
 });

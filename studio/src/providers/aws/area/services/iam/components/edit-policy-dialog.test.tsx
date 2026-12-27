@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useRef, type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import { PageFlashContext, type FlashResult, type PageFlash } from '../../../components/page-flash';
@@ -83,6 +83,53 @@ async function field(): Promise<HTMLTextAreaElement> {
 
 function save() {
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save changes' }));
+}
+
+/** The draft of issue 885, whose fault is its last sign, and the whole error a submit gives it. */
+const TRAILING_COMMA = '{"Statement": [],}';
+const TRAILING_COMMA_ERROR = 'Enter the policy as one JSON value. Line 1, column 18.';
+
+/**
+ * Watches what is brought into view from here on. For each time: whether it is the error the field names as its own,
+ * the error's text at that moment, where it is put, and what has the focus.
+ */
+function watchReveals(field: HTMLElement) {
+  const reveals: { ownError: boolean; text: string | null; block: unknown; focused: Element | null }[] = [];
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    value(this: HTMLElement, options?: ScrollIntoViewOptions) {
+      const described = (field.getAttribute('aria-describedby') ?? '').split(' ');
+      const error = described
+        .map((id) => document.getElementById(id))
+        .find((element) => element?.contains(this) === true);
+      reveals.push({
+        ownError: error !== undefined,
+        text: this.textContent,
+        block: options?.block,
+        focused: document.activeElement,
+      });
+    },
+  });
+  onTestFinished(() => {
+    if (original === undefined) {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    } else {
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+    }
+  });
+  return {
+    /** What was brought into view since the last call. */
+    take: () => reveals.splice(0),
+  };
+}
+
+/** The focus is on the dialog's refusal, named by its words. */
+async function expectRefusalFocused(words: RegExp) {
+  const refused = await within(screen.getByRole('dialog')).findByRole('group', { name: words });
+  await waitFor(() => {
+    expect(refused).toHaveFocus();
+  });
 }
 
 describe('"Edit" of a policy', () => {
@@ -177,6 +224,28 @@ describe('"Edit" of a policy', () => {
       expect(createPolicyVersion).not.toHaveBeenCalled();
     });
 
+    // Test criteria, "Unit s3 — components/edit-policy-dialog.test.tsx" (issue 881, R4).
+    it('comes whole into view on each save it stops, the same text again too, and leaves the focus', async () => {
+      const { text, type } = await openEditor();
+      type(TRAILING_COMMA);
+      const reveals = watchReveals(text);
+      const button = within(screen.getByRole('dialog')).getByRole('button', { name: 'Save changes' });
+
+      for (const attempt of ['first', 'again, the error out of view and nothing edited']) {
+        text.focus();
+        button.focus();
+        expect(reveals.take(), attempt).toEqual([]);
+        save();
+        expect(reveals.take(), attempt).toEqual([
+          { ownError: true, text: TRAILING_COMMA_ERROR, block: 'center', focused: button },
+        ]);
+        expect(button).toHaveFocus();
+        expect(text).toHaveValue(TRAILING_COMMA);
+      }
+      expect(createPolicyVersion).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
     it('follows the text after a first save the service refused, before another save', async () => {
       createPolicyVersion.mockRejectedValue(
         new api.IamError({
@@ -190,6 +259,8 @@ describe('"Edit" of a policy', () => {
       type(DOC_B);
       save();
       expect(await screen.findByText(/Syntax errors in policy\./)).toBeInTheDocument();
+      await expectRefusalFocused(/Syntax errors in policy\./);
+      expect(screen.getByRole('dialog')).toContainElement(screen.getByDisplayValue(/s3:PutObject/));
       expectNoError();
 
       type(MALFORMED);
@@ -230,6 +301,7 @@ describe('"Edit" of a policy', () => {
     await waitFor(() => {
       expect(dialog.textContent).toContain('LimitExceeded: A managed policy can have up to 5 versions.');
     });
+    await expectRefusalFocused(/A managed policy can have up to 5 versions\./);
     expect(createPolicyVersion).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
     expect(shown).toEqual([]);

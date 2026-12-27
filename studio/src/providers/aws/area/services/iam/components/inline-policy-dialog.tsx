@@ -155,6 +155,7 @@ export function InlinePolicyDialog({ role, mode, connection, roleMissing = false
         ref={documentRef}
         label="Policy document"
         submits={submits}
+        precededByError={nameError !== undefined}
         value={text}
         disabled={pending}
         onChange={(next) => {

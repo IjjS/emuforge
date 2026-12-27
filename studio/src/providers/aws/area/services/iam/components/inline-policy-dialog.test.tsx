@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useMemo, useRef } from 'react';
 import { MemoryRouter } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
 import { AreaRootContext } from '../../../area-root';
@@ -330,6 +330,53 @@ function saveButton(modal: HTMLElement, name: 'Add policy' | 'Save changes'): HT
   return within(modal).getByRole('button', { name });
 }
 
+/** The draft of issue 885, whose fault is its last sign, and the whole error a submit gives it. */
+const TRAILING_COMMA = '{"Statement": [],}';
+const TRAILING_COMMA_ERROR = 'Enter the policy as one JSON value. Line 1, column 18.';
+
+/**
+ * Watches what is brought into view from here on. For each time: whether it is the error the field names as its own,
+ * the error's text at that moment, where it is put, and what has the focus.
+ */
+function watchReveals(field: HTMLElement) {
+  const reveals: { ownError: boolean; text: string | null; block: unknown; focused: Element | null }[] = [];
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    value(this: HTMLElement, options?: ScrollIntoViewOptions) {
+      const described = (field.getAttribute('aria-describedby') ?? '').split(' ');
+      const error = described
+        .map((id) => document.getElementById(id))
+        .find((element) => element?.contains(this) === true);
+      reveals.push({
+        ownError: error !== undefined,
+        text: this.textContent,
+        block: options?.block,
+        focused: document.activeElement,
+      });
+    },
+  });
+  onTestFinished(() => {
+    if (original === undefined) {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    } else {
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+    }
+  });
+  return {
+    /** What was brought into view since the last call. */
+    take: () => reveals.splice(0),
+  };
+}
+
+/** The focus is on the dialog's refusal, named by its words. */
+async function expectRefusalFocused(modal: HTMLElement, words: RegExp) {
+  const refused = await within(modal).findByRole('group', { name: words });
+  await waitFor(() => {
+    expect(refused).toHaveFocus();
+  });
+}
+
 describe('Add', () => {
   it('the constraint from the start, the skeleton in the editor; each failed check shows its message and sends nothing', async () => {
     given();
@@ -389,6 +436,7 @@ describe('Add', () => {
 
     expect(await within(modal).findByText(/Syntax errors in policy\./)).toBeInTheDocument();
     expect(modal).toHaveTextContent('MalformedPolicyDocument: Syntax errors in policy.');
+    await expectRefusalFocused(modal, /Syntax errors in policy\./);
     expect(screen.getByRole('dialog')).toBe(modal);
     expect(nameField(modal)).toHaveValue('fresh');
     expect(documentField(modal).value).toBe('[1]');
@@ -660,12 +708,40 @@ describe('the errors at the fields', () => {
       type(documentField(modal), DOC_B);
       fireEvent.click(saveButton(modal, saveName));
       expect(await within(modal).findByText(/Syntax errors in policy\./)).toBeInTheDocument();
+      await expectRefusalFocused(modal, /Syntax errors in policy\./);
       expect(screen.getByRole('dialog')).toBe(modal);
+      expect(documentField(modal)).toHaveValue(DOC_B);
       expectNoError(modal);
 
       type(documentField(modal), MALFORMED);
       expectError(modal, SENTENCE);
       expect(engine.of('PutRolePolicy')).toHaveLength(1);
+    },
+  );
+
+  // Test criteria, "Unit s3 — components/inline-policy-dialog.test.tsx" (issue 881, R4).
+  it.each(DIALOGS)(
+    '%s: each save the document stops brings its whole error into view, the same text again too, and leaves the focus',
+    async (_, openReady, saveName) => {
+      given();
+      const modal = await openReady();
+      type(documentField(modal), TRAILING_COMMA);
+      const reveals = watchReveals(documentField(modal));
+      const save = saveButton(modal, saveName);
+
+      for (const attempt of ['first', 'again, the error out of view and nothing edited']) {
+        documentField(modal).focus();
+        save.focus();
+        expect(reveals.take(), attempt).toEqual([]);
+        fireEvent.click(save);
+        expect(reveals.take(), attempt).toEqual([
+          { ownError: true, text: TRAILING_COMMA_ERROR, block: 'center', focused: save },
+        ]);
+        expect(save).toHaveFocus();
+        expect(documentField(modal)).toHaveValue(TRAILING_COMMA);
+        expect(screen.getByRole('dialog')).toBe(modal);
+      }
+      expect(engine.of('PutRolePolicy')).toEqual([]);
     },
   );
 
