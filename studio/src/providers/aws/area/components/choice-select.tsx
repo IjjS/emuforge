@@ -1,5 +1,8 @@
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
+import Icon from '@cloudscape-design/components/icon';
+import Link from '@cloudscape-design/components/link';
+import LiveRegion from '@cloudscape-design/components/live-region';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
@@ -109,6 +112,23 @@ function LocalFilterText({ text, onChange }: { text: string; onChange: (text: st
     onChange(text);
   }, [text, onChange]);
   return null;
+}
+
+/**
+ * The words and "Retry" of a failed page at the end of a list with little room. Cloudscape's own error status takes a
+ * string and has one size of text, in which the words can leave no room for the choices kept above them.
+ */
+function SmallFailure({ words, onRetry }: { words: string; onRetry: () => void }) {
+  return (
+    <Box padding={{ horizontal: 's', bottom: 'xxxs' }} fontSize="body-s" color="text-status-error">
+      <LiveRegion tagName="span">
+        <Icon name="status-negative" size="inherit" ariaLabel="Error" /> {words}
+      </LiveRegion>{' '}
+      <Link fontSize="body-s" onFollow={onRetry}>
+        Retry
+      </Link>
+    </Box>
+  );
 }
 
 /** Brings `element` into view by the shortest way, where the document can scroll (one without a layout cannot). */
@@ -239,15 +259,17 @@ export function useChoiceField<T>(
       observer.disconnect();
       listeners.abort();
       cancelAnimationFrame(frame);
+      releasePageEnd(field);
     };
   }, []);
 
-  // "Load more" leaves the list while its page is read. Focus moves as it is pressed, never when the page arrives, to
-  // where Cloudscape puts it after "Retry": the filter, or the list of a field without one. Both stand before "Retry".
+  // "Load more", and "Retry" in a list with little room, leave the list while their page is read. Focus moves as they are
+  // pressed, never when the page arrives, to where Cloudscape puts it after its own "Retry": the filter, or the list of a
+  // field without one. Both stand before "Retry".
   // The page may have been scrolled since the list opened: what takes the focus is brought into view by the shortest way,
   // clear of Studio's bar by the page's own scroll padding. The browser's own scroll on focus is left out: it moves the
   // page too far for a key and not at all for a pointer.
-  const handleLoadMore = () => {
+  const readOn = (read: () => void) => {
     const field = fieldRef.current;
     const target =
       field?.querySelector<HTMLElement>('input[role="combobox"]') ??
@@ -258,7 +280,7 @@ export function useChoiceField<T>(
       clearOfBars(field, target);
       awaitingChoices.current = { target, pageAt: window.scrollY };
     }
-    choices.loadMore();
+    read();
   };
   const items = choices.choices ?? [];
 
@@ -297,6 +319,12 @@ export function useChoiceField<T>(
   }
   // A further page is read when the developer asks for it with "Load more" at the list's end, never by itself.
   const more = statusType === 'finished' && choices.more;
+  const failureText =
+    choices.failure === undefined
+      ? ''
+      : `The ${things} could not be loaded: ${failureWords(choices.failure, connection, things)}`;
+  // The failure leaves room for the choices it stands under; with none to keep, Cloudscape's own status says it.
+  const smallFailure = tight && statusType === 'error' && options.length > 0;
   // A local filter narrows the choices read here, so its text is the field's own, not the text read for.
   const typed = filtering === 'local' ? text : choices.text;
   const findWords = source.byPrefix === true ? `Find ${things} by name prefix` : `Find ${things}`;
@@ -307,7 +335,9 @@ export function useChoiceField<T>(
   const empty = typed === '' ? (none ?? `No ${things}`) : noMatch;
   // With a fixed first choice the list is never empty, so the words that it holds nothing stand at its end.
   const finishedText =
-    fixedOption !== undefined && choices.choices !== undefined && items.length === 0 ? empty : undefined;
+    fixedOption !== undefined && choices.choices !== undefined && items.length === 0 && !smallFailure
+      ? empty
+      : undefined;
 
   return {
     choices,
@@ -318,12 +348,9 @@ export function useChoiceField<T>(
     shown,
     tight,
     props: {
-      statusType,
+      statusType: smallFailure ? 'finished' : statusType,
       loadingText: `Loading ${things}`,
-      errorText:
-        choices.failure === undefined
-          ? ''
-          : `The ${things} could not be loaded: ${failureWords(choices.failure, connection, things)}`,
+      errorText: failureText,
       recoveryText: 'Retry',
       empty,
       disabled: lockedBy !== undefined,
@@ -350,13 +377,14 @@ export function useChoiceField<T>(
       // Cloudscape publishes each input change to the dropdown renderer. onLoadItems is delayed for remote reads.
       renderDropdownFooter: ({ filterText }) => {
         const syncText = filtering === 'local' && filterText !== text;
-        if (!syncText && !more) return null;
+        if (!syncText && !more && !smallFailure) return null;
         return (
           <>
             {syncText && <LocalFilterText text={filterText} onChange={setText} />}
+            {smallFailure && <SmallFailure words={failureText} onRetry={() => readOn(choices.retry)} />}
             {more && (
               <Box padding={{ vertical: tight ? 'xxs' : 'xs', horizontal: 's' }}>
-                <Button variant="inline-link" formAction="none" onClick={handleLoadMore}>
+                <Button variant="inline-link" formAction="none" onClick={() => readOn(choices.loadMore)}>
                   Load more
                 </Button>
               </Box>
@@ -430,7 +458,7 @@ export function ChoiceSelect<T>(props: ChoiceSelectProps<T>) {
             return (
               <Box variant="span" display="block" padding={{ horizontal: 's' }} color="inherit">
                 {item.option.label}{' '}
-                <Box variant="span" fontSize="body-s" color="text-body-secondary">
+                <Box variant="span" margin={{ left: 'xs' }} fontSize="body-s" color="text-body-secondary">
                   {item.option.description}
                 </Box>
               </Box>
