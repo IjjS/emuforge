@@ -168,30 +168,35 @@ export interface StreamListingOptions {
   pageSize?: number;
 }
 
-/**
- * A page of stream names with a read of each one's description. `rows` is `undefined` until the names are known. A
- * failed row keeps its name. Refresh and another page read both the names and the rows again.
- */
-export function useStreamListing(
+/** A page of stream names alone. */
+export function useStreamNames(
   connection: AreaConnection,
   { type, pageSize = STREAM_PAGE_SIZE }: StreamListingOptions = {},
 ) {
-  const client = useQueryClient();
-  const scope = useScope(connection);
-  const mount = useMount();
-  const listing = useFirehoseListing(
-    scope,
+  return useFirehoseListing(
+    useScope(connection),
     [...LISTS, type ?? null, pageSize],
     OPERATIONS.listDeliveryStreams,
     (endpoint, after, signal) => listDeliveryStreams(endpoint, { type, after, limit: pageSize }, signal),
   );
+}
+
+/**
+ * A page of stream names with a read of each one's description. `rows` is `undefined` until the names are known. A
+ * failed row keeps its name. Refresh and another page read both the names and the rows again.
+ */
+export function useStreamListing(connection: AreaConnection, options?: StreamListingOptions) {
+  const client = useQueryClient();
+  const scope = useScope(connection);
+  const mount = useMount();
+  const listing = useStreamNames(connection, options);
   const names = listing.items;
   const queries = (names ?? []).map((name) => streamQuery(scope, name, mount));
   const reads = useQueries({ queries });
   const rows = names?.map((name, at): StreamRow | undefined => {
     const query = reads[at];
-    const options = queries[at];
-    return query && options && { name, ...streamRead(client, options.queryKey, query) };
+    const read = queries[at];
+    return query && read && { name, ...streamRead(client, read.queryKey, query) };
   });
   return { ...listing, rows: rows?.filter((row) => row !== undefined) };
 }
