@@ -15,12 +15,14 @@ interface EditTagsDialogProps {
   /** The tags of the shown page as they were when the dialog opened. */
   saved: readonly Tag[];
   write: ReturnType<typeof useTagStream>;
+  /** Why the stream takes no change now. */
+  blocked: string | undefined;
   onAccepted: () => void;
   onDismiss: () => void;
 }
 
 /** Change the values of the shown tags and add others. Only what differs is sent, in the order shown. */
-export function EditTagsDialog({ name, saved, write, onAccepted, onDismiss }: EditTagsDialogProps) {
+export function EditTagsDialog({ name, saved, write, blocked, onAccepted, onDismiss }: EditTagsDialogProps) {
   const [rows, setRows] = useState<readonly TagRow[]>(saved.length === 0 ? [{ key: '', value: '' }] : saved);
   const [tried, setTried] = useState(false);
   const inputs = useRef(new Map<string, InputProps.Ref>());
@@ -70,7 +72,7 @@ export function EditTagsDialog({ name, saved, write, onAccepted, onDismiss }: Ed
       action="Save tags"
       pendingText="Saving tags"
       write={write}
-      blocked={changed.length === 0 ? 'Add a tag or change a value to save.' : undefined}
+      blocked={blocked ?? (changed.length === 0 ? 'Add a tag or change a value to save.' : undefined)}
       onSubmit={handleSubmit}
       onDismiss={onDismiss}
     >
@@ -112,17 +114,20 @@ interface RemoveTagsDialogProps {
   name: string;
   keys: readonly string[];
   write: ReturnType<typeof useUntagStream>;
+  /** Why the stream takes no change now. */
+  blocked: string | undefined;
   onAccepted: () => void;
   onDismiss: () => void;
 }
 
-export function RemoveTagsDialog({ name, keys, write, onAccepted, onDismiss }: RemoveTagsDialogProps) {
+export function RemoveTagsDialog({ name, keys, write, blocked, onAccepted, onDismiss }: RemoveTagsDialogProps) {
   return (
     <ActionDialog
       header="Remove tags"
       action="Remove tags"
       pendingText="Removing tags"
       write={write}
+      blocked={blocked}
       onSubmit={() => write.submit(keys, (_, here) => here && onAccepted())}
       onDismiss={onDismiss}
     >
