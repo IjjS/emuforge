@@ -89,7 +89,14 @@ export function withName(row: ParameterDraft, name: ProcessorParameterName | und
 }
 
 const MAX_VALUE = 5120;
-export const PARAMETER_VALUE_GUIDANCE = `1–${String(MAX_VALUE)} characters, not spaces alone.`;
+const VALUE_GUIDANCE = `1–${String(MAX_VALUE)} characters, not spaces alone.`;
+
+/** What the field of a parameter's text says under it. */
+export function valueGuidance(name: ProcessorParameterName | undefined): string {
+  return name === ProcessorParameterName.Delimiter
+    ? `Write a line break as the two characters \\n. ${VALUE_GUIDANCE}`
+    : VALUE_GUIDANCE;
+}
 
 function valueError({ ParameterName, ParameterValue, start }: ParameterDraft): string | undefined {
   if (ParameterValue === start?.ParameterValue) return undefined;

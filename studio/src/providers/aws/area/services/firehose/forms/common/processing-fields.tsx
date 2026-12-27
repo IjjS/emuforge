@@ -20,7 +20,7 @@ import {
   namesResource,
   newParameter,
   newProcessor,
-  PARAMETER_VALUE_GUIDANCE,
+  valueGuidance,
   withName,
   withType,
   type ParameterDraft,
@@ -56,7 +56,7 @@ function ValueField({ path, row, onChange }: { path: string; row: ParameterDraft
       <TextField
         path={path}
         label="Value"
-        constraint={PARAMETER_VALUE_GUIDANCE}
+        constraint={valueGuidance(ParameterName)}
         value={ParameterValue}
         onChange={handleChange}
       />
@@ -169,7 +169,7 @@ export function ProcessingFields({ path, start, draft, onChange }: GroupProps<Pr
     <SpaceBetween size="m">
       <BooleanField
         path={`${path}.Enabled`}
-        label="Record processing"
+        label="Record processing - optional"
         on="Sends processing as on, with the processors below in their order."
         off="Sends processing as off, with the processors below."
         start={start.Enabled}

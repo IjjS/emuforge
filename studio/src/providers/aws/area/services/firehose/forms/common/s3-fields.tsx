@@ -23,7 +23,7 @@ export function EncryptionFields({ path, start, draft, onChange }: GroupProps<En
     <SpaceBetween size="m">
       <FixedField<EncryptionChoice | 'both'>
         path={`${path}.NoEncryptionConfig`}
-        label="Object encryption"
+        label="Object encryption - optional"
         options={draft.choice === 'both' ? [BOTH, ...ENCRYPTION_CHOICES] : ENCRYPTION_CHOICES}
         start={start.choice}
         value={draft.choice}
@@ -103,7 +103,7 @@ export function S3Fields({
             />
             <FixedField
               path={`${path}.CompressionFormat`}
-              label="Compression format"
+              label="Compression format - optional"
               options={COMPRESSION_FORMATS}
               start={start.CompressionFormat}
               value={draft.CompressionFormat}

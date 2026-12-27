@@ -380,8 +380,8 @@ describe('a Redshift destination on create', () => {
     type('COPY options - optional', "json 'auto'");
     await choose('Secrets Manager', 'true');
     await choose('Secret', secretArn('login'));
-    await choose('Secret access role', roleArn('delivery'));
-    type('Retry duration in seconds', '0');
+    await choose('Secret access role - optional', roleArn('delivery'));
+    type('Retry duration in seconds - optional', '0');
     expect(submit()).toStrictEqual({
       ...least,
       Username: 'loader',
@@ -447,7 +447,7 @@ describe('a Redshift destination on edit', () => {
   it('merges the staging and the backup location by member', () => {
     const { submit } = open(REDSHIFT, HELD_REDSHIFT);
     type('Prefix - optional', 'in/', group(STAGING));
-    type('Buffer size in MB', '8', group(BACKUP));
+    type('Buffer size in MB - optional', '8', group(BACKUP));
     expect(submit()).toStrictEqual({
       S3Update: { Prefix: 'in/' },
       S3BackupUpdate: { BufferingHints: { SizeInMBs: 8, IntervalInSeconds: 0 } },
@@ -553,17 +553,17 @@ describe.each([
     await choose('Document ID', 'FIREHOSE_DEFAULT');
     await choose('Documents to keep', 'AllDocuments');
     const S3Configuration = await chooseLocation(DOCUMENTS, 'stage');
-    await choose('Record processing', 'true');
+    await choose('Record processing - optional', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Add processor' }));
     await choose('Processor type', 'Lambda');
     await choose('Lambda function', functionArn);
     const delivery = group('Delivery to the destination');
-    type('Buffer size in MB', '100', delivery);
-    type('Buffer interval in seconds', '0', delivery);
-    type('Retry duration in seconds', '7200', delivery);
-    await choose('CloudWatch error logging', 'true', delivery);
-    await choose('Log group', '/firehose', delivery);
-    await choose('Log stream', 'delivery', delivery);
+    type('Buffer size in MB - optional', '100', delivery);
+    type('Buffer interval in seconds - optional', '0', delivery);
+    type('Retry duration in seconds - optional', '7200', delivery);
+    await choose('CloudWatch error logging - optional', 'true', delivery);
+    await choose('Log group - optional', '/firehose', delivery);
+    await choose('Log stream - optional', 'delivery', delivery);
     expect(submit()).toStrictEqual({
       RoleARN: roleArn('delivery'),
       DomainARN: domainArn('orders'),
@@ -598,11 +598,11 @@ describe.each([
     }
     type('Index', 'i'.repeat(81));
     type('Type - optional', 't'.repeat(101));
-    type('Buffer size in MB', '101', group('Delivery to the destination'));
+    type('Buffer size in MB - optional', '101', group('Delivery to the destination'));
     expect(submit()).toBe('blocked');
     expect(errorOf('Index')).toBe('Use up to 80 characters.');
     expect(errorOf('Type - optional')).toBe('Use up to 100 characters.');
-    expect(errorOf('Buffer size in MB', group('Delivery to the destination'))).toBe(
+    expect(errorOf('Buffer size in MB - optional', group('Delivery to the destination'))).toBe(
       'Enter a whole number from 1 to 100.',
     );
   });
@@ -635,7 +635,7 @@ describe.each([
     type('Type - optional', 'doc');
     await choose('Index rotation', 'OneHour');
     await choose('Document ID', 'FIREHOSE_DEFAULT');
-    type('Buffer size in MB', '11', group('Delivery to the destination'));
+    type('Buffer size in MB - optional', '11', group('Delivery to the destination'));
     type('Prefix - optional', '', group(DOCUMENTS));
     expect(submit()).toStrictEqual({
       TypeName: 'doc',
@@ -683,7 +683,7 @@ describe('an OpenSearch Serverless destination', () => {
   it('sends only what an edit changed', () => {
     const { submit } = open(SERVERLESS, HELD_SERVERLESS);
     type('Index', 'events');
-    type('Retry duration in seconds', '33');
+    type('Retry duration in seconds - optional', '33');
     type('Prefix - optional', 'in/', group(DOCUMENTS));
     expect(submit()).toStrictEqual({
       IndexName: 'events',
@@ -702,9 +702,9 @@ describe.each([
   it('sends nothing until a value differs', () => {
     const { submit } = open(family, held);
     expect(submit()).toBeUndefined();
-    type('Retry duration in seconds', '1');
+    type('Retry duration in seconds - optional', '1');
     expect(submit()).toStrictEqual({ RetryOptions: { DurationInSeconds: 1 } });
-    type('Retry duration in seconds', '0');
+    type('Retry duration in seconds - optional', '0');
     expect(submit()).toBeUndefined();
   });
 
