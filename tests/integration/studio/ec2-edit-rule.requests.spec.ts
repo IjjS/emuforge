@@ -1,6 +1,6 @@
 import { expect, test, type StudioCode } from './support/request-check';
 import type { Ctx } from './support/check';
-import { textAt } from './services/ec2/ec2';
+import { refusalOf, textAt } from './services/ec2/ec2';
 import { asked, everyDirect, seeded } from './services/ec2/ec2-requests';
 import {
   authorize,
@@ -8,7 +8,8 @@ import {
   beforeEdit,
   inbound,
   prefixFactory,
-  refusal,
+  controlPeer,
+  editParams,
   required,
   snapshot,
   visible,
@@ -127,15 +128,16 @@ async function edit(ctx: Ctx, studio: StudioCode, scenario: Case) {
   if (scenario === 'lost-peer') await asked(ctx, port, 'DeleteSecurityGroup', { GroupId: replacement.peer.value });
   if (scenario === 'lost-rule')
     await asked(ctx, port, 'RevokeSecurityGroupIngress', { GroupId: group, 'SecurityGroupRuleId.1': id });
-  const save = api.modifySecurityGroupRule(studio.endpoint, group, id, replacement, studio.signal);
+  const save = () => api.modifySecurityGroupRule(studio.endpoint, group, id, replacement, studio.signal);
   let expected = rules;
   if (scenario === 'bad-cidr' || scenario === 'lost-peer' || scenario === 'lost-rule') {
-    await expect(save).rejects.toMatchObject(refusal);
+    const reason = await refusalOf(ctx, port, 'ModifySecurityGroupRules', editParams(group, id, replacement));
+    await expect(save()).rejects.toMatchObject({ failure: { kind: 'other', ...reason } });
     if (scenario === 'lost-rule') expected = rules.filter((r) => r.id !== id);
   } else {
-    await save;
+    await save();
     const updated = { ...target, ...change };
-    if (scenario === 'ipv4') updated.peer = { kind: 'ipv4', value: '10.2.0.0/16' };
+    if (scenario === 'ipv4') updated.peer = await controlPeer(ctx, seed, replacement);
     expected = rules.map((r) => (r.id === id ? updated : r));
   }
   const direct = await snapshot(ctx, port, group);

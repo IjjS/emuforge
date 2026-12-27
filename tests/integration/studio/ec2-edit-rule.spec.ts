@@ -15,7 +15,7 @@ import {
   tableOf,
   world,
 } from './services/ec2/ec2';
-import { authorize, beforeEdit, inbound, snapshot } from './services/ec2/rule-edits';
+import { authorize, beforeEdit, controlPeer, inbound, snapshot } from './services/ec2/rule-edits';
 
 test('studio.ec2-edit-security-group-rule', async ({ ctx, page }) => {
   const { emulatorPort: port } = await startStack(ctx);
@@ -25,6 +25,13 @@ test('studio.ec2-edit-security-group-rule', async ({ ctx, page }) => {
   const group = await seed.group(name, 'Browser rule edit');
   const id = await authorize(ctx, port, group, inbound);
   const { rules, target } = await beforeEdit(ctx, port, group, id);
+  const cidr = '10.8.9.10/16';
+  const peer = await controlPeer(ctx, seed, {
+    ...inbound,
+    fromPort: 9100,
+    toPort: 9120,
+    peer: { kind: 'ipv4', value: cidr },
+  });
   await open(page, groupPath(group), name);
   const table = tableOf(page.getByRole('main'), 'Rules');
   await expectRows(
@@ -45,16 +52,12 @@ test('studio.ec2-edit-security-group-rule', async ({ ctx, page }) => {
   await expect(input('Description - optional')).toHaveValue(target.description!);
   await input('First port').fill('9100', ACTION);
   await input('Last port').fill('9120', ACTION);
-  await input('IPv4 CIDR').fill('10.8.9.10/16', ACTION);
+  await input('IPv4 CIDR').fill(cidr, ACTION);
   await button(dialog, 'Save changes').click(ACTION);
   await expectFlash(page, 'success', `Rule ${id} updated.`);
   await expect(dialog).toBeHidden();
   const direct = await snapshot(ctx, port, group);
-  expect(direct).toEqual(
-    rules.map((r) =>
-      r.id === id ? { ...target, fromPort: 9100, toPort: 9120, peer: { kind: 'ipv4', value: '10.8.0.0/16' } } : r,
-    ),
-  );
+  expect(direct).toEqual(rules.map((r) => (r.id === id ? { ...target, fromPort: 9100, toPort: 9120, peer } : r)));
   const updated = direct.find((r) => r.id === id)!;
   await expect
     .poll(async () => (await rowsOf(table)).find((row) => row['Rule ID'] === id), { timeout: 30000 })

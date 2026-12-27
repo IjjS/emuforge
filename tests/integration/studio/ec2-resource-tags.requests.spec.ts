@@ -1,14 +1,14 @@
 import { expect, test, type StudioCode } from './support/request-check';
 import type { Ctx } from './support/check';
-import { items, textAt } from './services/ec2/ec2';
+import { items, refusalOf, textAt } from './services/ec2/ec2';
 import { asked, seeded } from './services/ec2/ec2-requests';
-import { base, refusal, groupFilter, required, tags } from './services/ec2/rule-edits';
+import { base, groupFilter, required, tags } from './services/ec2/rule-edits';
 
 type Action =
   'read' | 'add' | 'add-empty' | 'edit' | 'clear' | 'reserved' | 'delete' | 'absent' | 'stale-save' | 'stale-delete';
 
 async function checkTags(ctx: Ctx, studio: StudioCode, kind: 'group' | 'pair', action: Action) {
-  const { seed, port, prefix } = await seeded(ctx, `tags-${kind}-${action}`);
+  const { seed, port, prefix } = await seeded(ctx, `tags-${kind}-${action}_`);
   const name = `${prefix}-resource`;
   const pair = kind === 'pair';
   const stale = action.startsWith('stale-');
@@ -70,10 +70,16 @@ async function checkTags(ctx: Ctx, studio: StudioCode, kind: 'group' | 'pair', a
     } else {
       const key = action.startsWith('add') ? 'new' : action === 'reserved' ? 'aws:x' : 'target';
       const value = action === 'clear' || action === 'add-empty' ? '' : 'changed';
-      const save = api.putResourceTag(endpoint, old, { key, value }, signal);
-      if (stale || action === 'reserved') await expect(save).rejects.toMatchObject(refusal);
-      else {
-        await save;
+      const save = () => api.putResourceTag(endpoint, old, { key, value }, signal);
+      if (stale || action === 'reserved') {
+        const reason = await refusalOf(ctx, port, 'CreateTags', {
+          'ResourceId.1': old,
+          'Tag.1.Key': key,
+          'Tag.1.Value': value,
+        });
+        await expect(save()).rejects.toMatchObject({ failure: { kind: 'other', ...reason } });
+      } else {
+        await save();
         expected.set(key, value);
       }
     }

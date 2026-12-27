@@ -1,5 +1,5 @@
 import { EnvError, expect, type Ctx } from '../../support/check';
-import { items, textAt, type Xml } from './ec2';
+import { type Ec2Seeded, items, textAt, type Xml } from './ec2';
 import { asked, everyDirect } from './ec2-requests';
 
 export function required(node: Xml | undefined, ...path: string[]): string {
@@ -127,9 +127,31 @@ export function prefixFactory(ctx: Ctx, port: number) {
   };
 }
 
-export const refusal = {
-  failure: { kind: 'other', code: expect.stringMatching(/\S/), message: expect.stringMatching(/\S/) },
-};
+// The direct controls here replace TCP rules with IPv4 or group peers.
+export function editParams(group: string, id: string, rule: Replacement): Record<string, string> {
+  const entry = 'SecurityGroupRule.1';
+  const body = entry + '.SecurityGroupRule';
+  const member = rule.peer.kind === 'group' ? 'ReferencedGroupId' : 'CidrIpv4';
+  return {
+    GroupId: group,
+    [entry + '.SecurityGroupRuleId']: id,
+    [body + '.IpProtocol']: rule.protocol,
+    [body + '.FromPort']: String(rule.fromPort),
+    [body + '.ToPort']: String(rule.toPort),
+    [body + '.' + member]: rule.peer.value,
+    [body + '.Description']: rule.description!,
+  };
+}
+
+export async function controlPeer(ctx: Ctx, seed: Ec2Seeded, rule: Replacement) {
+  const group = await seed.group(seed.prefix + '-control', 'Direct CIDR control');
+  const id = await authorize(ctx, seed.port, group, inbound);
+  await asked(ctx, seed.port, 'ModifySecurityGroupRules', editParams(group, id, rule));
+  const result = (await snapshot(ctx, seed.port, group)).find((r) => r.id === id);
+  if (!result || result.peer.kind !== 'ipv4' || result.peer.value === inbound.peer.value)
+    throw new EnvError('direct edit did not change the control source');
+  return result.peer;
+}
 
 export type Stored = Permission & { id: string };
 export type Replacement = Omit<Permission, 'egress'>;
