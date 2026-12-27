@@ -25,6 +25,7 @@ import { InstanceActions } from '../components/instance-actions';
 import { ModifyInstanceDialog } from '../components/modify-instance-dialog';
 import { ProtectionValue } from '../components/protection-value';
 import { ResourceTags, type ResourceTagsRef } from '../components/resource-tags';
+import { SourceEvents, type SourceEventsRef } from '../components/source-event-history';
 import { StatusValue } from '../components/status';
 import { acceptedNote } from '../db-snapshot-accepted';
 import { clusterHref, engineText, instanceHref, INSTANCES_PATH, INSTANCES_WORD, NONE } from '../format';
@@ -342,6 +343,7 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
     read !== undefined,
   );
   const tagsRef = useRef<ResourceTagsRef>(null);
+  const eventsRef = useRef<SourceEventsRef>(null);
   // A member without sign-in values of its own reads its DB cluster's; that read never fails the page.
   const signInCluster =
     instance?.clusterId !== undefined && (instance.masterUsername === undefined || instance.dbName === undefined)
@@ -528,6 +530,7 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
                     refresh();
                     signIn.refresh();
                     tagsRef.current?.refresh();
+                    eventsRef.current?.refresh();
                   }}
                 />
                 {(instance !== undefined || failureState !== undefined || awaitingModifiedRead) && (
@@ -567,6 +570,9 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
           {content}
           {/* Kept while the page reads, so an open tag dialog keeps what was entered. */}
           {tagged !== undefined && <ResourceTags ref={tagsRef} resource={tagged} connection={connection} />}
+          {tagged !== undefined && (
+            <SourceEvents ref={eventsRef} source={{ type: 'db-instance', id: tagged.id }} connection={connection} />
+          )}
         </SpaceBetween>
       </ContentLayout>
       {editing !== undefined && (

@@ -17,6 +17,7 @@ import { getCluster } from '../cluster-api';
 import { MODIFY_INSTANCE, modifyInstance } from '../modify-api';
 import { useInstanceListing } from '../queries';
 import { listResourceTags } from '../resource-tag-api';
+import { readSourceEvents } from '../source-event-api';
 
 // S3 rendered inside the area's layout, with the calls of `api.ts` answered by the case (`api.test.ts` proves the
 // calls against a fake engine).
@@ -57,6 +58,11 @@ vi.mock('../../../components/security-group-choices', async (importOriginal) => 
 vi.mock('../resource-tag-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../resource-tag-api')>()),
   listResourceTags: vi.fn(),
+}));
+
+vi.mock('../source-event-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../source-event-api')>()),
+  readSourceEvents: vi.fn(),
 }));
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -122,6 +128,7 @@ function matchMedia(query: string): MediaQueryList {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(listResourceTags).mockResolvedValue([{ key: 'env', value: 'dev' }]);
+  vi.mocked(readSourceEvents).mockResolvedValue([]);
   vi.mocked(readOrderableRows).mockResolvedValue([
     { DBInstanceClass: 'db.t3.micro', StorageType: 'gp2' },
     { DBInstanceClass: 'db.t3.small', StorageType: 'gp2' },
@@ -275,7 +282,7 @@ async function expectMasterUserName(username: string) {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('a DB instance', () => {
-  it('an available instance with every value → its heading, the four sections with their labels and values, the copy controls', async () => {
+  it('an available instance with every value → its heading, the five sections with their labels and values, the copy controls', async () => {
     vi.mocked(api.getInstance).mockResolvedValue(found());
     open(PATH);
     await loaded();
@@ -283,7 +290,7 @@ describe('a DB instance', () => {
     expect(vi.mocked(api.getInstance).mock.calls[0]?.[1]).toBe('app-db');
     const content = PAGE.findContentLayout()?.getElement() as HTMLElement;
     const headings = within(content).getAllByRole('heading', { level: 2 }).map(text);
-    expect(headings).toEqual(['Connection', 'DB instance details', 'Network', 'Tags']);
+    expect(headings).toEqual(['Connection', 'DB instance details', 'Network', 'Tags', 'Events']);
     expect(
       screen.getByText(
         'The endpoint and the sign-in values as the emulator reports them. The API does not return the master password.',
