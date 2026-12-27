@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: plan
 Issue-Key: studio|iam.document-editor|obscured-validation
-Issue-Check-Ids:
+Issue-Check-Ids: studio-unit:src/providers/aws/area/services/iam/components/document-editor.test.tsx studio-unit:src/providers/aws/area/services/iam/components/edit-policy-dialog.test.tsx studio-unit:src/providers/aws/area/services/iam/components/edit-trust-policy-dialog.test.tsx studio-unit:src/providers/aws/area/services/iam/components/inline-policy-dialog.test.tsx studio-unit:src/providers/aws/area/services/iam/pages/create-policy-page.test.tsx
 Issue-Commit: c14d046f6240b7b677e8f844965d056d7b27121c
 
 # Show the complete IAM document error after submission in small viewports
