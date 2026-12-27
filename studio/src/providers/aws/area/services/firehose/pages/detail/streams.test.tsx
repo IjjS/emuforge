@@ -6,6 +6,7 @@ import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CheckResult } from '../../../../../../../lib/engine/engine-client';
+import { present } from '../../../../../../../test/home-test-kit';
 import { AreaRootContext } from '../../../../area-root';
 import { AreaFlash } from '../../../../components/area-flash';
 import type { AreaConnection } from '../../../../components/emulator-line';
@@ -26,6 +27,7 @@ import {
 import { useStreamTags } from '../../queries';
 import { DeliveryStreamsPage } from '../list/list-page';
 import { creationRequested, deletionRequested } from '../list/outcomes';
+import { StreamPage } from '../stream-page';
 import { StreamDetailPage, type StreamSlotProps } from './detail-page';
 import { destinationUpdateAccepted } from './outcomes';
 
@@ -142,8 +144,11 @@ function Writer() {
   );
 }
 
-function Tags({ connection, name, stream }: StreamSlotProps) {
+// Stand-ins for the actions and the tags. As those do, they offer nothing while the stream is missing.
+
+function Tags({ connection, name, stream, missing }: StreamSlotProps) {
   const tags = useStreamTags(connection, name);
+  if (missing) return null;
   return (
     <section aria-label="Tags">
       {tags.failure !== undefined && 'The tags failed.'}
@@ -153,29 +158,41 @@ function Tags({ connection, name, stream }: StreamSlotProps) {
   );
 }
 
-function Actions({ onAccepted, refreshes }: StreamSlotProps) {
+function Actions({ onAccepted, refreshes, missing }: StreamSlotProps) {
   const [result, setResult] = useState('');
   return (
     <>
-      <button
-        onClick={() => {
-          onAccepted();
-          setResult('Kept result');
-        }}
-      >
-        Accept here
-      </button>
-      <output aria-label="Action">{`${result} ${String(refreshes)}`}</output>
+      {!missing && (
+        <button
+          onClick={() => {
+            onAccepted();
+            setResult('Kept result');
+          }}
+        >
+          Accept here
+        </button>
+      )}
+      <div role="group" aria-label="Action">{`${result} ${String(refreshes)}`}</div>
     </>
   );
 }
 
-function Page({ connection, pathname }: { connection: AreaConnection; pathname: string }) {
+interface PageOptions {
+  /** The page as it is registered, with the service's own actions and tags. */
+  composed?: boolean;
+}
+
+function Page({
+  connection,
+  pathname,
+  composed = false,
+}: PageOptions & { connection: AreaConnection; pathname: string }) {
   const at = (pattern: string): ScreenParams | undefined =>
     matchesPattern(pattern, pathname) ? patternParams(pattern, pathname) : undefined;
   if (at(STREAMS_PATH)) return <DeliveryStreamsPage connection={connection} />;
   const detail = at(STREAM_PATH);
   if (detail !== undefined) {
+    if (composed) return <StreamPage connection={connection} params={detail} />;
     return <StreamDetailPage connection={connection} params={detail} Actions={Actions} Tags={Tags} />;
   }
   const edit = at(EDIT_DESTINATION_PATH);
@@ -185,7 +202,7 @@ function Page({ connection, pathname }: { connection: AreaConnection; pathname: 
 
 const ConnectionContext = createContext<AreaConnection>({ engineOrigin: undefined, result: undefined });
 
-function Frame() {
+function Frame(options: PageOptions) {
   const connection = useContext(ConnectionContext);
   const { pathname } = useLocation();
   const root = useRef<HTMLDivElement>(null);
@@ -198,7 +215,7 @@ function Frame() {
         {flash.shown && <AreaFlash result={flash.shown} onDismiss={flash.dismiss} onAnnounce={flash.announce} />}
         <PageFlashContext value={flash.pageFlash}>
           <HandOverNoteContext value={flash.note}>
-            <Page key={visit.count} connection={connection} pathname={pathname} />
+            <Page key={visit.count} connection={connection} pathname={pathname} {...options} />
           </HandOverNoteContext>
         </PageFlashContext>
       </div>
@@ -206,9 +223,9 @@ function Frame() {
   );
 }
 
-function open(path: string) {
+function open(path: string, options: PageOptions = {}) {
   const client = new QueryClient();
-  const router = createMemoryRouter([{ path: '*', element: <Frame /> }], { initialEntries: [path] });
+  const router = createMemoryRouter([{ path: '*', element: <Frame {...options} /> }], { initialEntries: [path] });
   const tree = (result: CheckResult | undefined) => (
     <QueryClientProvider client={client}>
       <ConnectionContext value={{ engineOrigin: endpoint, result }}>
@@ -254,10 +271,13 @@ function chooseSource(value: string) {
 
 /** Every label and value under `element`, in order. */
 function pairsIn(element: HTMLElement): [string, string][] {
-  return [...element.querySelectorAll('dt')].map((label) => [
-    label.textContent,
-    label.parentElement?.querySelector('dd')?.textContent ?? '',
-  ]);
+  return createWrapper(element)
+    .findAllKeyValuePairs()
+    .flatMap((pairs) => pairs.findItems())
+    .map((item) => [
+      present(item.findLabel(), 'label').getElement().textContent,
+      present(item.findValue(), 'value').getElement().textContent,
+    ]);
 }
 
 /** The section of the page under the heading `title`. */
@@ -454,8 +474,15 @@ describe('the list', () => {
 
     const preferences = table().findCollectionPreferences();
     preferences?.findTriggerButton().click();
-    await waitFor(() => expect(preferences?.findModal()).not.toBeNull());
-    fireEvent.click(screen.getByRole('radio', { name: '5 delivery streams' }));
+    const modal = await waitFor(() => present(preferences?.findModal() ?? null, 'preferences'));
+    const sizes = present(modal.findPageSizePreference(), 'page sizes').findOptions();
+    const five = present(
+      sizes.find((each) => each.findNativeInput().getElement().value === '5'),
+      'page size 5',
+    );
+    expect(five.findLabel().getElement()).toHaveTextContent('5 delivery streams');
+    act(() => five.findNativeInput().click());
+    expect(five.findNativeInput().getElement()).toBeChecked();
     press('Confirm');
     expect((await request(LIST, 6)).body).toEqual({ Limit: 5, DeliveryStreamType: 'KinesisStreamAsSource' });
     expect(requests(LIST).map(({ body }) => body.ExclusiveStartDeliveryStreamName)).toEqual([
@@ -976,6 +1003,20 @@ describe('a destination', () => {
     expect(screen.queryByRole('link', { name: 'Edit destination' })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['DISABLED', { KeyType: 'AWS_OWNED_CMK' }, true],
+    ['DISABLED', { KeyARN: 'arn:aws:kms:us-east-1:0:key/k', KeyType: 'CUSTOMER_MANAGED_CMK' }, true],
+    ['DISABLED', {}, false],
+    ['DISABLED', { FailureDescription: { Type: 'UNKNOWN_ERROR', Details: 'No key.' } }, false],
+    ['ENABLED', { KeyType: 'AWS_OWNED_CMK' }, false],
+    ['DISABLING', { KeyType: 'AWS_OWNED_CMK' }, false],
+  ])('says that a returned key is the last one only when encryption is off: %s %j', async (Status, key, last) => {
+    await openStream({ DeliveryStreamEncryptionConfiguration: { Status, ...key } });
+    expect(pairsIn(section('Stream encryption'))[0]).toEqual(['Encryption status', Status]);
+    const said = 'Encryption is off. The key settings are the last ones the stream had.';
+    expect(screen.queryAllByText(said)).toHaveLength(last ? 1 : 0);
+  });
+
   it('masks the Splunk token until asked, and again when hidden, changed or visited anew', async () => {
     const splunk = (token: string) => ({
       Destinations: [{ DestinationId: ID, SplunkDestinationDescription: { HECToken: token } }],
@@ -993,7 +1034,15 @@ describe('a destination', () => {
     await waitFor(() => expect(screen.queryByText('synthetic-one')).not.toBeInTheDocument());
     expect(document.body).not.toHaveTextContent('synthetic-two');
 
+    // The first token is back, and nobody has asked to see it again.
+    press('Refresh');
+    await (await describeOf('orders', 3)).answer(description('orders', { ...splunk('synthetic-one'), VersionId: '3' }));
+    await waitFor(() => expect(pairsIn(document.body)).toContainEqual(['Version', '3']));
+    expect(document.body).not.toHaveTextContent('synthetic-one');
+    expect(pairsIn(document.body)).toContainEqual(['HEC token', 'HiddenShow token']);
+
     press('Show token');
+    expect(screen.getByText('synthetic-one')).toBeInTheDocument();
     await go(streamPath('other'));
     await (await describeOf('other')).answer(description('other', splunk('synthetic-two')));
     expect(await screen.findByRole('button', { name: 'Show token' })).toBeInTheDocument();
@@ -1025,6 +1074,23 @@ describe('the states of a stream', () => {
     expect(screen.queryByRole('region', { name: 'Tags' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Accept here' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the actions mounted while the stream is missing, and offers them again when it is back', async () => {
+    await openStream({});
+    press('Accept here');
+    press('Refresh');
+    await (await describeOf('orders', 2)).answer(MISSING, 400);
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Delivery stream orders was not found.'));
+    expect(screen.queryByRole('button', { name: 'Accept here' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Tags' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Action')).toHaveTextContent('Kept result 1');
+
+    press('Refresh');
+    await (await describeOf('orders', 3)).answer(description('orders'));
+    expect(await screen.findByRole('button', { name: 'Accept here' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Action')).toHaveTextContent('Kept result 2');
+    expect(screen.getByRole('region', { name: 'Tags' })).toBeInTheDocument();
   });
 
   it('names a refusal and an operation the emulator lacks', async () => {
@@ -1130,5 +1196,171 @@ describe('an accepted write', () => {
     await (await request(operation, 2)).answer(answer);
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
     expect(notifications()).toHaveTextContent(said);
+  });
+});
+
+describe('the page with its own actions and tags', () => {
+  const NOT_FOUND = 'Delivery stream orders was not found.';
+  const dialog = () => present(createWrapper().findModal(), 'dialog').getElement();
+  const closed = () => waitFor(() => expect(createWrapper().findModal()).toBeNull());
+  const inDialog = (name: string) => within(dialog()).getByRole('button', { name });
+  const enter = (name: string, value: string) =>
+    fireEvent.change(within(dialog()).getByRole('textbox', { name }), { target: { value } });
+  const shownFlash = () => createWrapper().findFlashbar()?.getElement().textContent ?? '';
+
+  async function openFrom(name: string) {
+    press(name);
+    await waitFor(() => dialog());
+  }
+
+  function expectMissing() {
+    expect(
+      screen.getByText((_, element) => element?.role === 'status' && element.textContent === NOT_FOUND),
+    ).toBeVisible();
+    for (const name of ['Send test records', 'Stream encryption', 'Delete', 'Edit tags', 'Remove tags']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+    expect(createWrapper().findTable()).toBeNull();
+  }
+
+  const missed = () => waitFor(() => expectMissing());
+
+  interface Write {
+    operation: string;
+    accepted: object;
+    /** Opens the dialog and fills it. The button that sends it is named `submit`. */
+    fill: () => Promise<void>;
+    submit: string;
+    /** What the page then says: beside the missing stream, in the dialog that stays, or on the list. */
+    flash?: string;
+    result?: string;
+    listed?: string;
+  }
+
+  const WRITES: Write[] = [
+    {
+      operation: 'PutRecord',
+      accepted: { RecordId: 'record-1' },
+      fill: async () => {
+        await openFrom('Send test records');
+        enter('Record', 'x');
+      },
+      submit: 'Send record',
+      result: 'record-1',
+    },
+    {
+      operation: 'StartDeliveryStreamEncryption',
+      accepted: {},
+      fill: async () => {
+        const menu = present(createWrapper().findButtonDropdown(), 'encryption menu');
+        menu.openDropdown();
+        present(menu.findItemById('start'), 'start').click();
+        await waitFor(() => dialog());
+        const keys = present(createWrapper(dialog()).findRadioGroup(), 'key types');
+        act(() => present(keys.findInputByValue('AWS_OWNED_CMK'), 'owned key').click());
+      },
+      submit: 'Enable encryption',
+      flash: 'Encryption change requested for orders.',
+    },
+    {
+      operation: 'TagDeliveryStream',
+      accepted: {},
+      fill: async () => {
+        await openFrom('Edit tags');
+        enter('Value of env', 'new');
+      },
+      submit: 'Save tags',
+      flash: 'Tags saved for orders.',
+    },
+    {
+      operation: 'DeleteDeliveryStream',
+      accepted: {},
+      fill: async () => {
+        await openFrom('Delete');
+        enter('Delivery stream name', 'orders');
+      },
+      submit: 'Delete',
+      listed: 'Deletion requested for orders.',
+    },
+  ];
+
+  /** Send the write, and let the read that says the stream is missing be answered before it. */
+  async function sendThenMiss({ operation, fill, submit }: Write) {
+    const page = open(streamPath('orders'), { composed: true });
+    page.connect(connected('one'));
+    await waitFor(() => expect(requests(DESCRIBE).some((each) => !each.aborted())).toBe(true));
+    await present(requests(DESCRIBE).at(-1), DESCRIBE).answer(description('orders'));
+    await waitFor(() => expect(requests(TAGS).some((each) => !each.aborted())).toBe(true));
+    await present(requests(TAGS).at(-1), TAGS).answer({ Tags: [{ Key: 'env', Value: 'test' }], HasMoreTags: false });
+    await screen.findByRole('checkbox', { name: 'Select tag env' });
+    await fill();
+    fireEvent.click(inDialog(submit));
+    const write = await request(operation);
+    const reads = requests(DESCRIBE).length;
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh', hidden: true }));
+    await (await request(DESCRIBE, reads + 1)).answer(MISSING, 400);
+    await missed();
+    return { ...page, write };
+  }
+
+  it('says only that a stream is missing when the first read says so', async () => {
+    open(streamPath('orders'), { composed: true });
+    await (await describeOf('orders')).answer(MISSING, 400);
+    await missed();
+    expect(createWrapper().findModal()).toBeNull();
+    expect(screen.getByRole('link', { name: 'Delivery streams' })).toHaveAttribute('href', STREAMS_PATH);
+  });
+
+  it.each(WRITES)('shows how $operation ended when the stream went missing first', async (sending) => {
+    const { address, write } = await sendThenMiss(sending);
+    await write.answer(sending.accepted);
+    expect(requests(sending.operation)).toHaveLength(1);
+    if (sending.listed !== undefined) {
+      await waitFor(() => expect(address()).toBe(STREAMS_PATH));
+      expect(shownFlash()).toContain(sending.listed);
+      return;
+    }
+    expect(address()).toBe(streamPath('orders'));
+    if (sending.result !== undefined) {
+      await waitFor(() => expect(dialog()).toHaveTextContent(String(sending.result)));
+      fireEvent.click(inDialog('Close'));
+    }
+    await closed();
+    expect(shownFlash()).toContain(sending.flash ?? '');
+    expectMissing();
+  });
+
+  it.each(WRITES)('shows why $operation was refused when the stream went missing first', async (sending) => {
+    const { address, write } = await sendThenMiss(sending);
+    await write.answer(refusal('InvalidArgumentException', 'Not now.'), 400);
+    await waitFor(() => expect(dialog()).toHaveTextContent('Not now.'));
+    fireEvent.click(inDialog(sending.submit));
+    expect(requests(sending.operation)).toHaveLength(1);
+    expect(address()).toBe(streamPath('orders'));
+    expect(shownFlash()).toBe('');
+  });
+
+  it.each(WRITES)('drops the answer to $operation once the missing stream was left', async (sending) => {
+    const { address, go, write } = await sendThenMiss(sending);
+    await go(streamPath('other'));
+    await (await describeOf('other')).answer(description('other'));
+    await screen.findByRole('heading', { level: 2, name: 'Overview' });
+    await write.answer(sending.accepted);
+    expect(address()).toBe(streamPath('other'));
+    expect(createWrapper().findModal()).toBeNull();
+    expect(shownFlash()).toBe('');
+  });
+
+  it.each(WRITES)('drops the answer to $operation once the target changed', async (sending) => {
+    const { address, connect, write } = await sendThenMiss(sending);
+    const reads = requests(DESCRIBE).length;
+    connect(connected('two'));
+    await (await request(DESCRIBE, reads + 1)).answer(MISSING, 400);
+    await missed();
+    await write.answer(sending.accepted);
+    expect(address()).toBe(streamPath('orders'));
+    expect(createWrapper().findModal()).toBeNull();
+    expect(shownFlash()).toBe('');
+    expectMissing();
   });
 });

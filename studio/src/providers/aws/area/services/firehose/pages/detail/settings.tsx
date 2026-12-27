@@ -57,9 +57,10 @@ const PAIRS: ReadonlyMap<string, readonly [name: string, value: string]> = new M
   ['Parameters', ['ParameterName', 'ParameterValue']],
 ]);
 
-/** Holds the token it was asked to show, so another token is hidden again. */
+/** Holds the token it was asked to show. Another token is hidden, and so is the first one if it comes back. */
 function TokenText({ token }: { token: string }) {
   const [shown, setShown] = useState<string>();
+  if (shown !== undefined && shown !== token) setShown(undefined);
   const visible = shown === token;
   return (
     <SpaceBetween direction="horizontal" size="xs">
