@@ -1010,12 +1010,14 @@ describe('the open list and the page', () => {
       open();
       select().openDropdown();
       await waitFor(() => expect(statusText()).toBe('Loading things'));
+      const { scrollIntoView } = watchScrolls();
       move();
       act(() => answer({ items: [thing('a')] }));
       await waitFor(() => expectOptions({ a: 'a' }));
       expect(select().findDropdown().findOpenDropdown()).not.toBeNull();
       expect(filter()).toHaveFocus();
       expectPageNotScrolled();
+      expect(scrollIntoView).not.toHaveBeenCalled();
       select().selectOptionByValue('a');
       expect(chosen).toEqual([thing('a')]);
     },
