@@ -40,6 +40,7 @@ export function useResourceTagWrites(
   /** What ends the request in flight, while there is one. */
   const active = useRef<AbortController>(undefined);
   const [action, setAction] = useState<TagAction>();
+  const [done, setDone] = useState<TagAction>();
   const [pending, setPending] = useState(false);
   const [refusal, setRefusal] = useState<FlashItem>();
   const [unsupported, setUnsupported] = useState<ReadonlySet<string>>(new Set());
@@ -75,6 +76,7 @@ export function useResourceTagWrites(
     if (failure === undefined) {
       const content = createElement(ResourceTagResult, { kind: change.kind, tagKey: key, id });
       flash.show([{ type: 'success', content }]);
+      setDone(action);
       setAction(undefined);
       await readAgain(signal);
       return;
@@ -99,6 +101,8 @@ export function useResourceTagWrites(
   return {
     /** The open action, if any. */
     action,
+    /** The action whose change last succeeded, if any. */
+    done,
     pending,
     refusal,
     /** Why the operation of `kind` cannot be asked for: the emulator answered it with 501. */

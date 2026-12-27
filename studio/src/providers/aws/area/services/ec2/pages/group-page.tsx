@@ -455,7 +455,7 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
     }
     wasOpen.current = editorOpen;
   }, [editorOpen]);
-  const holdTagButton = useResourceTagFocus(tagWrites.action, title);
+  const holdTagButton = useResourceTagFocus(tagWrites, title);
 
   let details;
   if (outage !== undefined) {

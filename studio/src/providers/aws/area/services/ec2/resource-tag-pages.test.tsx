@@ -824,6 +824,94 @@ describe.each([
         await closed();
         expect(button('Refresh')).toHaveFocus();
       });
+
+      if (action.kind === 'delete') {
+        /** The request sent from the action opened by keyboard, and answered while the next reading waits. */
+        async function deleted() {
+          const writes = hold(action.request);
+          await opened();
+          press('Delete tag');
+          await waitFor(() => expect(writes).toHaveLength(1));
+          const reads = subject.holdReads();
+          await answer(() => writes[0]?.resolve(undefined));
+          await closed();
+          expect(flash()).toBe(action.result);
+          await waitFor(() => expect(reads.count()).toBe(1));
+          // The row and its button are still drawn.
+          expect(shown()).toEqual(rowsOf([ENV, TEAM]));
+          return reads;
+        }
+
+        it('deleted → the heading, before the slow reading that takes the row away and after it', async () => {
+          const reads = await deleted();
+          onHeading();
+          await settled();
+          onHeading();
+          await reads.returns(0, [TEAM]);
+          await tagsShown(rowsOf([TEAM]));
+          await settled();
+          onHeading();
+        });
+
+        it('deleted, the tag still returned → the heading, and "Delete tag" opens and closes as before', async () => {
+          const reads = await deleted();
+          await reads.returns(0, [ENV, TEAM]);
+          await settled();
+          onHeading();
+          const from = button(opener);
+          act(() => from.focus());
+          await action.open();
+          press('Cancel');
+          await closed();
+          expect(from).toHaveFocus();
+        });
+
+        it.each(['fails', 'gone'] as const)('deleted, the reading after it %s → the heading', async (outcome) => {
+          const reads = await deleted();
+          if (outcome === 'gone') await reads.gone(0);
+          else await reads.fails(0, refused(subject.readOperation, 'InternalError', 'broke'));
+          await waitFor(() => expect(section()).toBeNull());
+          onHeading();
+        });
+
+        it('deleted, focus moved on while the reading waits → left there', async () => {
+          const reads = await deleted();
+          act(() => button('Add tag').focus());
+          await reads.returns(0, [TEAM]);
+          await tagsShown(rowsOf([TEAM]));
+          await settled();
+          expect(button('Add tag')).toHaveFocus();
+        });
+
+        it('deleted after an outage redrew its button → the heading', async () => {
+          const writes = hold(action.request);
+          await redrawn(ENV, TEAM);
+          press('Delete tag');
+          await waitFor(() => expect(writes).toHaveLength(1));
+          await answer(() => writes[0]?.resolve(undefined));
+          await closed();
+          onHeading();
+        });
+      } else {
+        it('saved → the button that opened it', async () => {
+          const from = await opened();
+          subject.holds(action.after);
+          press('Save tag');
+          await closed();
+          await tagsShown(rowsOf(action.after));
+          expect(from).toHaveFocus();
+        });
+      }
+
+      it('refused, then "Cancel" → the button that opened it', async () => {
+        vi.mocked(action.request).mockRejectedValue(refused(operation, 'InvalidParameterValue', 'aws: is reserved'));
+        const from = await opened();
+        press(action.kind === 'delete' ? 'Delete tag' : 'Save tag');
+        await waitFor(() => expect(text(dialog().getElement())).toContain('aws: is reserved'));
+        press('Cancel');
+        await closed();
+        expect(from).toHaveFocus();
+      });
     });
 
     describe('focus', () => {
