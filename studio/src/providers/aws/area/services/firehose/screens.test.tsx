@@ -246,6 +246,14 @@ async function choose(label: string, value: string, scope?: HTMLElement) {
   act(() => select(label, scope).selectOptionByValue(value));
 }
 
+/** Picks the radio option of that value, which is the one a user reads as `name`. */
+function chooseRadio(label: string, value: string, name: string | RegExp) {
+  const options = present(createWrapper(field(label).getElement()).findRadioGroup(), `Radio group ${label}`);
+  act(() => present(options.findInputByValue(value), value).click());
+  expect(screen.getByRole('radio', { name })).toBe(options.findInputByValue(value)?.getElement());
+  expect(options.findInputByValue(value)?.getElement()).toBeChecked();
+}
+
 const optionsOf = (label: string, scope?: HTMLElement) => {
   act(() => select(label, scope).openDropdown());
   const labels = select(label, scope)
@@ -599,7 +607,7 @@ describe('creating a stream', () => {
       await waitFor(() => expect(asks(CREATE)).toEqual([least]));
       await screen.findByText(/Once more\./);
 
-      fireEvent.click(screen.getByRole('radio', { name: /^Service-owned key/ }));
+      chooseRadio('Stream encryption - optional', 'AWS_OWNED_CMK', /^Service-owned key/);
       for (const [index, [key, value]] of [
         ['zone', 'b'],
         ['env', ''],
@@ -652,11 +660,11 @@ describe('creating a stream', () => {
     expect(screen.getByRole('textbox', { name: 'Value - optional' })).toHaveFocus();
     expect(screen.getByText('A value can have up to 256 characters.')).toBeInTheDocument();
     press('Remove tag 1');
-    fireEvent.click(screen.getByRole('radio', { name: /^Customer managed key/ }));
+    chooseRadio('Stream encryption - optional', 'CUSTOMER_MANAGED_CMK', /^Customer managed key/);
     press(CREATE_BUTTON);
     expect(errorOf('KMS key', section('Encryption'))).toBe('Choose a KMS key.');
     expect(asks(CREATE)).toEqual([]);
-    fireEvent.click(screen.getByRole('radio', { name: /^Service-owned key/ }));
+    chooseRadio('Stream encryption - optional', 'AWS_OWNED_CMK', /^Service-owned key/);
     press(CREATE_BUTTON);
     await waitFor(() => expect(asks(CREATE)).toHaveLength(1));
   });
@@ -952,7 +960,7 @@ describe('editing a destination', () => {
   it('asks before an endpoint is saved without its key', async () => {
     await openEdit(describeStream('orders', HTTP));
     type('URL', 'https://two.invalid/in');
-    fireEvent.click(screen.getByRole('radio', { name: 'Continue without a key' }));
+    chooseRadio('Endpoint key', 'omit', 'Continue without a key');
     press(SAVE);
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
