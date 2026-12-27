@@ -434,4 +434,57 @@ describe('the error of the document editor in view', () => {
     press('Submit');
     expect(reveals.take()).toHaveLength(1);
   });
+
+  // The fixed layout of a dialog: a bar over the top 96 px of the view, a footer over its last 60, and a field of 330 px
+  // whose error ends 400 px below the field's top.
+  it.each([
+    { fit: 'with the field’s top where both fit', height: 700, fieldTop: 100, errorBottom: 500 },
+    { fit: 'with the field’s top where both just fit', height: 560, fieldTop: 100, errorBottom: 500 },
+    { fit: 'alone, in the middle, where they do not', height: 540, fieldTop: -120, errorBottom: 280 },
+    { fit: 'alone, in the middle, in a short view', height: 400, fieldTop: -190, errorBottom: 210 },
+    { fit: 'alone, while the dialog is drawn scaled', height: 700, fieldTop: -40, errorBottom: 360, laidOut: 340 },
+  ])('is brought there $fit, on each submit ($height px)', ({ height, fieldTop, errorBottom, laidOut = 330 }) => {
+    render(
+      <>
+        <div data-testid="bar" style={{ position: 'sticky' }}>
+          <span data-testid="bar-text">Bar</span>
+        </div>
+        <div data-testid="dialog" style={{ overflowY: 'auto' }}>
+          <Submitted />
+          <div data-testid="footer" style={{ position: 'sticky' }} />
+        </div>
+      </>,
+    );
+    const [bar, barText, dialog, footer] = ['bar', 'bar-text', 'dialog', 'footer'].map((id) => screen.getByTestId(id));
+    const field = screen.getByRole('textbox', { name: 'Policy document' });
+    // Where the field's top is in the view; scrolling moves it.
+    let top = 0;
+    const box = (from: number, to: number) => new DOMRect(0, from, 300, to - from);
+    vi.stubGlobal('innerHeight', height);
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === bar) return box(0, 96);
+      if (this === footer) return box(height - 60, height);
+      if (this.textContent === TRAILING_COMMA_ERROR) return box(top + 380, top + 400);
+      return this.contains(field) ? box(top, top + 330) : box(0, 0);
+    });
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(laidOut);
+    const hit = (_x: number, y: number) => (y < 96 ? barText : y >= height - 60 ? footer : dialog) ?? null;
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: hit });
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: () => (top = height / 2 - 390),
+    });
+    Object.defineProperty(dialog, 'scrollBy', { value: (by: ScrollToOptions) => (top -= by.top ?? 0) });
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+      Reflect.deleteProperty(document, 'elementFromPoint');
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    });
+
+    for (const attempt of ['first', 'again, the error out of view and nothing edited']) {
+      top = 200;
+      press('Submit');
+      expect({ fieldTop: top, errorBottom: top + 400 }, attempt).toEqual({ fieldTop, errorBottom });
+    }
+  });
 });
