@@ -536,6 +536,20 @@ describe('tags', () => {
     expect(screen.queryAllByText('Scroll sideways to see all columns.')).toHaveLength(name === 'Tags' ? 0 : 1);
   });
 
+  it.each([
+    [348, ['Key and value'], ['a1', 'b', 'c3']],
+    [949, ['Key', 'Value'], ['1', '', '3']],
+  ])('puts each value below its key where the table is narrow (%i)', async (width, headers, last) => {
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width);
+    await openStream();
+    await showTags();
+    await waitFor(() => expect(tableRows('Tags').map((cells) => cells.at(-1))).toEqual(last));
+    const shown = screen.getAllByRole('columnheader').map((header) => header.textContent);
+    expect(shown.slice(-headers.length)).toEqual(headers);
+    selectTag('b');
+    expect(isDisabled(pageButton('Remove tags'))).toBe(false);
+  });
+
   it('sends the changed and added rows in order, blank values included, and refuses invalid ones', async () => {
     await openStream();
     await showTags();
@@ -766,6 +780,7 @@ describe('stream encryption', () => {
     await chooseKey('k-2');
     expect(constraint()).toHaveTextContent(keyArn('k-2'));
     expect(constraint()).not.toHaveTextContent(keyArn('gone'));
+    expect(constraint().textContent.split(keyArn('k-2'))).toHaveLength(2);
   });
 
   it.each([

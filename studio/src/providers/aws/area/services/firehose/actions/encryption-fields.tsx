@@ -29,16 +29,21 @@ const NO_ENCRYPTION_OPTION: RadioGroupProps.RadioButtonDefinition = {
   description: 'Sends no encryption setting.',
 };
 
+/** What stands between the parts of a key's description. */
+const BETWEEN = ' · ';
+
 /** The chosen key whole, on as many lines as it needs: the closed field cuts what is wider than itself. */
 function ChosenKey({ arn, description }: { arn: string; description: string | undefined }) {
+  // The description of a listed key names its ARN too.
+  const others = description?.split(BETWEEN).filter((part) => part !== arn) ?? [];
   return (
     <>
       <div>
         <ValueText kind="address" value={arn} />
       </div>
-      {description !== undefined && (
+      {others.length > 0 && (
         <div>
-          <ValueText kind="text" value={description} />
+          <ValueText kind="text" value={others.join(BETWEEN)} />
         </div>
       )}
     </>

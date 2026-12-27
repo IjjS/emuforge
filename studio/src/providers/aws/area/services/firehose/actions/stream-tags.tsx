@@ -4,7 +4,7 @@ import Header from '@cloudscape-design/components/header';
 import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 
 import { nameIdentity } from '../../../components/name-identity';
 import { NameText } from '../../../components/name-text';
@@ -20,9 +20,45 @@ import { clearRefusal, unavailableReason } from './unavailable-reason';
 
 const COLUMNS: readonly TableProps.ColumnDefinition<Tag>[] = [
   { id: 'key', header: 'Key', isRowHeader: true, minWidth: '24ch', cell: ({ key }) => <NameText name={key} /> },
-  // Room of its own too: on a narrow page the table scrolls inside itself rather than squeezing the value.
-  { id: 'value', header: 'Value', minWidth: '24ch', cell: ({ value }) => <ValueText kind="text" value={value} /> },
+  { id: 'value', header: 'Value', cell: ({ value }) => <ValueText kind="text" value={value} /> },
 ];
+
+/** Narrower than this, a value beside its key has no room to be read. */
+const COMPACT_WIDTH = 480;
+
+/** Each value below its key, both as wide as the table. */
+const COMPACT_COLUMNS: readonly TableProps.ColumnDefinition<Tag>[] = [
+  {
+    id: 'tag',
+    header: 'Key and value',
+    isRowHeader: true,
+    cell: ({ key, value }) => (
+      <>
+        <div>
+          <NameText name={key} />
+        </div>
+        <Box color="text-body-secondary">
+          <ValueText kind="text" value={value} />
+        </Box>
+      </>
+    ),
+  },
+];
+
+function useCompact(section: RefObject<HTMLElement | null>): boolean {
+  const [compact, setCompact] = useState(false);
+  useEffect(() => {
+    const element = section.current;
+    if (element === null) return;
+    const measure = () => setCompact(element.clientWidth > 0 && element.clientWidth < COMPACT_WIDTH);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [section]);
+  return compact;
+}
 
 const OVERFLOW_CUE = 'Scroll sideways to see all columns.';
 
@@ -62,6 +98,7 @@ function TagsOfStream({ connection, name, refreshes }: StreamTagsProps) {
   }, [items]);
 
   const { tableSection, overflows } = useOverflowCue(!listing.loading && items !== undefined && items.length > 0);
+  const compact = useCompact(tableSection);
   const selectedTags = (items ?? []).filter(({ key }) => selected.includes(key));
   const removeReason =
     unavailableReason(removal.failure) ?? (selectedTags.length === 0 ? 'Select the tags to remove.' : undefined);
@@ -148,7 +185,7 @@ function TagsOfStream({ connection, name, refreshes }: StreamTagsProps) {
           selectionType="multi"
           selectedItems={selectedTags}
           onSelectionChange={({ detail }) => setSelected(detail.selectedItems.map(({ key }) => key))}
-          columnDefinitions={COLUMNS}
+          columnDefinitions={compact ? COMPACT_COLUMNS : COLUMNS}
           wrapLines
           loading={listing.loading}
           loadingText="Loading tags…"
