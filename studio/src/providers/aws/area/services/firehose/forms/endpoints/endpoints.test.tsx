@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../../lib/aws/client-factory';
 import { AreaRootContext } from '../../../../area-root';
+import { getButton, headings } from '../../cloudscape-lookups.test';
 import { under, type FieldErrors, type GroupProps } from '../common/contract';
 import { FormFields } from '../common/form-fields';
 import {
@@ -245,7 +246,7 @@ function input(label: string, scope?: HTMLElement) {
 
 const type = (label: string, value: string, scope?: HTMLElement) =>
   fireEvent.change(input(label, scope), { target: { value } });
-const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const press = (name: string) => fireEvent.click(getButton(name));
 
 /** A choice of what becomes of the endpoint's key, by the value the form holds for it. */
 function keyChoice(value: KeyDecision) {
@@ -456,7 +457,7 @@ describe('an edit of an HTTP endpoint', () => {
 
     expect(submit()).toBe('blocked');
     expect(within(await screen.findByRole('dialog')).getByText(warning)).toBeInTheDocument();
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(getButton('Cancel', { inside: screen.getByRole('dialog') }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(submit()).toBe('blocked');
     const reopened = await screen.findByRole('dialog');
@@ -470,7 +471,7 @@ describe('an edit of an HTTP endpoint', () => {
 
     expect(submit()).toBe('blocked');
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Continue without a key' }));
+    fireEvent.click(getButton('Continue without a key', { inside: dialog }));
     expect(saved.mock.calls).toStrictEqual([[{ EndpointConfiguration: { Url: NEW_URL, Name: 'one' } }]]);
     pick('enter');
     expect(input('Access key')).toHaveValue('');
@@ -706,8 +707,8 @@ describe.each(['HTTP', 'SPLUNK', 'SNOWFLAKE'] as const)('the settings %s shares'
   it('stand under a heading of the destination, apart from the S3 location', () => {
     open(family, HELD[kind]);
     const title = `Delivery to ${{ HTTP: 'the HTTP endpoint', SPLUNK: 'Splunk', SNOWFLAKE: 'Snowflake' }[kind]}`;
-    const headings = screen.getAllByRole('heading', { level: 3 }).map((each) => each.textContent);
-    expect(headings[headings.indexOf('S3 location') + 1]).toBe(title);
+    const titles = headings(3).map((each) => each.textContent);
+    expect(titles[titles.indexOf('S3 location') + 1]).toBe(title);
     const delivery = group(title);
     expect(delivery).toContainElement(group('Buffering and retries - optional'));
     expect(delivery).toContainElement(logging());
