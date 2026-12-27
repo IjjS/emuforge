@@ -918,6 +918,21 @@ describe('the hooks', () => {
       },
     },
     { change: 'no Firehose page is left to see a change', apply: ({ unmount }) => unmount() },
+    {
+      // The switch is seen by another page of Studio alone, and Firehose opens before its first health answer.
+      change: 'Firehose is left and opened again with no target named yet',
+      apply: ({ unmount }) => {
+        unmount();
+        mount(() => hooks.useCreateStream(on(undefined)), undefined);
+      },
+    },
+    {
+      change: 'Firehose is left and opened again, and then names another target',
+      apply: ({ unmount }) => {
+        unmount();
+        mount((target: string | undefined) => hooks.useCreateStream(on(target)), undefined).rerender('two');
+      },
+    },
   ];
   const UNCHANGED: typeof SWITCHES = [
     { change: 'the page stays', apply: () => undefined },
@@ -929,12 +944,19 @@ describe('the hooks', () => {
         mount(() => hooks.useCreateStream(on('one')), undefined);
       },
     },
+    {
+      change: 'Firehose is left and opened again, and then names the same target',
+      apply: ({ unmount }) => {
+        unmount();
+        mount((target: string | undefined) => hooks.useCreateStream(on(target)), undefined).rerender('one');
+      },
+    },
   ];
   const ONCE_ONLY = ['PutRecord', 'PutRecordBatch'];
 
-  /** Submit `use`'s write and leave it waiting: for its first session, or for one after a refusal. */
-  async function waiting(use: (typeof WRITES)[number]['use'], wait: 'first' | 'renewed') {
-    const view: WriteView = mount((target: string | undefined) => use(on(target)), 'one');
+  /** Submit `use`'s write on a page whose target is `from` and leave it waiting: for its first session, or for one after a refusal. */
+  async function waiting(use: (typeof WRITES)[number]['use'], wait: 'first' | 'renewed', from: string | undefined) {
+    const view: WriteView = mount((target: string | undefined) => use(on(target)), from);
     const accepted = vi.fn();
     let release = holdSessions();
     act(() => view.result.current.submit(accepted));
@@ -958,8 +980,18 @@ describe('the hooks', () => {
   );
 
   describe.each(WAITS)('$write waiting for its $wait session', ({ write, use, wait }) => {
-    it.each(SWITCHES)('is never sent once $change', async ({ apply }) => {
-      const { view, accepted, release, before } = await waiting(use, wait);
+    it.each([
+      ...SWITCHES.map((each) => ({ ...each, from: 'one' })),
+      {
+        change: 'the page, which never named its target, is replaced by one that does',
+        from: undefined,
+        apply: ({ unmount }: WriteView) => {
+          unmount();
+          mount(() => hooks.useCreateStream(on('two')), undefined);
+        },
+      },
+    ])('is never sent once $change', async ({ apply, from }) => {
+      const { view, accepted, release, before } = await waiting(use, wait, from);
       apply(view);
       // Asks for the same session after the write, so the write would have left first.
       const probe = api.describeDeliveryStream(endpoint, 'probe', signal());
@@ -972,8 +1004,16 @@ describe('the hooks', () => {
       expect(accepted).not.toHaveBeenCalled();
     });
 
-    it.each(UNCHANGED)('is sent once when $change', async ({ apply }) => {
-      const { view, accepted, release, before } = await waiting(use, wait);
+    it.each([
+      ...UNCHANGED.map((each) => ({ ...each, from: 'one' })),
+      { change: 'the page stays and names no target', from: undefined, apply: () => undefined },
+      {
+        change: 'the page stays and names its target for the first time',
+        from: undefined,
+        apply: ({ rerender }: WriteView) => rerender('one'),
+      },
+    ])('is sent once when $change', async ({ apply, from }) => {
+      const { view, accepted, release, before } = await waiting(use, wait, from);
       apply(view);
       await release();
       const request = await call(before + 1);
