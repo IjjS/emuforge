@@ -42,8 +42,9 @@ export function VolumeCreateOutage({ state, reason }: { state: ReadFailureState;
           <ConnectionStatusLink />
         </SpaceBetween>
         <Box variant="p" color="inherit">
-          This page reconnects by itself when the emulator is available again. Your entries are kept while you stay on
-          this page and discarded if you leave it.
+          This page reconnects automatically. While you stay here, the form keeps what you typed. It checks your
+          Availability Zone, snapshot and KMS key again and clears any choice that is no longer available. Leaving this
+          page discards the form.
         </Box>
       </SpaceBetween>
     </Alert>
