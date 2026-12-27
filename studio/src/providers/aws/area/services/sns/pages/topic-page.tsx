@@ -680,6 +680,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
           unavailable={confirmUnavailable}
           topicReading={reading.loading}
           topicFailure={failureState}
+          topicReadRefused={topicReadRefused}
           onReadTopic={handleRefresh}
           onConfirm={handleConfirmSubscription}
           onDismiss={() => {
