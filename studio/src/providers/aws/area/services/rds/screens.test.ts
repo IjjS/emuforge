@@ -58,6 +58,18 @@ describe("RDS's screens", () => {
     expect(screenAt(path).navigation.activeHref).toBe('/aws/rds/db-snapshots');
   });
 
+  it('the DB subnet groups at their entry and their create form below it, the entry active on both', () => {
+    const path = '/aws/rds/db-subnet-groups';
+    expect(title(path)).toBe('DB subnet groups');
+    expect(crumbs(path)).toEqual([{ text: 'DB subnet groups' }]);
+    expect(title(`${path}/create`)).toBe('Create DB subnet group');
+    expect(crumbs(`${path}/create`)).toEqual([
+      { text: 'DB subnet groups', href: path },
+      { text: 'Create DB subnet group' },
+    ]);
+    for (const at of [path, `${path}/create`]) expect(screenAt(at).navigation.activeHref).toBe(path);
+  });
+
   it('every screen has a path below /aws/rds, a title, crumbs and a navigation, and no path twice', () => {
     const paths: string[] = [];
     for (const screen of SCREENS) {

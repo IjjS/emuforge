@@ -40,6 +40,12 @@ export const DB_SNAPSHOTS_PATH = `${RDS_PATH}/db-snapshots`;
 /** The pattern of "Restore DB snapshot" of a DB snapshot. */
 export const RESTORE_DB_SNAPSHOT_PATTERN = `${DB_SNAPSHOTS_PATH}/restore/{id}`;
 
+/** The DB subnet groups. */
+export const SUBNET_GROUPS_PATH = `${RDS_PATH}/db-subnet-groups`;
+
+/** "Create DB subnet group". */
+export const CREATE_SUBNET_GROUP_PATH = `${SUBNET_GROUPS_PATH}/create`;
+
 /** S3 of the DB instance `id`. */
 export function instanceHref(id: string): string {
   return `${INSTANCES_PATH}/instance/${encodeURIComponent(id)}`;
@@ -69,6 +75,8 @@ export const ADD_INSTANCE_TITLE = 'Add DB instance';
 export const CLUSTER_SNAPSHOTS_TITLE = 'DB cluster snapshots';
 export const DB_SNAPSHOTS_TITLE = 'DB snapshots';
 export const RESTORE_DB_SNAPSHOT_TITLE = 'Restore DB snapshot';
+export const SUBNET_GROUPS_TITLE = 'DB subnet groups';
+export const CREATE_SUBNET_GROUP_TITLE = 'Create DB subnet group';
 
 /** The notice's plural word, per section: S1 to S3, S4 to S7. */
 export const INSTANCES_WORD = 'DB instances';
