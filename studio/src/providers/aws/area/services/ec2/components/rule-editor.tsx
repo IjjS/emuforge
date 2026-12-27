@@ -43,6 +43,9 @@ export const EDIT_RULE_TITLE = 'Edit rule';
 const SAVING = 'Saving changes';
 const MISSING_RULE = 'This rule is no longer among the rules shown for the group, so changes to it cannot be saved.';
 
+const CHANGED_RULE =
+  "This rule's direction, protocol or source type has changed since you started this edit, so your changes no longer apply to it. Cancel, then edit the rule again.";
+
 const PEER_KINDS: Record<StoredRulePeer['kind'], string> = {
   ipv4: 'IPv4 CIDR',
   ipv6: 'IPv6 CIDR',
@@ -57,11 +60,15 @@ export type RuleBlock =
   /** The rules were read, and this one is not among them. */
   | { kind: 'missing' }
   /** The rule was read without something an edit needs. */
-  | { kind: 'incomplete' };
+  | { kind: 'incomplete' }
+  /** The rule was read with another direction, protocol or kind of source, so its fields mean something else. */
+  | { kind: 'changed' };
+
+const BLOCK_WORDS = { missing: MISSING_RULE, incomplete: MISSING_DETAILS, changed: CHANGED_RULE };
 
 export interface RuleEditorProps {
   group: Pick<SecurityGroup, 'id' | 'vpcId'>;
-  /** The rule as last read with everything an edit needs. */
+  /** The rule as last read with everything an edit needs, and with the fields the edit started with. */
   rule: EditableRule;
   /** Nothing can be saved while the rule is not as last read. */
   block: RuleBlock | undefined;
@@ -106,7 +113,7 @@ function BlockAlert({
   }
   return (
     <Alert type="warning" statusIconAriaLabel="Warning">
-      {block.kind === 'missing' ? MISSING_RULE : MISSING_DETAILS}
+      {BLOCK_WORDS[block.kind]}
     </Alert>
   );
 }

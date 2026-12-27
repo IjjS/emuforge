@@ -9,7 +9,7 @@ import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 
 import { CopyValue } from '../../../components/copy-value';
 import type { AreaConnection } from '../../../components/emulator-line';
@@ -43,7 +43,7 @@ import { DEFAULT_GROUP_NAME, directionText, peerText, portRangeText, protocolTex
 import { useDeleteRule, useRuleListing, useSecurityGroup } from '../group-queries';
 import { EC2_KEYS } from '../queries';
 import { useResourceTagWrites } from '../resource-tag-queries';
-import { isEditable, MISSING_DETAILS, type EditableRule } from '../rule-form';
+import { isEditable, MISSING_DETAILS, sharesFields, type EditableRule } from '../rule-form';
 import { useRuleEdit } from '../rule-queries';
 
 // A security group's page, S6 (issue 553, design task 4): read by `GroupIds`, so an id the emulator does not hold is
@@ -359,10 +359,11 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
   // Nothing can be read until the connection is back, and then the page reads again by itself.
   const outage = volumeOutage(connection, 'security group');
 
-  const readAgain = useCallback(() => {
-    refresh();
-    refreshRules();
-  }, [refresh, refreshRules]);
+  // Every "Retry" and "Refresh": a read answered with 501 is not asked for again until a lost connection is back.
+  const readAgain = () => {
+    if (unavailableRead(failure) === undefined) refresh();
+    if (unavailableRead(rules.failure) === undefined) refreshRules();
+  };
 
   // Kept from the previous render, as React's own pattern for it, so each change is acted on once.
   const [seenFailureLine, setSeenFailureLine] = useState<string>();
@@ -384,10 +385,13 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
   }
   if (connected !== seenConnected) {
     setSeenConnected(connected);
-    if (connected && (failure !== undefined || rules.failure !== undefined || wasDown)) {
+    if (connected && wasDown) {
       setWasDown(false);
       clearUnsupported();
       tagWrites.clearUnsupported();
+      refresh();
+      refreshRules();
+    } else if (connected && (failure !== undefined || rules.failure !== undefined)) {
       readAgain();
     }
   }
@@ -402,9 +406,16 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
     setEditing(undefined);
   }
 
-  // The rule being edited follows its latest reading, but for one that lacks what an edit needs.
+  // The rule being edited follows its latest reading, but for one that lacks what an edit needs, or whose fields no
+  // longer mean what was typed in them.
   const latest = editing === undefined ? undefined : rules.items?.find((rule) => rule.id === editing.id);
-  if (latest !== undefined && latest !== editing && isEditable(latest)) {
+  if (
+    editing !== undefined &&
+    latest !== undefined &&
+    latest !== editing &&
+    isEditable(latest) &&
+    sharesFields(editing, latest)
+  ) {
     setEditing(latest);
   }
   // Its values are the rule's own only while the group and the rules are read and hold it, whole.
@@ -414,6 +425,7 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
   else if (group === undefined || rules.items === undefined) editBlock = { kind: 'reading' };
   else if (latest === undefined) editBlock = { kind: 'missing' };
   else if (!isEditable(latest)) editBlock = { kind: 'incomplete' };
+  else if (editing !== undefined && !sharesFields(editing, latest)) editBlock = { kind: 'changed' };
 
   let details;
   if (outage !== undefined) {
@@ -466,16 +478,7 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
             actions={
               <SpaceBetween direction="horizontal" size="xs">
                 {outage === undefined ? (
-                  <Ec2ReadButton
-                    iconName="refresh"
-                    ariaLabel="Refresh"
-                    failure={failure}
-                    onRead={() => {
-                      refresh();
-                      // Its operation is not asked for again after a 501.
-                      if (unavailableRead(rules.failure) === undefined) refreshRules();
-                    }}
-                  />
+                  <Ec2ReadButton iconName="refresh" ariaLabel="Refresh" failure={failure} onRead={readAgain} />
                 ) : (
                   <Button iconName="refresh" ariaLabel="Refresh" disabled />
                 )}
