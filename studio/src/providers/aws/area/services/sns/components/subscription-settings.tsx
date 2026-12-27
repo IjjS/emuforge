@@ -355,11 +355,15 @@ function DeadLetterEditor({
   onSaved,
 }: DeadLetterEditorProps) {
   const [failed, setFailed] = useState(false);
-  // The list is of the topic's kind and leaves out the subscription's own queue; nothing is read before the kind is known.
+  // An SQS subscription takes a dead-letter queue of its own queue's kind, any other one of the topic's. The list leaves
+  // out the subscription's own queue, and nothing is read before the topic's kind is known.
+  const sqsEndpoint = subscription.protocol === 'sqs';
+  const fifo = sqsEndpoint ? subscription.endpoint.endsWith('.fifo') : topicFifo === true;
+  const kind = fifo ? 'fifo' : 'standard';
   const choice = useStartedChoice<QueueItem>(
     queueChoices(topicFifo === undefined ? undefined : connection.engineOrigin, {
-      kind: topicFifo === true ? 'fifo' : 'standard',
-      without: subscription.protocol === 'sqs' ? [subscription.endpoint] : [],
+      kind,
+      without: sqsEndpoint ? [subscription.endpoint] : [],
     }),
     start === undefined ? undefined : startedQueue(start),
     (listed, started) => listed.arn === started.arn,
@@ -379,14 +383,14 @@ function DeadLetterEditor({
       <FormField
         data-testid="subscription-dead-letter-queue"
         label={DEAD_LETTER_LABEL}
-        description={topicFifo === undefined ? undefined : deadLetterDescription(topicFifo)}
+        description={topicFifo === undefined ? undefined : deadLetterDescription(fifo, sqsEndpoint)}
         {...(topicFailure === undefined ? {} : { errorText: topicFailure })}
       >
         <ChoiceSelect<QueueItem>
           source={choice.source}
           connection={connection}
           things="queues"
-          none={noQueuesText(topicFifo === true ? 'fifo' : 'standard')}
+          none={noQueuesText(kind)}
           fixed={NO_DEAD_LETTER}
           fixedDescription={NO_DEAD_LETTER_ON_SETTINGS}
           triggerVariant="option"
