@@ -249,6 +249,14 @@ function table() {
   return found;
 }
 
+/** Whether the page's Refresh shows that a read is pending. An open dialog hides it, and it is found all the same. */
+function refreshing(): boolean {
+  const refresh = screen.getByRole('button', { name: 'Refresh', hidden: true });
+  const pending = createWrapper(present(refresh.parentElement, 'parent')).findButton()?.findLoadingIndicator() != null;
+  expect(refresh.getAttribute('aria-disabled')).toBe(pending ? 'true' : null);
+  return pending;
+}
+
 /** The text of each shown row's cells. */
 function shownRows(): string[][] {
   return table()
@@ -1093,6 +1101,34 @@ describe('the states of a stream', () => {
     expect(screen.getByRole('region', { name: 'Tags' })).toBeInTheDocument();
   });
 
+  it.each([
+    ['a stream', description('orders'), 200],
+    ['a missing stream', MISSING, 400],
+  ])('shows that %s is being read again until the same answer is back', async (_, answer, status) => {
+    open(streamPath('orders'));
+    const first = await describeOf('orders');
+    expect(refreshing()).toBe(true);
+    await first.answer(answer, status);
+    await waitFor(() => expect(refreshing()).toBe(false));
+    const shown = document.body.textContent;
+
+    press('Refresh');
+    const again = await describeOf('orders', 2);
+    await waitFor(() => expect(refreshing()).toBe(true));
+    expect(screen.queryByText('Loading delivery stream…')).not.toBeInTheDocument();
+    press('Refresh');
+    expect(requests(DESCRIBE)).toHaveLength(2);
+
+    await again.answer(answer, status);
+    await waitFor(() => expect(refreshing()).toBe(false));
+    // The count beside the actions is the one thing that a single Refresh changes.
+    expect(document.body.textContent).toBe(shown.replace(' 0', ' 1'));
+    press('Refresh');
+    await (await describeOf('orders', 3)).answer(refusal('InternalFailure', 'broken'), 400);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load delivery stream.');
+    expect(refreshing()).toBe(false);
+  });
+
   it('names a refusal and an operation the emulator lacks', async () => {
     open(streamPath('orders'));
     await (await describeOf('orders')).answer(refusal('AccessDeniedException', 'No policy allows it'), 400);
@@ -1326,6 +1362,28 @@ describe('the page with its own actions and tags', () => {
     await missed();
     return { ...page, write };
   }
+
+  it('shows a pending Refresh until the read of an accepted write, which replaces it, is answered', async () => {
+    await openWithTag();
+    const { operation, fill, submit } = present(
+      WRITES.find((each) => each.operation === 'StartDeliveryStreamEncryption'),
+      'encryption',
+    );
+    await fill();
+    fireEvent.click(inDialog(submit));
+    const write = await request(operation);
+    const replaced = await readAgain('Refresh');
+    const reads = requests(DESCRIBE).length;
+    await write.answer({});
+    const current = await request(DESCRIBE, reads + 1);
+    await replaced.answer(description('orders', { VersionId: '8' }));
+    expect(refreshing()).toBe(true);
+    expect(pairsIn(document.body)).toContainEqual(['Version', '1']);
+
+    await current.answer(description('orders', { VersionId: '9' }));
+    await waitFor(() => expect(pairsIn(document.body)).toContainEqual(['Version', '9']));
+    expect(refreshing()).toBe(false);
+  });
 
   it('says only that a stream is missing when the first read says so', async () => {
     open(streamPath('orders'), { composed: true });
