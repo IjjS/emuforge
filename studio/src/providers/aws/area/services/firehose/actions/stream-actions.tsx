@@ -10,16 +10,21 @@ import { usePageFlash } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
 import type { StreamSlotProps } from '../pages/detail/detail-page';
 import { useDeleteStream, usePutRecord, usePutRecordBatch, useStartEncryption, useStopEncryption } from '../queries';
-import { canStartEncryption, canStopEncryption, recordOperations } from '../requests/readings';
+import { canStartEncryption, canStopEncryption, readStreamEncryption, recordOperations } from '../requests/readings';
 import type { StreamDescription } from '../requests/streams';
 import { StartEncryptionDialog, StopEncryptionDialog } from './encryption-dialogs';
 import { RecordsDialog } from './records-dialog';
-import { clearRefusal, unavailableReason } from './unavailable-reason';
+import { clearRefusal, STREAM_MISSING, unavailableReason } from './unavailable-reason';
 import { WriteFailure } from './write-failure';
 
 const NOT_LOADED = 'The delivery stream is not loaded.';
 
-export interface StreamActionsProps extends StreamSlotProps {
+export type StreamActionsProps = StreamSlotProps & {
+  /**
+   * The current description says that the stream does not exist. No action is offered then. Keep this mounted all the
+   * same: a dialog that is open stays, sends nothing more, and still shows how its pending request ends.
+   */
+  missing?: boolean;
   /**
    * Leads to the list with the result: `flash.handOver(...deletionRequested(name))`. It is called once, when the
    * emulator takes the request, and also when these actions are gone by then, since the description can be missing
@@ -27,11 +32,10 @@ export interface StreamActionsProps extends StreamSlotProps {
    * nothing once that visit has ended.
    */
   onDeletionRequested: (name: string) => void;
-}
+};
 
 /** Why the stream takes no test records here. */
-function recordsBlocked(stream: StreamDescription | undefined): string | undefined {
-  if (stream === undefined) return NOT_LOADED;
+function recordsBlocked(stream: StreamDescription): string | undefined {
   if (recordOperations(stream).length > 0) return undefined;
   if (stream.DeliveryStreamType !== 'DirectPut') return 'Only a stream with Direct PUT as its source takes records.';
   if (stream.DeliveryStreamStatus !== 'ACTIVE') return 'The stream is not active. Refresh to see its latest status.';
@@ -39,21 +43,19 @@ function recordsBlocked(stream: StreamDescription | undefined): string | undefin
 }
 
 function changingEncryption(stream: StreamDescription): string | undefined {
-  const status = stream.DeliveryStreamEncryptionConfiguration?.Status;
-  return status === 'ENABLING' || status === 'DISABLING'
-    ? `Encryption is ${status}. Refresh to see the latest state.`
+  const encryption = stream.DeliveryStreamEncryptionConfiguration;
+  return readStreamEncryption(encryption).changing
+    ? `Encryption is ${encryption?.Status ?? ''}. Refresh to see the latest state.`
     : undefined;
 }
 
-function startBlocked(stream: StreamDescription | undefined): string | undefined {
-  if (stream === undefined) return NOT_LOADED;
+function startBlocked(stream: StreamDescription): string | undefined {
   if (!canStartEncryption(stream))
     return 'Only a stream with Direct PUT as its source can enable or change encryption.';
   return changingEncryption(stream);
 }
 
-function stopBlocked(stream: StreamDescription | undefined): string | undefined {
-  if (stream === undefined) return NOT_LOADED;
+function stopBlocked(stream: StreamDescription): string | undefined {
   return canStopEncryption(stream) ? undefined : (changingEncryption(stream) ?? 'Stream encryption is not enabled.');
 }
 
@@ -74,7 +76,14 @@ export function StreamActions(props: StreamActionsProps) {
   return <ActionsOfStream key={JSON.stringify([props.connection.engineOrigin, props.name])} {...props} />;
 }
 
-function ActionsOfStream({ connection, name, stream, onAccepted, onDeletionRequested }: StreamActionsProps) {
+function ActionsOfStream({
+  connection,
+  name,
+  stream,
+  missing = false,
+  onAccepted,
+  onDeletionRequested,
+}: StreamActionsProps) {
   const flash = usePageFlash();
   const single = usePutRecord(connection, name);
   const batch = usePutRecordBatch(connection, name);
@@ -108,12 +117,13 @@ function ActionsOfStream({ connection, name, stream, onAccepted, onDeletionReque
   const failures = { PutRecord: single.failure, PutRecordBatch: batch.failure };
   const allowed = stream === undefined ? [] : recordOperations(stream);
   const operations = allowed.filter((operation) => unavailableReason(failures[operation]) === undefined);
-  const noRecords = recordsBlocked(stream);
+  const noStream = missing ? STREAM_MISSING : NOT_LOADED;
+  const noRecords = stream === undefined ? noStream : recordsBlocked(stream);
   const recordsReason =
     noRecords ??
     (operations.length > 0 ? undefined : allowed.map((operation) => unavailableReason(failures[operation])).join('. '));
-  const startReason = startBlocked(stream) ?? awaited;
-  const stopReason = stopBlocked(stream) ?? awaited;
+  const startReason = (stream === undefined ? noStream : startBlocked(stream)) ?? awaited;
+  const stopReason = (stream === undefined ? noStream : stopBlocked(stream)) ?? awaited;
   const encrypted = stream !== undefined && canStopEncryption(stream);
   const deleteUnavailable = unavailableReason(deletion.failure);
 
@@ -146,48 +156,50 @@ function ActionsOfStream({ connection, name, stream, onAccepted, onDeletionReque
 
   return (
     <>
-      <SpaceBetween direction="horizontal" size="xs">
-        <Button
-          {...withReason(recordsReason)}
-          onClick={() => {
-            clearRefusal(single);
-            clearRefusal(batch);
-            setOpen({ kind: 'records' });
-          }}
-        >
-          Send test records
-        </Button>
-        <ButtonDropdown
-          items={[
-            {
-              id: 'start',
-              text: encrypted ? 'Change encryption key' : 'Enable encryption',
-              ...withReason(startReason ?? unavailableReason(start.failure)),
-            },
-            { id: 'stop', text: 'Stop encryption', ...withReason(stopReason ?? unavailableReason(stop.failure)) },
-          ]}
-          onItemClick={({ detail }) => {
-            if (detail.id === 'start') {
-              clearRefusal(start);
-              setOpen({ kind: 'start' });
-            } else if (stream !== undefined) {
-              clearRefusal(stop);
-              setOpen({ kind: 'stop', stream });
-            }
-          }}
-        >
-          Stream encryption
-        </ButtonDropdown>
-        <Button
-          {...withReason(stream === undefined ? NOT_LOADED : deleteUnavailable)}
-          onClick={() => {
-            clearRefusal(deletion);
-            setOpen({ kind: 'delete' });
-          }}
-        >
-          Delete
-        </Button>
-      </SpaceBetween>
+      {!missing && (
+        <SpaceBetween direction="horizontal" size="xs">
+          <Button
+            {...withReason(recordsReason)}
+            onClick={() => {
+              clearRefusal(single);
+              clearRefusal(batch);
+              setOpen({ kind: 'records' });
+            }}
+          >
+            Send test records
+          </Button>
+          <ButtonDropdown
+            items={[
+              {
+                id: 'start',
+                text: encrypted ? 'Change encryption key' : 'Enable encryption',
+                ...withReason(startReason ?? unavailableReason(start.failure)),
+              },
+              { id: 'stop', text: 'Stop encryption', ...withReason(stopReason ?? unavailableReason(stop.failure)) },
+            ]}
+            onItemClick={({ detail }) => {
+              if (detail.id === 'start') {
+                clearRefusal(start);
+                setOpen({ kind: 'start' });
+              } else if (stream !== undefined) {
+                clearRefusal(stop);
+                setOpen({ kind: 'stop', stream });
+              }
+            }}
+          >
+            Stream encryption
+          </ButtonDropdown>
+          <Button
+            {...withReason(stream === undefined ? noStream : deleteUnavailable)}
+            onClick={() => {
+              clearRefusal(deletion);
+              setOpen({ kind: 'delete' });
+            }}
+          >
+            Delete
+          </Button>
+        </SpaceBetween>
+      )}
       {open?.kind === 'records' && (
         <RecordsDialog
           name={name}
@@ -251,7 +263,7 @@ function ActionsOfStream({ connection, name, stream, onAccepted, onDeletionReque
           deletion.failure !== undefined && deleteUnavailable !== undefined ? (
             <WriteFailure failure={deletion.failure} />
           ) : stream === undefined ? (
-            NOT_LOADED
+            noStream
           ) : undefined
         }
         feedback={

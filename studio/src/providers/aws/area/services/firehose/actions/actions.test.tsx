@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { CheckResult } from '../../../../../../lib/engine/engine-client';
 import { present } from '../../../../../../test/home-test-kit';
 import { AreaRootContext } from '../../../area-root';
 import { AreaFlash } from '../../../components/area-flash';
@@ -134,10 +135,17 @@ const description = (name: string, members: object = {}) => ({
   },
 });
 
-/** The stream's page as the actions meet it: they go only when a fresh description says the stream is missing. */
-function StreamPage({ name }: { name: string }) {
+interface PageOptions {
+  /** The page takes the actions and the tags away once the stream is missing, instead of telling them so. */
+  dropsSlots?: boolean;
+}
+
+/** The stream's page as the actions meet it. A fresh description alone says that the stream is missing. */
+function StreamPage({ name, dropsSlots = false }: PageOptions & { name: string }) {
   const flash = usePageFlash();
-  const connection = { result: undefined, engineOrigin: endpoint };
+  const [target, setTarget] = useState('local');
+  const result = { kind: 'connected', checkedAt: 1, target } as CheckResult;
+  const connection = { result, engineOrigin: endpoint };
   const { value, failure, refresh } = useStream(connection, name);
   const [refreshes, setRefreshes] = useState(0);
   const [accepted, setAccepted] = useState(0);
@@ -149,10 +157,11 @@ function StreamPage({ name }: { name: string }) {
     };
   }, []);
   const stream = value?.found ? value.stream : undefined;
-  const slot = { connection, name, stream, refreshes, onAccepted: () => setAccepted((count) => count + 1) };
+  const missing = value?.found === false;
+  const slot = { connection, name, stream, missing, refreshes, onAccepted: () => setAccepted((count) => count + 1) };
   const encrypted = stream?.DeliveryStreamEncryptionConfiguration;
   return (
-    <>
+    <div data-page>
       <button
         onClick={() => {
           refresh();
@@ -161,13 +170,14 @@ function StreamPage({ name }: { name: string }) {
       >
         Refresh page
       </button>
+      <button onClick={() => setTarget('second')}>Switch target</button>
       <output aria-label="Accepted">{accepted}</output>
       <output aria-label="Detail">
         {failure !== undefined && 'Failed'}
-        {value?.found === false && 'Missing'}
+        {missing && 'Missing'}
         {stream && `${name} ${String(stream.VersionId)} ${encrypted?.Status ?? ''}`.trim()}
       </output>
-      {value?.found !== false && (
+      {!(missing && dropsSlots) && (
         <>
           <StreamActions
             {...slot}
@@ -178,11 +188,11 @@ function StreamPage({ name }: { name: string }) {
           <StreamTags {...slot} />
         </>
       )}
-    </>
+    </div>
   );
 }
 
-function Frame() {
+function Frame(options: PageOptions) {
   const { pathname } = useLocation();
   const root = useRef<HTMLDivElement>(null);
   const [visit, setVisit] = useState({ pathname, count: 0 });
@@ -195,15 +205,19 @@ function Frame() {
           {flash.shown && <AreaFlash result={flash.shown} onDismiss={flash.dismiss} onAnnounce={flash.announce} />}
         </div>
         <PageFlashContext value={flash.pageFlash}>
-          {pathname === LIST_PATH ? <h1>The list</h1> : <StreamPage key={pathname} name={pathname.slice(1)} />}
+          {pathname === LIST_PATH ? (
+            <h1>The list</h1>
+          ) : (
+            <StreamPage key={pathname} name={pathname.slice(1)} {...options} />
+          )}
         </PageFlashContext>
       </div>
     </AreaRootContext>
   );
 }
 
-function open(name = 'orders') {
-  const router = createMemoryRouter([{ path: '*', element: <Frame /> }], { initialEntries: [`/${name}`] });
+function open(options: PageOptions = {}) {
+  const router = createMemoryRouter([{ path: '*', element: <Frame {...options} /> }], { initialEntries: ['/orders'] });
   const visited: string[] = [];
   router.subscribe(({ location }) => {
     if (visited.at(-1) !== location.pathname) visited.push(location.pathname);
@@ -217,8 +231,8 @@ function open(name = 'orders') {
 }
 
 /** Open the page of `orders` with this description. */
-async function openStream(members: object = {}) {
-  const page = open();
+async function openStream(members: object = {}, options: PageOptions = {}) {
+  const page = open(options);
   await (await request(DESCRIBE)).answer(description('orders', members));
   await waitFor(() => expect(detail()).toContain('orders 1'));
   return page;
@@ -258,8 +272,9 @@ async function chooseEncryption(id: 'start' | 'stop') {
   await opened();
 }
 const openRecords = () => openFrom('Send test records');
-const chooseRadio = (value: string) =>
-  act(() => present(wrapper().findRadioGroup(), 'choice').findInputByValue(value)?.click());
+const radio = (value: string) =>
+  present(present(wrapper().findRadioGroup(), 'choice').findInputByValue(value), `choice ${value}`);
+const chooseRadio = (value: string) => act(() => radio(value).click());
 
 /** The bytes sent for each record, as text. */
 const recordText = (record: unknown) =>
@@ -287,6 +302,16 @@ async function showTags(answer: object = tags()) {
   await (await request(LIST_TAGS)).answer(answer);
 }
 const selectTag = (key: string) => fireEvent.click(screen.getByRole('checkbox', { name: `Select tag ${key}` }));
+
+/** Neither the actions nor the tags are on the page. An open dialog is no part of it. */
+function expectNothingOffered() {
+  const inPage = within(present(document.querySelector<HTMLElement>('[data-page]'), 'page'));
+  expect(inPage.getAllByRole('button', { hidden: true }).map((each) => each.textContent)).toEqual([
+    'Refresh page',
+    'Switch target',
+  ]);
+  expect(inPage.queryByRole('table', { hidden: true })).toBeNull();
+}
 
 describe('test records', () => {
   it('sends one record exactly as entered and shows its ID and the returned encryption', async () => {
@@ -317,11 +342,12 @@ describe('test records', () => {
     pageButton('Send test records').focus();
     await openRecords();
     await waitFor(() => expect(input('Record')).toHaveFocus());
-    const batch = within(dialog()).getByRole('radio', { name: /^Batch/ });
-    batch.focus();
-    fireEvent.click(batch);
+    act(() => radio(PUT_BATCH).focus());
+    chooseRadio(PUT_BATCH);
+    expect(radio(PUT_BATCH).getElement()).toBeChecked();
+    expect(screen.getByRole('radio', { name: /^Batch/ })).toBe(radio(PUT_BATCH).getElement());
     expect(input('Record 1')).toBeVisible();
-    expect(batch).toHaveFocus();
+    expect(radio(PUT_BATCH).getElement()).toHaveFocus();
     press('Cancel');
     await closed();
     expect(pageButton('Send test records')).toHaveFocus();
@@ -959,25 +985,35 @@ describe('deletion', () => {
     expect(requests(DELETE)).toHaveLength(0);
   });
 
-  it('leads to the list once when the detail disappears before the answer', async () => {
-    const page = await openStream();
-    await openFrom('Delete');
-    enter(field, 'orders');
-    press('Delete');
-    const deletion = await request(DELETE);
-    refreshPage();
-    await (await request(DESCRIBE, 2)).answer(MISSING, 400);
-    await waitFor(() => expect(detail()).toBe('Missing'));
-    expect(page.visited).toEqual([]);
-    await deletion.answer({});
-    expect(await screen.findByRole('heading', { name: 'The list' })).toBeVisible();
-    expect(page.visited).toEqual([LIST_PATH]);
-  });
+  it.each([
+    ['stay', false],
+    ['go', true],
+  ])(
+    'leads to the list once when the detail disappears before the answer and the actions %s',
+    async (_, dropsSlots) => {
+      const page = await openStream({}, { dropsSlots });
+      await openFrom('Delete');
+      enter(field, 'orders');
+      press('Delete');
+      const deletion = await request(DELETE);
+      refreshPage();
+      await (await request(DESCRIBE, 2)).answer(MISSING, 400);
+      await waitFor(() => expect(detail()).toBe('Missing'));
+      expect(page.visited).toEqual([]);
+      await deletion.answer({});
+      expect(await screen.findByRole('heading', { name: 'The list' })).toBeVisible();
+      expect(page.visited).toEqual([LIST_PATH]);
+    },
+  );
 });
 
 interface ActionCase {
   operation: string;
   members?: object;
+  /** What the emulator answers when it accepts the request. */
+  accepted?: object;
+  /** What the page then shows, and where: in its flash, or in the dialog, which stays. */
+  outcome: { flash: string } | { dialog: string[][] } | { list: string };
   /** Opens the dialog, fills it and gives the name of its button. */
   fill: () => Promise<string>;
   /** Whether the page still offers the action. */
@@ -987,6 +1023,8 @@ interface ActionCase {
 const ACTIONS: ActionCase[] = [
   {
     operation: PUT,
+    accepted: { RecordId: 'id-1' },
+    outcome: { dialog: [['1', 'id-1', '-']] },
     fill: async () => {
       await openRecords();
       enter('Record', 'x');
@@ -996,6 +1034,8 @@ const ACTIONS: ActionCase[] = [
   },
   {
     operation: PUT_BATCH,
+    accepted: { FailedPutCount: 1, RequestResponses: [{ ErrorCode: 'InternalFailure', ErrorMessage: 'No.' }] },
+    outcome: { dialog: [['1', '-', 'InternalFailure: No.']] },
     members: processing(delimiter(String.raw`\n`)),
     fill: async () => {
       await openRecords();
@@ -1005,6 +1045,7 @@ const ACTIONS: ActionCase[] = [
   },
   {
     operation: START,
+    outcome: { flash: 'Encryption change requested for orders.' },
     fill: async () => {
       await chooseEncryption('start');
       chooseRadio('AWS_OWNED_CMK');
@@ -1014,6 +1055,7 @@ const ACTIONS: ActionCase[] = [
   },
   {
     operation: STOP,
+    outcome: { flash: 'Encryption change requested for orders.' },
     members: encryption('ENABLED'),
     fill: async () => {
       await chooseEncryption('stop');
@@ -1023,6 +1065,7 @@ const ACTIONS: ActionCase[] = [
   },
   {
     operation: DELETE,
+    outcome: { list: 'Deleting orders' },
     fill: async () => {
       await openFrom('Delete');
       enter('Delivery stream name', 'orders');
@@ -1032,6 +1075,7 @@ const ACTIONS: ActionCase[] = [
   },
   {
     operation: TAG,
+    outcome: { flash: 'Tags saved for orders.' },
     fill: async () => {
       await openFrom('Edit tags');
       enter('Value of a', 'new');
@@ -1041,6 +1085,7 @@ const ACTIONS: ActionCase[] = [
   },
   {
     operation: UNTAG,
+    outcome: { flash: 'Tags removed from orders.' },
     fill: async () => {
       if (screen.getByRole<HTMLInputElement>('checkbox', { name: 'Select tag a' }).checked === false) selectTag('a');
       await openFrom('Remove tags');
@@ -1050,7 +1095,7 @@ const ACTIONS: ActionCase[] = [
   },
 ];
 
-describe.each(ACTIONS)('$operation', ({ operation, members, fill, offered }) => {
+describe.each(ACTIONS)('$operation', ({ operation, members, accepted = {}, outcome, fill, offered }) => {
   async function openAction() {
     const page = await openStream(members);
     await showTags();
@@ -1118,11 +1163,137 @@ describe.each(ACTIONS)('$operation', ({ operation, members, fill, offered }) => 
     const others = requests(DESCRIBE).length;
     await (await request(DESCRIBE, others)).answer(description('other'));
     await waitFor(() => expect(detail()).toBe('other 1'));
-    await attempt.answer(operation === PUT ? { RecordId: 'late' } : {});
+    await attempt.answer(accepted);
     expect(wrapper().findModal()).toBeNull();
     expect(flashText()).toBe('');
     expect(acceptances()).toBe('0');
     expect(page.visited).toEqual(['/other']);
     expect(detail()).toBe('other 1');
+  });
+
+  /** Submit, and let the read that says the stream is missing come before the answer. */
+  async function submitThenMiss() {
+    const page = await openAction();
+    const submit = await fill();
+    press(submit);
+    const attempt = await request(operation);
+    refreshPage();
+    await (await request(DESCRIBE, 2)).answer(MISSING, 400);
+    await waitFor(() => expect(detail()).toBe('Missing'));
+    expectNothingOffered();
+    return { page, submit, attempt };
+  }
+
+  it('shows how it was accepted when the stream is missing by then', async () => {
+    const { page, submit, attempt } = await submitThenMiss();
+    await attempt.answer(accepted);
+    if ('list' in outcome) {
+      expect(await screen.findByRole('heading', { name: 'The list' })).toBeVisible();
+      expect(page.visited).toEqual([LIST_PATH]);
+      expect(flashText()).toContain(outcome.list);
+      return;
+    }
+    if ('dialog' in outcome) {
+      await waitFor(() => expect(tableRows('Record results')).toEqual(outcome.dialog));
+      expect(isDisabled(button(new RegExp(`^${submit}`), dialog()))).toBe(true);
+      press(submit);
+      fireEvent.click(button('Close', dialog()));
+      await closed();
+      expect(flashText()).toBe('');
+    } else {
+      await closed();
+      expect(flashText()).toContain(outcome.flash);
+    }
+    expect(acceptances()).toBe(operation === START || operation === STOP ? '1' : '0');
+    expect(requests(operation)).toHaveLength(1);
+    expect(page.visited).toEqual([]);
+    expectNothingOffered();
+  });
+
+  it('shows why it was refused when the stream is missing by then, and sends nothing more', async () => {
+    const { submit, attempt } = await submitThenMiss();
+    await attempt.answer(refusal('InvalidArgumentException', 'Not now.'), 400);
+    await waitFor(() => expect(dialog()).toHaveTextContent('Not now.'));
+    expect(isDisabled(button(new RegExp(`^${submit}`), dialog()))).toBe(true);
+    press(submit);
+    press('Cancel');
+    await closed();
+    expect(requests(operation)).toHaveLength(1);
+    expect(flashText()).toBe('');
+    expectNothingOffered();
+  });
+
+  it('sends nothing from a dialog that was open when the stream went missing', async () => {
+    await openAction();
+    const submit = await fill();
+    refreshPage();
+    await (await request(DESCRIBE, 2)).answer(MISSING, 400);
+    await waitFor(() => expect(detail()).toBe('Missing'));
+    expect(isDisabled(button(new RegExp(`^${submit}`), dialog()))).toBe(true);
+    press(submit);
+    expect(requests(operation)).toHaveLength(0);
+  });
+
+  it('drops an answer that comes after a missing stream was left', async () => {
+    const { page, attempt } = await submitThenMiss();
+    await page.go('/other');
+    await (await request(DESCRIBE, 3)).answer(description('other'));
+    await waitFor(() => expect(detail()).toBe('other 1'));
+    await attempt.answer(accepted);
+    expect(wrapper().findModal()).toBeNull();
+    expect(flashText()).toBe('');
+    expect(acceptances()).toBe('0');
+    expect(page.visited).toEqual(['/other']);
+  });
+
+  it('drops an answer that comes after a missing stream was left for another target', async () => {
+    const { page, attempt } = await submitThenMiss();
+    fireEvent.click(button('Switch target'));
+    await (await request(DESCRIBE, 3)).answer(MISSING, 400);
+    await waitFor(() => expect(detail()).toBe('Missing'));
+    await attempt.answer(accepted);
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(flashText()).toBe('');
+    expect(acceptances()).toBe('0');
+    expect(page.visited).toEqual([]);
+    expect(requests(operation)).toHaveLength(1);
+  });
+});
+
+describe('a missing stream', () => {
+  it('offers no action and no tags from the first read on', async () => {
+    open();
+    await (await request(LIST_TAGS)).answer(tags());
+    await (await request(DESCRIBE)).answer(MISSING, 400);
+    await waitFor(() => expect(detail()).toBe('Missing'));
+    expectNothingOffered();
+    expect(wrapper().findModal()).toBeNull();
+  });
+
+  it('offers both again once the stream is back, with its tags read afresh from the first page', async () => {
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(348);
+    await openStream();
+    await showTags(tags(TAGS, true));
+    await waitFor(() => expect(tagRows()).toHaveLength(3));
+    fireEvent.click(button('Next page'));
+    await (await request(LIST_TAGS, 2)).answer(tags([{ Key: 'd', Value: '4' }]));
+    await waitFor(() => expect(tagRows()).toHaveLength(1));
+    selectTag('d');
+    refreshPage();
+    await (await request(LIST_TAGS, 3)).answer(tags([{ Key: 'd', Value: '4' }]));
+    await (await request(DESCRIBE, 2)).answer(MISSING, 400);
+    await waitFor(() => expect(detail()).toBe('Missing'));
+    expectNothingOffered();
+
+    refreshPage();
+    await (await request(DESCRIBE, 3)).answer(description('orders'));
+    await waitFor(() => expect(detail()).toBe('orders 1'));
+    expect(screen.queryByRole('checkbox', { name: 'Select tag d' })).toBeNull();
+    const again = await request(LIST_TAGS, 4);
+    expect(again.body).toEqual({ DeliveryStreamName: 'orders', Limit: 10 });
+    await again.answer(tags([{ Key: 'd', Value: 'new' }]));
+    await waitFor(() => expect(tableRows('Tags').map((cells) => cells.at(-1))).toEqual(['dnew']));
+    expect(isDisabled(pageButton('Remove tags'))).toBe(true);
+    expect(isDisabled(pageButton('Send test records'))).toBe(false);
   });
 });
