@@ -25,7 +25,7 @@ for (const kind of ['register', 'register-tags', 'register-refused']) {
 }
 test('studio.eks-request-deregister', async ({ ctx, studio }) => {
   const w = await setup(ctx, studio);
-  await w.register({});
+  await w.register({ source: w.name });
   await w.call('deregisterCluster', w.name);
   await w.gone();
 });
@@ -54,7 +54,7 @@ for (const kind of ['tags', 'connector-tags', 'put', 'remove', 'connector-put', 
     const w = await setup(ctx, studio);
     const connector = kind.startsWith('connector-');
     const tags: Record<string, string> = { origin: w.name, blank: '', keep: 'yes' };
-    if (!connector) tags['aws:local'] = 'old';
+    if (!connector && kind !== 'remove') tags['aws:local'] = 'old';
     const c = connector ? await w.register(tags) : await w.seed({ ...(await w.base()).input, tags });
     const resourceArn = c.arn!;
     const read = async () => (await w.eks.listTagsForResource({ resourceArn })).tags;

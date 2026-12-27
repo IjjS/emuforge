@@ -81,7 +81,7 @@ test('studio.eks-change-version', async ({ ctx, page }) => {
   await ui.button('Change version', ui.modal);
   await ui.accepted('requested for ' + clusterName);
   const updateId = (await w.eks.listUpdates({ name: clusterName })).updateIds![0];
-  const detail = ui.main.getByRole('group', { name: 'Update ' + updateId });
+  const detail = ui.main.getByRole('group', { name: 'Update ' + updateId, exact: true });
   await expect(detail).toContainText(updateId);
   const update = await w.success(updateId);
   expect((await w.active()).version).toBe(next);
