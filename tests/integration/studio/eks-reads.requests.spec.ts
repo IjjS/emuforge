@@ -1,14 +1,29 @@
 import { VersionStatus } from '@aws-sdk/client-eks';
 import { expect, test, ownEmulatorStudio } from './support/request-check';
+import { observedPage } from './services/eks/observed';
 import { detail, setup, pages, type Fixture } from './services/eks/requests';
+
+// Use the observed response token for both the next wire assertion and the direct
+// comparison. A flattened list alone cannot show whether page boundaries survived.
+async function checkedPages(
+  service: 'eks' | 'ec2' | 'outposts',
+  read: (token?: string) => Promise<any>,
+  direct: (token?: string) => Promise<unknown[] | undefined>,
+) {
+  return pages(async (token) => {
+    const page = await observedPage(service, () => read(token));
+    expect(page.items).toEqual((await direct(token)) ?? []);
+    return page;
+  });
+}
 
 async function listing(w: Fixture, kind: 'clusters' | 'updates' | 'insights') {
   const { name, api, e, s, eks } = w;
 
   const suffix = kind === 'clusters' ? '/clusters' : '/clusters/' + name + '/' + kind;
   const small = kind === 'clusters' ? 4 : 2;
-  const direct = await pages(async (nextToken) => {
-    const input = { nextToken, maxResults: 25 };
+  const readDirect = async (nextToken?: string, maxResults = 25) => {
+    const input = { nextToken, maxResults };
     if (kind === 'clusters') {
       const page = await eks.listClusters({ ...input, include: ['all'] });
       return { items: page.clusters, next: page.nextToken };
@@ -19,30 +34,39 @@ async function listing(w: Fixture, kind: 'clusters' | 'updates' | 'insights') {
     }
     const page = await eks.listInsights({ ...input, clusterName: name });
     return { items: page.insights, next: page.nextToken };
-  });
+  };
+  const direct = await pages(readDirect);
   expect(direct.length).toBeGreaterThan(small);
   for (const size of [undefined, small]) {
     let count = 0;
-    const result = await pages(async (token) => {
-      const start = w.observed.mark();
-      const args = size === undefined ? [] : [size];
-      const page =
-        kind === 'clusters'
-          ? await api.listClusters(e, token, s, ...args)
-          : kind === 'updates'
-            ? await api.listUpdates(e, name, token, s, ...args)
-            : await api.listInsights(e, name, token, s, ...args);
-      const input = { maxResults: size ?? 25, nextToken: token };
-      w.observed.rest(
-        start,
-        kind === 'insights'
-          ? { method: 'POST', path: suffix, body: input }
-          : { method: 'GET', path: suffix, query: { ...input, ...(kind === 'clusters' ? { include: ['all'] } : {}) } },
-      );
-      if (count++ === 0 && size) expect(page.next).toBeTruthy();
-      expect(page.items.length).toBeLessThanOrEqual(size ?? 25);
-      return page;
-    });
+    const result = await checkedPages(
+      'eks',
+      async (token) => {
+        const start = w.observed.mark();
+        const args = size === undefined ? [] : [size];
+        const page =
+          kind === 'clusters'
+            ? await api.listClusters(e, token, s, ...args)
+            : kind === 'updates'
+              ? await api.listUpdates(e, name, token, s, ...args)
+              : await api.listInsights(e, name, token, s, ...args);
+        const input = { maxResults: size ?? 25, nextToken: token };
+        w.observed.rest(
+          start,
+          kind === 'insights'
+            ? { method: 'POST', path: suffix, body: input }
+            : {
+                method: 'GET',
+                path: suffix,
+                query: { ...input, ...(kind === 'clusters' ? { include: ['all'] } : {}) },
+              },
+        );
+        if (count++ === 0 && size) expect(page.next).toBeTruthy();
+        expect(page.items.length).toBeLessThanOrEqual(size ?? 25);
+        return page;
+      },
+      async (token) => (await readDirect(token, size)).items,
+    );
     expect(result).toEqual(direct);
     if (size) expect(count).toBeGreaterThan(1);
   }
@@ -141,7 +165,11 @@ for (const kind of ['supported', 'default', 'selected']) {
         const result = await w.eks.describeClusterVersions({ ...filter, nextToken });
         return { items: result.clusterVersions, next: result.nextToken };
       });
-      const rows = await pages((token) => w.call('describeClusterVersions', selector, token));
+      const rows = await checkedPages(
+        'eks',
+        (token) => w.call('describeClusterVersions', selector, token),
+        async (nextToken) => (await w.eks.describeClusterVersions({ ...filter, nextToken })).clusterVersions,
+      );
       expect(rows).toEqual(direct);
       if (kind !== 'supported') {
         expect(rows).toHaveLength(1);
@@ -197,8 +225,16 @@ test('studio.eks-request-vpcs', async ({ ctx, studio }) => {
   const w = await setup(ctx, studio);
   const { VpcId, label } = await w.network();
   const direct = (await w.ec2.describeVpcs({ VpcIds: [VpcId] })).Vpcs![0];
-  const rows = await pages((token) =>
-    w.observed.ec2('DescribeVpcs', token, [], () => w.api.listVpcChoices(w.e, token, w.s)),
+  const rows = await checkedPages(
+    'ec2',
+    (token) => w.observed.ec2('DescribeVpcs', token, [], () => w.api.listVpcChoices(w.e, token, w.s)),
+    async (NextToken) =>
+      (await w.ec2.describeVpcs({ MaxResults: 50, NextToken })).Vpcs?.map((v) => ({
+        id: v.VpcId,
+        name: v.Tags?.find((t) => t.Key === 'Name')?.Value || undefined,
+        cidr: v.CidrBlock,
+        isDefault: v.IsDefault === true,
+      })),
   );
   expect(rows.find((r) => r.id === VpcId)).toEqual({
     id: VpcId,
@@ -213,10 +249,23 @@ test('studio.eks-request-subnets', async ({ ctx, studio }) => {
   const { VpcId, subnetIds, label } = await w.network();
   await w.network('other');
   const direct = (await w.ec2.describeSubnets({ SubnetIds: subnetIds })).Subnets!;
-  const rows = await pages((token) =>
-    w.observed.ec2('DescribeSubnets', token, [['vpc-id', VpcId]], () =>
-      w.api.listSubnetChoices(w.e, token, w.s, VpcId),
-    ),
+  const rows = await checkedPages(
+    'ec2',
+    (token) =>
+      w.observed.ec2('DescribeSubnets', token, [['vpc-id', VpcId]], () =>
+        w.api.listSubnetChoices(w.e, token, w.s, VpcId),
+      ),
+    async (NextToken) =>
+      (
+        await w.ec2.describeSubnets({ MaxResults: 50, NextToken, Filters: [{ Name: 'vpc-id', Values: [VpcId] }] })
+      ).Subnets?.map((s) => ({
+        id: s.SubnetId,
+        name: s.Tags?.find((t) => t.Key === 'Name')?.Value || undefined,
+        cidr: s.CidrBlock,
+        zone: s.AvailabilityZone,
+        vpcId: s.VpcId,
+        availableIpAddressCount: s.AvailableIpAddressCount,
+      })),
   );
   expect(rows.map((r) => r.id).sort()).toEqual(subnetIds.sort());
   for (const subnet of direct)
@@ -236,18 +285,31 @@ for (const text of [undefined, 'front']) {
     await w.group(VpcId, 'other');
     await w.group((await w.network('other')).VpcId, 'frontend');
     const source = w.api.securityGroupChoices(w.e, VpcId);
-    const rows = await pages((token) =>
-      w.observed.ec2(
-        'DescribeSecurityGroups',
-        token,
-        text
-          ? [
-              ['vpc-id', VpcId],
-              ['group-name', '*' + text + '*'],
-            ]
-          : [['vpc-id', VpcId]],
-        () => source.read(w.e, text, token, w.s),
-      ),
+    const rows = await checkedPages(
+      'ec2',
+      (token) =>
+        w.observed.ec2(
+          'DescribeSecurityGroups',
+          token,
+          text
+            ? [
+                ['vpc-id', VpcId],
+                ['group-name', '*' + text + '*'],
+              ]
+            : [['vpc-id', VpcId]],
+          () => source.read(w.e, text, token, w.s),
+        ),
+      async (NextToken) => {
+        const Filters = [{ Name: 'vpc-id', Values: [VpcId] }];
+        if (text) Filters.push({ Name: 'group-name', Values: ['*' + text + '*'] });
+        const page = await w.ec2.describeSecurityGroups({ MaxResults: 50, NextToken, Filters });
+        return page.SecurityGroups?.map((g) => ({
+          id: g.GroupId,
+          vpcId: g.VpcId,
+          name: g.GroupName,
+          description: g.Description,
+        }));
+      },
     );
     const groups = (await w.ec2.describeSecurityGroups({ Filters: [{ Name: 'vpc-id', Values: [VpcId] }] }))
       .SecurityGroups!;
@@ -282,7 +344,17 @@ test('studio.eks-request-outposts', async ({ ctx }) => {
   const { studio, emulatorPort } = await ownEmulatorStudio(ctx);
   const w = await setup(ctx, studio, emulatorPort);
   const o = await w.outpost();
-  const rows = await pages((token) => w.call('listOutposts', token));
+  const rows = await checkedPages(
+    'outposts',
+    (token) => w.call('listOutposts', token),
+    async (NextToken) =>
+      (await w.outposts.listOutposts({ MaxResults: 50, NextToken })).Outposts?.map((o) => ({
+        arn: o.OutpostArn,
+        name: o.Name,
+        zone: o.AvailabilityZone,
+        lifecycle: o.LifeCycleStatus,
+      })),
+  );
   expect(rows).toContainEqual({
     arn: o.OutpostArn,
     name: o.Name,
@@ -294,28 +366,27 @@ test('studio.eks-request-outposts', async ({ ctx }) => {
 for (const text of [undefined, 'large']) {
   test(text ? 'studio.eks-request-type-search' : 'studio.eks-request-types', async ({ ctx, studio }) => {
     const w = await setup(ctx, studio);
-    const direct = await pages(async (NextToken) => {
-      const page = await w.ec2.describeInstanceTypes({
-        MaxResults: 50,
-        NextToken,
-        Filters: text ? [{ Name: 'instance-type', Values: ['*' + text + '*'] }] : undefined,
-      });
-      return { items: page.InstanceTypes, next: page.NextToken };
-    });
-    const rows = await pages((token) =>
-      w.observed.ec2('DescribeInstanceTypes', token, text ? [['instance-type', '*' + text + '*']] : [], () =>
-        w.api.listInstanceTypeChoices(w.e, text, token, w.s),
-      ),
+    const rows = await checkedPages(
+      'ec2',
+      (token) =>
+        w.observed.ec2('DescribeInstanceTypes', token, text ? [['instance-type', '*' + text + '*']] : [], () =>
+          w.api.listInstanceTypeChoices(w.e, text, token, w.s),
+        ),
+      async (NextToken) => {
+        const page = await w.ec2.describeInstanceTypes({
+          MaxResults: 50,
+          NextToken,
+          Filters: text ? [{ Name: 'instance-type', Values: ['*' + text + '*'] }] : undefined,
+        });
+        return page.InstanceTypes?.map((t) => ({
+          type: t.InstanceType,
+          vcpus: t.VCpuInfo?.DefaultVCpus,
+          memoryMiB: t.MemoryInfo?.SizeInMiB,
+          architectures: t.ProcessorInfo?.SupportedArchitectures ?? [],
+        }));
+      },
     );
     expect(rows.length).toBeGreaterThan(0);
-    expect(rows).toEqual(
-      direct.map((t) => ({
-        type: t.InstanceType,
-        vcpus: t.VCpuInfo?.DefaultVCpus,
-        memoryMiB: t.MemoryInfo?.SizeInMiB,
-        architectures: t.ProcessorInfo?.SupportedArchitectures ?? [],
-      })),
-    );
   });
 }
 

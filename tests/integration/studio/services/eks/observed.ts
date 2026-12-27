@@ -80,7 +80,7 @@ export function observe(ctx: Ctx, studio: StudioCode) {
       .map((b, i) => ({ ...b, method: studio.requests[start + i].method }))
       .filter((b) => b.path !== '/__emuforge/session');
   }
-  function rest(start: number, want: Expected) {
+  function rest(start: number, want: Expected, operation?: string) {
     const records = calls(start);
     expect(records.length).toBe(1);
     const r = records[0];
@@ -88,7 +88,19 @@ export function observe(ctx: Ctx, studio: StudioCode) {
     expect([r.method, path]).toEqual([want.method, want.path]);
     expect([...new URLSearchParams(query)].sort()).toEqual(params(want.query ?? {}));
     const body = r.text ? JSON.parse(r.text) : {};
-    delete body.clientRequestToken;
+    // Only these EKS input shapes mark the token as SDK-generated.
+    if (
+      operation &&
+      [
+        'createCluster',
+        'registerCluster',
+        'updateClusterConfig',
+        'updateClusterVersion',
+        'associateEncryptionConfig',
+        'cancelUpdate',
+      ].includes(operation)
+    )
+      delete body.clientRequestToken;
     expect(body).toEqual(want.body ?? {});
   }
   async function request(method: string, args: any[], send: () => Promise<any>) {
@@ -97,7 +109,7 @@ export function observe(ctx: Ctx, studio: StudioCode) {
     try {
       return await send();
     } finally {
-      rest(start, want);
+      rest(start, want, method);
     }
   }
   async function ec2(action: string, token: string | undefined, filters: Filters, send: () => Promise<any>) {
@@ -189,4 +201,35 @@ export function observe(ctx: Ctx, studio: StudioCode) {
     }
   }
   return { request, mark, rest, ec2, choices };
+}
+
+// Only list/catalogue responses are observed here. Preserve the response for Studio and
+// read the continuation from the wire independently of the page its adapter returns.
+export async function observedPage(service: 'eks' | 'ec2' | 'outposts', send: () => Promise<any>) {
+  const before = globalThis.fetch;
+  let received = 0;
+  let next: string | undefined;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await before(input, init);
+    if (new URL(response.url).pathname !== '/__emuforge/session') {
+      received++;
+      const copy = response.clone();
+      if (service === 'ec2') {
+        const xml = await copy.text();
+        next = /<nextToken>([^<]+)<\/nextToken>/i.exec(xml)?.[1];
+      } else {
+        const result = await copy.json();
+        next = result[service === 'eks' ? 'nextToken' : 'NextToken'] || undefined;
+      }
+    }
+    return response;
+  }) as typeof fetch;
+  try {
+    const page = await send();
+    expect(received).toBe(1);
+    expect('choices' in page ? page.nextToken : page.next).toBe(next);
+    return { items: page.items ?? page.choices, next };
+  } finally {
+    globalThis.fetch = before;
+  }
 }
