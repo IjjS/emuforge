@@ -684,6 +684,18 @@ describe.each(['HTTP', 'SPLUNK', 'SNOWFLAKE'] as const)('the settings %s shares'
     });
   });
 
+  it('stand under a heading of the destination, apart from the S3 location', () => {
+    open(family, HELD[kind]);
+    const title = `Delivery to ${{ HTTP: 'the HTTP endpoint', SPLUNK: 'Splunk', SNOWFLAKE: 'Snowflake' }[kind]}`;
+    const headings = screen.getAllByRole('heading', { level: 3 }).map((each) => each.textContent);
+    expect(headings[headings.indexOf('S3 location') + 1]).toBe(title);
+    const delivery = group(title);
+    expect(delivery).toContainElement(group('Buffering and retries - optional'));
+    expect(delivery).toContainElement(logging());
+    expect(delivery).not.toContainElement(s3());
+    expect(s3()).not.toContainElement(logging());
+  });
+
   it('hold the family to its own buffer', () => {
     const { submit } = open(family, HELD[kind]);
     const most = { HTTP: 64, SPLUNK: 5, SNOWFLAKE: 128 }[kind];
