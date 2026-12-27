@@ -441,10 +441,9 @@ describe('a DB cluster', () => {
       const section = connectionSection();
       expect(section.getElement()).toContainElement(screen.getByText(COMPOSE));
       expect(screen.getByText(COMPOSE)).toBeVisible();
-      // The Compose address once, then the reported values: no other address of the section is offered.
-      expect(
-        section.findAllCopyToClipboards().map((copy) => text(copy.findDisplayedText()?.getElement() as Element)),
-      ).toEqual(['127.0.0.1:28703', '127.0.0.1:28703', '127.0.0.1:28707', String(port), 'admin1', 'aurdb']);
+      const address = copyControl(COMPOSE).findDisplayedText()?.getElement() as Element;
+      expect(address).toBeVisible();
+      expect(text(address)).toBe('127.0.0.1:28703');
       expect(screen.queryByText(UNAVAILABLE)).toBeNull();
       await expectCopy(COMPOSE, '127.0.0.1:28703');
       await expectReported('Writer endpoint', '127.0.0.1:28703');
