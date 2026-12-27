@@ -134,6 +134,12 @@ export function engineEndpoint(enginePort: number): string {
 const UNCACHED_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD']);
 const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
+// The methods whose redirect Fetch refuses, by the kind of client. A client that sends each write once refuses the
+// redirect of its writes: S3's are `PUT`, those of a JSON service are `POST`.
+const NO_METHODS: ReadonlySet<string> = new Set();
+const S3_WRITES: ReadonlySet<string> = new Set(['PUT']);
+const JSON_WRITES: ReadonlySet<string> = new Set(['POST']);
+
 type HttpRequest = Parameters<FetchHttpHandler['handle']>[0];
 
 // Every request goes through the page's `fetch`, in every environment: the SDK would otherwise pick its Node handler
@@ -148,7 +154,7 @@ class EngineRequestHandler extends FetchHttpHandler {
   private readonly attemptSignals: WeakMap<object, AbortSignal>;
   recordJsonErrorMessages = false;
 
-  constructor(address: EngineAddress, rejectWriteRedirects: boolean) {
+  constructor(address: EngineAddress, rejectedRedirects: ReadonlySet<string>) {
     const attemptSignals = new WeakMap<object, AbortSignal>();
     super({
       requestInit: (request): RequestInit => {
@@ -159,7 +165,7 @@ class EngineRequestHandler extends FetchHttpHandler {
           ...(UNCACHED_METHODS.has(request.method) && { cache: 'no-store' }),
           ...(authorizedMutation && { redirect: 'manual' }),
           // Fetch follows redirects below the handler's destination guard and Smithy's retry policy.
-          ...(rejectWriteRedirects && request.method === 'PUT' && { redirect: 'error' }),
+          ...(rejectedRedirects.has(request.method) && { redirect: 'error' }),
         };
       },
       customFetch: async (input) => {
@@ -238,7 +244,7 @@ type FactorySetting = (typeof FACTORY_SETTINGS)[number];
 
 // Options every client shares. Each one that the SDK would otherwise resolve from the environment or a shared
 // config file, and that decides where a request goes or how it is authenticated, is set here.
-function commonConfig({ endpoint }: AwsClientOptions, rejectWriteRedirects = false) {
+function commonConfig({ endpoint }: AwsClientOptions, rejectedRedirects = NO_METHODS) {
   const checked = checkedEndpoint(endpoint);
   return {
     endpoint: checked.endpoint,
@@ -247,7 +253,7 @@ function commonConfig({ endpoint }: AwsClientOptions, rejectWriteRedirects = fal
     useDualstackEndpoint: false,
     useFipsEndpoint: false,
     credentials: PLACEHOLDER_CREDENTIAL,
-    requestHandler: new EngineRequestHandler(checked, rejectWriteRedirects),
+    requestHandler: new EngineRequestHandler(checked, rejectedRedirects),
   } satisfies Record<Exclude<FactorySetting, 'endpointProvider' | 'extensions'>, unknown>;
 }
 
@@ -333,7 +339,7 @@ function carrySession<C extends SdkClient>(client: C, session: EngineSession, si
 }
 
 export function createS3Client(options: AwsClientOptions & { singleAttempt?: boolean }): S3Client {
-  const config = commonConfig(options, options.singleAttempt);
+  const config = commonConfig(options, options.singleAttempt ? S3_WRITES : NO_METHODS);
   const client = new S3Client({
     ...config,
     forcePathStyle: true,
@@ -382,14 +388,17 @@ export type AwsClientSettings<A extends unknown[]> = Omit<ClientConfig<A>, Facto
  * R6.1, R6.2). `settings` are the service's own (SQS: `useQueueUrlAsEndpoint: false`); one that names a setting of the
  * factory is refused with `SettingRefusedError` and no client is made. Refuses an endpoint that is not the engine's
  * with `EndpointRefusedError`.
+ *
+ * `singleAttempt` is for a JSON service's writes that must reach the engine at most once: the SDK does not retry, a
+ * session refusal ends the request instead of renewing the session and sending again, and Fetch refuses a redirect.
  */
 export function createAwsClient<C extends SdkClient, A extends unknown[]>(
   ClientClass: new (...configuration: A) => C,
-  options: AwsClientOptions,
+  options: AwsClientOptions & { singleAttempt?: boolean },
   settings?: AwsClientSettings<A>,
 ): C {
-  const config = commonConfig(options);
-  const own: Record<string, unknown> = { ...settings };
+  const config = commonConfig(options, options.singleAttempt ? JSON_WRITES : NO_METHODS);
+  const own: Record<string, unknown> = { ...settings, ...(options.singleAttempt && { maxAttempts: 1 }) };
   const refused = FACTORY_SETTINGS.find((setting) => Object.hasOwn(own, setting));
   if (refused !== undefined) {
     throw new SettingRefusedError(refused);
@@ -399,5 +408,5 @@ export function createAwsClient<C extends SdkClient, A extends unknown[]>(
     .config;
   config.requestHandler.recordJsonErrorMessages = resolved?.serviceId === 'Lambda';
   if (resolved?.serviceId === 'IAM') stopIamQuotaRetries(resolved);
-  return carrySession(client, engineSession(config.endpoint));
+  return carrySession(client, engineSession(config.endpoint), options.singleAttempt);
 }
