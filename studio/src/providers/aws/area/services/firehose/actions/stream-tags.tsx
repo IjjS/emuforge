@@ -15,6 +15,7 @@ import type { StreamSlotProps } from '../pages/detail/detail-page';
 import { FirehoseReadFailure } from '../pages/list/read-failure';
 import { useOverflowCue } from '../pages/list/use-overflow-cue';
 import { useStreamTags, useTagStream, useUntagStream } from '../queries';
+import { OVERFLOW_CUE } from './overflow-cue';
 import { EditTagsDialog, RemoveTagsDialog } from './tag-dialogs';
 import { clearRefusal, unavailableReason } from './unavailable-reason';
 
@@ -60,8 +61,6 @@ function useCompact(section: RefObject<HTMLElement | null>): boolean {
   return compact;
 }
 
-const OVERFLOW_CUE = 'Scroll sideways to see all columns.';
-
 type StreamTagsProps = Pick<StreamSlotProps, 'connection' | 'name' | 'refreshes'>;
 
 type OpenDialog = { kind: 'edit'; saved: readonly Tag[] } | { kind: 'remove'; keys: readonly string[] };
@@ -103,6 +102,15 @@ function TagsOfStream({ connection, name, refreshes }: StreamTagsProps) {
   const removeReason =
     unavailableReason(removal.failure) ?? (selectedTags.length === 0 ? 'Select the tags to remove.' : undefined);
   const editReason = unavailableReason(save.failure) ?? (listing.loading ? 'The tags are not loaded.' : undefined);
+
+  // The closing dialog gives focus back to "Remove tags", which an accepted removal leaves with nothing to remove.
+  const heading = useRef<HTMLSpanElement>(null);
+  const removed = useRef(false);
+  useLayoutEffect(() => {
+    if (open !== undefined || !removed.current) return;
+    removed.current = false;
+    heading.current?.focus();
+  }, [open]);
 
   const close = () => setOpen(undefined);
 
@@ -177,7 +185,9 @@ function TagsOfStream({ connection, name, refreshes }: StreamTagsProps) {
                 </SpaceBetween>
               }
             >
-              Tags
+              <span ref={heading} tabIndex={-1}>
+                Tags
+              </span>
             </Header>
           }
           items={items ?? []}
@@ -232,13 +242,14 @@ function TagsOfStream({ connection, name, refreshes }: StreamTagsProps) {
           name={name}
           keys={open.keys}
           write={removal}
-          onAccepted={() =>
+          onAccepted={() => {
+            removed.current = true;
             finish(
               <>
                 Tags removed from <NameText name={name} />.
               </>,
-            )
-          }
+            );
+          }}
           onDismiss={close}
         />
       )}
