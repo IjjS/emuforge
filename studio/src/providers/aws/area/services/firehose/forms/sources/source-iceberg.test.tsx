@@ -6,6 +6,7 @@ import { useState, type ComponentType } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../../lib/aws/client-factory';
+import { getButton, getHeading, headerDescription, headings } from '../../cloudscape-lookups.test';
 import { under, type FieldErrors, type GroupProps } from '../common/contract';
 import { FormFields } from '../common/form-fields';
 import { icebergConfiguration, icebergDraft, icebergErrors, icebergUpdate } from '../iceberg/iceberg';
@@ -222,7 +223,17 @@ function select(label: string, scope?: HTMLElement) {
 const shown = (label: string, scope?: HTMLElement) => select(label, scope).findTrigger().getElement();
 const errorOf = (label: string, scope?: HTMLElement) => field(label, scope).findError()?.getElement().textContent;
 const group = (name: string) => screen.getByRole('group', { name });
-const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const press = (name: string) => fireEvent.click(getButton(name));
+
+/** What opens and closes the section under the header `title`. */
+function expander(title: string): HTMLElement {
+  const found = createWrapper()
+    .findAllExpandableSections()
+    .filter((each) => each.findHeaderText()?.getElement().textContent === title);
+  if (found.length !== 1) throw new Error(`${String(found.length)} sections are named ${title}.`);
+  return (found[0] as (typeof found)[number]).findExpandButton().getElement();
+}
+const expand = (title: string) => fireEvent.click(expander(title));
 
 /** Opens the list, waits for `value` in it and gives the text of every option. */
 async function offered(label: string, value: string, scope?: HTMLElement) {
@@ -413,7 +424,7 @@ describe('a database source', () => {
 
     await choose('SSL mode - optional', 'Disabled');
     await choose('Secret access role - optional', roleArn('source'));
-    press('Filters and surrogate keys - optional');
+    expand('Filters and surrogate keys - optional');
     add('database to include', 'app', 'shop');
     add('database to exclude', 'sys');
     add('table to include', 'app.orders');
@@ -455,7 +466,7 @@ describe('a database source', () => {
     }
     await fill('MySQL');
     type('Port', '65536');
-    press('Filters and surrogate keys - optional');
+    expand('Filters and surrogate keys - optional');
     press('Add database to include');
     add('surrogate key', 'two words');
     expect(submit()).toBe('blocked');
@@ -537,18 +548,18 @@ describe('an Iceberg destination on create', () => {
 
   it('tells its own delivery settings and role from those of the S3 location', () => {
     openIceberg();
-    expect(screen.getAllByRole('heading', { level: 3 }).map((each) => each.textContent)).toEqual([
+    expect(headings(3).map((each) => each.textContent)).toEqual([
       'Catalog',
       'Tables',
       'Table 1',
       'S3 location',
       'Delivery to Iceberg',
     ]);
-    const delivery = screen.getByRole('button', { name: 'Delivery buffering, retry and logging - optional' });
-    const heading = screen.getByRole('heading', { name: 'Delivery to Iceberg' });
+    const delivery = expander('Delivery buffering, retry and logging - optional');
+    const heading = getHeading('Delivery to Iceberg', 3);
     expect(heading.compareDocumentPosition(delivery) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(field('Destination role').getElement()).toHaveTextContent('writing to the Iceberg tables');
-    expect(screen.getByText(/Its IAM role is for writing to this bucket\.$/)).toBeInTheDocument();
+    expect(headerDescription('S3 location')).toMatch(/Its IAM role is for writing to this bucket\.$/);
   });
 
   it('writes the bucket and the path into the exact warehouse URI', async () => {
@@ -647,7 +658,7 @@ describe('an Iceberg destination on create', () => {
     const guidance = 'Choose one table unless a Lambda or metadata extraction processor selects tables.';
     expect(submit()).toBe('blocked');
     expect(screen.getAllByText(guidance)).toHaveLength(2);
-    press('Record processing - optional');
+    expand('Record processing - optional');
     press('Add processor');
     await choose('Processor type', 'Lambda');
     await choose('Lambda function', functionArn('route'));
@@ -677,7 +688,7 @@ describe('an Iceberg destination on create', () => {
     await choose('Schema evolution - optional', 'true');
     await choose('Table creation - optional', 'true');
     type('Error output prefix of this table - optional', 'orders/');
-    press('Delivery buffering, retry and logging - optional');
+    expand('Delivery buffering, retry and logging - optional');
     const delivery = group('Delivery');
     type('Buffer size in MB - optional', '9', delivery);
     type('Buffer interval in seconds - optional', '0', delivery);

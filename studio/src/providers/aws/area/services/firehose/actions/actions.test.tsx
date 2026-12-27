@@ -11,6 +11,7 @@ import { AreaRootContext } from '../../../area-root';
 import { AreaFlash } from '../../../components/area-flash';
 import { PageFlashContext, usePageFlash } from '../../../components/page-flash';
 import { useAreaFlash } from '../../../components/use-area-flash';
+import { getButton, getHeading, headerDescription, queryButton, turnPage } from '../cloudscape-lookups.test';
 import { useStream } from '../queries';
 import { encryptionInput, encryptionKeyError, NO_ENCRYPTION } from './encryption-draft';
 import { EncryptionFields } from './encryption-fields';
@@ -244,15 +245,16 @@ const flashText = () => screen.getByRole('group', { name: 'Flash' }).textContent
 const wrapper = () => createWrapper();
 const dialog = () => present(wrapper().findModal(), 'dialog').getElement();
 const closed = () => waitFor(() => expect(wrapper().findModal()).toBeNull());
-const button = (name: string | RegExp, inside: HTMLElement = document.body) =>
-  within(inside).getByRole('button', { name });
-const pageButton = (name: string) => button(new RegExp(`^${name}`));
-const press = (name: string) => fireEvent.click(button(new RegExp(`^${name}`), dialog()));
+/** One of the plain buttons of the test's own page. */
+const standIn = (name: string) => screen.getByRole('button', { name });
+const pageButton = (name: string) => getButton(new RegExp(`^${name}`));
+const dialogButton = (name: string) => getButton(new RegExp(`^${name}`), { inside: dialog() });
+const press = (name: string) => fireEvent.click(dialogButton(name));
 const isDisabled = (element: HTMLElement) =>
   element.hasAttribute('disabled') || element.getAttribute('aria-disabled') === 'true';
 const input = (name: string) => within(dialog()).getByRole('textbox', { name });
 const enter = (name: string, value: string) => fireEvent.change(input(name), { target: { value } });
-const refreshPage = () => fireEvent.click(button('Refresh page'));
+const refreshPage = () => fireEvent.click(standIn('Refresh page'));
 
 const menu = () => present(wrapper().findButtonDropdown(), 'encryption menu');
 function encryptionItem(id: 'start' | 'stop'): ElementWrapper {
@@ -289,6 +291,14 @@ function tableRows(label: string): string[][] {
   );
   return table.findRows().map((row) => row.findAll('td, th').map((cell) => cell.getElement().textContent));
 }
+const tableIn = (inside: HTMLElement = document.body) => present(createWrapper(inside).findTable(), 'table');
+/** The tags' table says this alone in place of its rows. */
+const noRowsBut = (said: string) =>
+  waitFor(() => {
+    const slot = tableIn().findEmptySlot()?.getElement();
+    expect(slot?.textContent).toBe(said);
+    expect(slot).toBeVisible();
+  });
 /** Key and value of each shown tag. */
 const tagRows = () => tableRows('Tags').map((cells) => cells.slice(-2));
 
@@ -301,16 +311,27 @@ const tags = (Tags: object[] = TAGS, HasMoreTags = false) => ({ Tags, HasMoreTag
 async function showTags(answer: object = tags()) {
   await (await request(LIST_TAGS)).answer(answer);
 }
-const selectTag = (key: string) => fireEvent.click(screen.getByRole('checkbox', { name: `Select tag ${key}` }));
+/** The control that selects the tag `key` in its row. */
+function tagSelection(key: string): HTMLInputElement | undefined {
+  const table = wrapper().findTable();
+  return table
+    ?.findRows()
+    .map((_, row) =>
+      table
+        .findRowSelectionArea(row + 1)
+        ?.find<HTMLInputElement>('input')
+        ?.getElement(),
+    )
+    .find((input) => input?.getAttribute('aria-label') === `Select tag ${key}`);
+}
+const selectTag = (key: string) => fireEvent.click(present(tagSelection(key), `tag ${key}`));
 
 /** Neither the actions nor the tags are on the page. An open dialog is no part of it. */
 function expectNothingOffered() {
-  const inPage = within(present(document.querySelector<HTMLElement>('[data-page]'), 'page'));
-  expect(inPage.getAllByRole('button', { hidden: true }).map((each) => each.textContent)).toEqual([
-    'Refresh page',
-    'Switch target',
-  ]);
-  expect(inPage.queryByRole('table', { hidden: true })).toBeNull();
+  const page = present(wrapper().find('[data-page]'), 'page');
+  const buttons = page.findAll('button, [role="button"]').map((each) => each.getElement().textContent);
+  expect(buttons).toEqual(['Refresh page', 'Switch target']);
+  expect(page.findTable()).toBeNull();
 }
 
 describe('test records', () => {
@@ -370,10 +391,10 @@ describe('test records', () => {
     await (
       await request(PUT_BATCH)
     ).answer({ FailedPutCount: 1, RequestResponses: [{ ErrorCode: 'InternalFailure' }, { RecordId: id }] });
-    fireEvent.click(await within(dialog()).findByRole('button', { name: 'Copy Record 2 ID' }));
+    fireEvent.click(await waitFor(() => getButton('Copy Record 2 ID', { inside: dialog() })));
     expect(await screen.findByText('Record 2 ID copied')).toBeInTheDocument();
     expect(copied).toEqual([id]);
-    expect(within(dialog()).queryByRole('button', { name: 'Copy Record 1 ID' })).toBeNull();
+    expect(queryButton('Copy Record 1 ID', { inside: dialog() })).toBeNull();
   });
 
   it.each([
@@ -396,8 +417,8 @@ describe('test records', () => {
     ).answer({ FailedPutCount: 1, RequestResponses: [{ ErrorCode: 'InternalFailure' }] });
     const said = 'Scroll sideways to see all columns.';
     const name = cue ? `Record results. ${said}` : 'Record results';
-    expect(await within(dialog()).findByRole('table', { name })).toBeInTheDocument();
-    expect(within(dialog()).queryAllByText(said)).toHaveLength(cue ? 1 : 0);
+    await waitFor(() => expect(tableIn(dialog()).find('table')?.getElement()).toHaveAccessibleName(name));
+    expect(headerDescription('Record results')).toBe(cue ? said : undefined);
   });
 
   it('sends a batch in order with blank data and line breaks, and none without a record', async () => {
@@ -406,7 +427,7 @@ describe('test records', () => {
     chooseRadio(PUT_BATCH);
     press('Remove record 1');
     expect(within(dialog()).queryByRole('textbox')).toBeNull();
-    expect(isDisabled(button(/^Send records/, dialog()))).toBe(true);
+    expect(isDisabled(dialogButton('Send records'))).toBe(true);
     press('Send records');
     expect(requests(PUT_BATCH)).toHaveLength(0);
 
@@ -487,18 +508,18 @@ describe('test records', () => {
     enter('Record', 'kept');
     refreshPage();
     await (await request(DESCRIBE, 2)).answer(description('orders', processing(delimiter(String.raw`\n`))));
-    await waitFor(() => expect(isDisabled(button(/^Send record/, dialog()))).toBe(true));
+    await waitFor(() => expect(isDisabled(dialogButton('Send record'))).toBe(true));
     press('Send record');
 
     refreshPage();
     await (await request(DESCRIBE, 3)).answer(refusal('InternalFailure'), 400);
     await waitFor(() => expect(detail()).toBe('Failed'));
-    expect(isDisabled(button(/^Send record/, dialog()))).toBe(true);
+    expect(isDisabled(dialogButton('Send record'))).toBe(true);
     press('Send record');
 
     refreshPage();
     await (await request(DESCRIBE, 4)).answer(description('orders'));
-    await waitFor(() => expect(isDisabled(button(/^Send record/, dialog()))).toBe(false));
+    await waitFor(() => expect(isDisabled(dialogButton('Send record'))).toBe(false));
     expect(requests(PUT)).toHaveLength(0);
     expect(input('Record')).toHaveValue('kept');
   });
@@ -514,7 +535,7 @@ describe('test records', () => {
     await (await request(operation)).answer(refusal('ServiceUnavailableException', 'Slow down.'), 503);
     await waitFor(() => expect(dialog()).toHaveTextContent(`${operation} was refused.`));
     expect(dialog()).toHaveTextContent('Slow down.');
-    expect(isDisabled(button(/^Send record/, dialog()))).toBe(false);
+    expect(isDisabled(dialogButton('Send record'))).toBe(false);
     expect(requests(operation)).toHaveLength(1);
 
     press('Send record');
@@ -555,10 +576,10 @@ describe('tags', () => {
     );
     selectTag('b');
     expect(isDisabled(pageButton('Remove tags'))).toBe(false);
-    fireEvent.click(button('Next page'));
+    turnPage('Next page');
     await (await request(LIST_TAGS, 2)).answer(tags([{ Key: 'd', Value: '4' }]));
     await waitFor(() => expect(tagRows()).toEqual([['d', '4']]));
-    fireEvent.click(button('Previous page'));
+    turnPage('Previous page');
     await (await request(LIST_TAGS, 3)).answer(tags());
     await waitFor(() => expect(tagRows()).toHaveLength(3));
     expect(isDisabled(pageButton('Remove tags'))).toBe(true);
@@ -581,9 +602,9 @@ describe('tags', () => {
     vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(ofPane(width));
     await openStream();
     await showTags();
-    expect(await screen.findByRole('checkbox', { name: 'Select tag a' })).toBeInTheDocument();
-    expect(screen.getByRole('table', { name })).toBeInTheDocument();
-    expect(screen.queryAllByText('Scroll sideways to see all columns.')).toHaveLength(name === 'Tags' ? 0 : 1);
+    expect(await waitFor(() => present(tagSelection('a'), 'tag a'))).toBeInTheDocument();
+    expect(tableIn().find('table')?.getElement()).toHaveAccessibleName(name);
+    expect(headerDescription('Tags')).toBe(name === 'Tags' ? undefined : 'Scroll sideways to see all columns.');
   });
 
   it.each([
@@ -594,7 +615,9 @@ describe('tags', () => {
     await openStream();
     await showTags();
     await waitFor(() => expect(tableRows('Tags').map((cells) => cells.at(-1))).toEqual(last));
-    const shown = screen.getAllByRole('columnheader').map((header) => header.textContent);
+    const shown = tableIn()
+      .findColumnHeaders()
+      .map((header) => header.getElement().textContent);
     expect(shown.slice(-headers.length)).toEqual(headers);
     selectTag('b');
     expect(isDisabled(pageButton('Remove tags'))).toBe(false);
@@ -605,7 +628,7 @@ describe('tags', () => {
     await showTags();
     await waitFor(() => expect(tagRows()).toHaveLength(3));
     await openFrom('Edit tags');
-    expect(isDisabled(button(/^Save tags/, dialog()))).toBe(true);
+    expect(isDisabled(dialogButton('Save tags'))).toBe(true);
     press('Save tags');
 
     enter('Value of c', '');
@@ -688,7 +711,8 @@ describe('tags', () => {
     press('Remove tags');
     await (await request(UNTAG)).answer({});
     await closed();
-    const heading = within(screen.getByRole('heading', { name: 'Tags' })).getByText('Tags');
+    const heading = getHeading('Tags', 2).firstElementChild;
+    expect(heading).toHaveTextContent(/^Tags$/);
     expect(heading).toHaveFocus();
     // The reread does not take the focus again.
     pageButton('Edit tags').focus();
@@ -708,24 +732,24 @@ describe('tags', () => {
     await page.go('/other');
     await (await request(DESCRIBE, 2)).answer(description('other'));
     await waitFor(() => expect(detail()).toBe('other 1'));
-    button('Refresh page').focus();
+    standIn('Refresh page').focus();
     await removal.answer({});
-    expect(button('Refresh page')).toHaveFocus();
+    expect(standIn('Refresh page')).toHaveFocus();
   });
 
   it('leaves the detail alone when there are none or they cannot be read', async () => {
     await openStream();
     await showTags(tags([]));
-    expect(await screen.findByText('No tags')).toBeVisible();
+    await noRowsBut('No tags');
     refreshPage();
     await (await request(DESCRIBE, 2)).answer(description('orders'));
     await (await request(LIST_TAGS, 2)).answer(refusal('InternalFailure', 'Broken.'), 400);
-    expect(await screen.findByText('Could not load tags.')).toBeVisible();
+    await noRowsBut('Could not load tags.InternalFailure: Broken.Retry');
     expect(detail()).toBe('orders 1');
-    fireEvent.click(button('Retry'));
+    fireEvent.click(getButton('Retry'));
     await (await request(LIST_TAGS, 3)).answer({}, 501);
-    expect(await screen.findByText(`${LIST_TAGS} — Not implemented by the emulator`)).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    await noRowsBut(`${LIST_TAGS} — Not implemented by the emulator`);
+    expect(queryButton('Retry')).toBeNull();
     expect(detail()).toBe('orders 1');
   });
 
@@ -739,11 +763,11 @@ describe('tags', () => {
     await openStream();
     expectNoEdit();
     await (await request(LIST_TAGS)).answer(refusal('InternalFailure', 'Broken.'), 400);
-    expect(await screen.findByText('Could not load tags.')).toBeVisible();
+    await noRowsBut('Could not load tags.InternalFailure: Broken.Retry');
     expectNoEdit();
     expect(detail()).toBe('orders 1');
 
-    fireEvent.click(button('Retry'));
+    fireEvent.click(getButton('Retry'));
     await (await request(LIST_TAGS, 2)).answer(tags());
     await waitFor(() => expect(tagRows()).toHaveLength(3));
     await openFrom('Edit tags');
@@ -759,9 +783,9 @@ describe('tags', () => {
     expect(detail()).toBe('orders 1');
 
     // A stream without tags is read all the same.
-    fireEvent.click(button('Retry'));
+    fireEvent.click(getButton('Retry'));
     await (await request(LIST_TAGS, 4)).answer(tags([]));
-    expect(await screen.findByText('No tags')).toBeVisible();
+    await noRowsBut('No tags');
     await openFrom('Edit tags');
     expect(input('Key 1')).toHaveValue('');
     expect(requests(TAG)).toHaveLength(0);
@@ -777,7 +801,7 @@ describe('tags', () => {
     const save = await request(TAG);
     refreshPage();
     await (await request(LIST_TAGS, 2)).answer(refusal('InternalFailure', 'Broken.'), 400);
-    expect(await screen.findByText('Could not load tags.')).toBeInTheDocument();
+    await noRowsBut('Could not load tags.InternalFailure: Broken.Retry');
     expect(input('Value of a')).toHaveValue('new');
     await save.answer({});
     await closed();
@@ -808,12 +832,14 @@ describe('tags', () => {
     await remove();
     await (await request(UNTAG, 2)).answer({});
     await (await request(LIST_TAGS, 4)).answer(refusal('InternalFailure', 'Broken.'), 400);
-    expect(await screen.findByText('The request was accepted. Refresh to see the latest state.')).toBeVisible();
+    await noRowsBut(
+      'Could not load tags.InternalFailure: Broken.The request was accepted. Refresh to see the latest state.Retry',
+    );
     expect(flashText()).toContain('Tags removed from orders.');
-    fireEvent.click(button('Retry'));
+    fireEvent.click(getButton('Retry'));
     await (await request(LIST_TAGS, 5)).answer(tags([]));
-    expect(await screen.findByText('No tags')).toBeVisible();
-    expect(screen.queryByText('The request was accepted. Refresh to see the latest state.')).toBeNull();
+    await noRowsBut('No tags');
+    expect(document.body).not.toHaveTextContent('The request was accepted. Refresh to see the latest state.');
     expect(requests(UNTAG)).toHaveLength(2);
   });
 });
@@ -868,7 +894,7 @@ describe('stream encryption', () => {
     await openStream(encryption('DISABLED', 'CUSTOMER_MANAGED_CMK', keyArn('k-1')));
     await chooseEncryption('start');
     // The key the stream had before is not one it uses.
-    expect(isDisabled(button(/^Enable encryption/, dialog()))).toBe(true);
+    expect(isDisabled(dialogButton('Enable encryption'))).toBe(true);
     chooseRadio('CUSTOMER_MANAGED_CMK');
     press('Enable encryption');
     expect(dialog()).toHaveTextContent('Choose a KMS key.');
@@ -889,7 +915,7 @@ describe('stream encryption', () => {
     await waitFor(() => expect(detail()).toBe('orders 1 ENABLED'));
 
     await chooseEncryption('start');
-    expect(isDisabled(button(/^Change key/, dialog()))).toBe(true);
+    expect(isDisabled(dialogButton('Change key'))).toBe(true);
     chooseRadio('CUSTOMER_MANAGED_CMK');
     await chooseKey('k-1');
     press('Change key');
@@ -903,7 +929,7 @@ describe('stream encryption', () => {
     await openStream(encryption('ENABLED', 'CUSTOMER_MANAGED_CMK', keyArn('gone')));
     await chooseEncryption('start');
     expect(keySelect().getElement()).toHaveTextContent('gone');
-    expect(isDisabled(button(/^Change key/, dialog()))).toBe(true);
+    expect(isDisabled(dialogButton('Change key'))).toBe(true);
     keySelect().openDropdown();
     await waitFor(() => expect(keySelect().getElement()).toHaveTextContent("Not in the emulator's list"));
     keySelect().selectOptionByValue(keyArn('k-2'));
@@ -1011,7 +1037,7 @@ describe('deletion', () => {
     );
     for (const typed of ['', 'Orders', 'orders ', ' orders']) {
       enter(field, typed);
-      expect(isDisabled(button(/^Delete/, dialog()))).toBe(true);
+      expect(isDisabled(dialogButton('Delete'))).toBe(true);
       fireEvent.keyDown(input(field), { key: 'Enter', keyCode: 13 });
       press('Delete');
     }
@@ -1146,7 +1172,7 @@ const ACTIONS: ActionCase[] = [
     operation: UNTAG,
     outcome: { flash: 'Tags removed from orders.' },
     fill: async () => {
-      if (screen.getByRole<HTMLInputElement>('checkbox', { name: 'Select tag a' }).checked === false) selectTag('a');
+      if (!present(tagSelection('a'), 'tag a').checked) selectTag('a');
       await openFrom('Remove tags');
       return 'Remove tags';
     },
@@ -1179,7 +1205,7 @@ describe.each(ACTIONS)('$operation', ({ operation, members, accepted = {}, outco
       [(attempt) => attempt.drop(), ['The EmuForge engine did not answer.', 'may have been accepted']],
     ];
     for (const [at, [fail, words]] of failures.entries()) {
-      const send = button(new RegExp(`^${submit}`), dialog());
+      const send = dialogButton(submit);
       fireEvent.click(send);
       fireEvent.click(send);
       const attempt = await request(operation, at + 1);
@@ -1254,9 +1280,9 @@ describe.each(ACTIONS)('$operation', ({ operation, members, accepted = {}, outco
     }
     if ('dialog' in outcome) {
       await waitFor(() => expect(tableRows('Record results')).toEqual(outcome.dialog));
-      expect(isDisabled(button(new RegExp(`^${submit}`), dialog()))).toBe(true);
+      expect(isDisabled(dialogButton(submit))).toBe(true);
       press(submit);
-      fireEvent.click(button('Close', dialog()));
+      fireEvent.click(getButton('Close', { inside: dialog() }));
       await closed();
       expect(flashText()).toBe('');
     } else {
@@ -1273,7 +1299,7 @@ describe.each(ACTIONS)('$operation', ({ operation, members, accepted = {}, outco
     const { submit, attempt } = await submitThenMiss();
     await attempt.answer(refusal('InvalidArgumentException', 'Not now.'), 400);
     await waitFor(() => expect(dialog()).toHaveTextContent('Not now.'));
-    expect(isDisabled(button(new RegExp(`^${submit}`), dialog()))).toBe(true);
+    expect(isDisabled(dialogButton(submit))).toBe(true);
     press(submit);
     press('Cancel');
     await closed();
@@ -1288,7 +1314,7 @@ describe.each(ACTIONS)('$operation', ({ operation, members, accepted = {}, outco
     refreshPage();
     await (await request(DESCRIBE, 2)).answer(MISSING, 400);
     await waitFor(() => expect(detail()).toBe('Missing'));
-    expect(isDisabled(button(new RegExp(`^${submit}`), dialog()))).toBe(true);
+    expect(isDisabled(dialogButton(submit))).toBe(true);
     press(submit);
     expect(requests(operation)).toHaveLength(0);
   });
@@ -1307,11 +1333,11 @@ describe.each(ACTIONS)('$operation', ({ operation, members, accepted = {}, outco
 
   it('drops an answer that comes after a missing stream was left for another target', async () => {
     const { page, attempt } = await submitThenMiss();
-    fireEvent.click(button('Switch target'));
+    fireEvent.click(standIn('Switch target'));
     await (await request(DESCRIBE, 3)).answer(MISSING, 400);
     await waitFor(() => expect(detail()).toBe('Missing'));
     await attempt.answer(accepted);
-    expect(screen.queryByRole('table')).toBeNull();
+    expect(wrapper().findTable()).toBeNull();
     expect(flashText()).toBe('');
     expect(acceptances()).toBe('0');
     expect(page.visited).toEqual([]);
@@ -1334,7 +1360,7 @@ describe('a missing stream', () => {
     await openStream();
     await showTags(tags(TAGS, true));
     await waitFor(() => expect(tagRows()).toHaveLength(3));
-    fireEvent.click(button('Next page'));
+    turnPage('Next page');
     await (await request(LIST_TAGS, 2)).answer(tags([{ Key: 'd', Value: '4' }]));
     await waitFor(() => expect(tagRows()).toHaveLength(1));
     selectTag('d');
@@ -1347,7 +1373,7 @@ describe('a missing stream', () => {
     refreshPage();
     await (await request(DESCRIBE, 3)).answer(description('orders'));
     await waitFor(() => expect(detail()).toBe('orders 1'));
-    expect(screen.queryByRole('checkbox', { name: 'Select tag d' })).toBeNull();
+    expect(tagSelection('d')).toBeUndefined();
     const again = await request(LIST_TAGS, 4);
     expect(again.body).toEqual({ DeliveryStreamName: 'orders', Limit: 10 });
     await again.answer(tags([{ Key: 'd', Value: 'new' }]));

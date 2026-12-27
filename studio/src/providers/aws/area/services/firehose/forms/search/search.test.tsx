@@ -11,6 +11,7 @@ import { useState, type ComponentType } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../../lib/aws/client-factory';
+import { getButton } from '../../cloudscape-lookups.test';
 import type { FieldErrors, GroupProps } from '../common/contract';
 import { FormFields } from '../common/form-fields';
 import {
@@ -509,7 +510,7 @@ describe('a Redshift destination on edit', () => {
     toggle('Cluster');
     await option('Cluster', 'three');
     expect(shown('Cluster')).not.toHaveTextContent("Not in the emulator's list");
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    fireEvent.click(getButton('Load more'));
     await option('Cluster', 'one');
     expect(values('Cluster')).toEqual(['three', jdbc('dev'), 'one']);
     expect(shown('Cluster')).toHaveTextContent('A cluster in the list has this address.');
@@ -554,7 +555,7 @@ describe.each([
     await choose('Documents to keep', 'AllDocuments');
     const S3Configuration = await chooseLocation(DOCUMENTS, 'stage');
     await choose('Record processing - optional', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'Add processor' }));
+    fireEvent.click(getButton('Add processor'));
     await choose('Processor type', 'Lambda');
     await choose('Lambda function', functionArn);
     const delivery = group('Delivery to the destination');

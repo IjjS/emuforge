@@ -6,6 +6,7 @@ import { preloadArea } from '../../../../../test/area-preload';
 import { advance, connectedTo, FakeEngine, present, renderApp } from '../../../../../test/home-test-kit';
 import { entryFaults } from '../../entries';
 import { collectScreens, registryFaults } from '../../screens';
+import { getButton, getHeading, queryButton } from './cloudscape-lookups.test';
 import { ENTRIES, FIREHOSE_PATH, INTRODUCTION, STREAMS_PATH } from './entries';
 import { CREATE_STREAM_PATH, editDestinationPath, streamPath } from './paths';
 import { SCREENS } from './screens';
@@ -208,10 +209,10 @@ const S3_STREAM = (members?: Input) => describeStream('orders', { ExtendedS3Dest
 // What a user sees and does.
 
 const crumbs = () => present(createWrapper().findBreadcrumbGroup(), 'breadcrumbs').findBreadcrumbLinks();
-const heading = (name: string) => screen.findByRole('heading', { level: 1, name });
+const heading = (name: string | RegExp) => waitFor(() => getHeading(name, 1));
 const notifications = () => screen.queryByRole('list', { name: 'Notifications' })?.textContent ?? '';
-const button = (name: string | RegExp) => screen.getByRole('button', { name });
-const press = (name: string | RegExp) => fireEvent.click(button(name));
+const press = (name: string) => fireEvent.click(getButton(name));
+const pressIn = (dialog: HTMLElement, name: string) => fireEvent.click(getButton(name, { inside: dialog }));
 const group = (name: string) => screen.getByRole('group', { name });
 const pageText = () => document.body.textContent;
 
@@ -278,7 +279,7 @@ const DISCARD = 'Discard what you entered?';
 async function openCreate() {
   const app = renderApp(CREATE_STREAM_PATH);
   await heading('Create delivery stream');
-  await waitFor(() => expect(button(CREATE_BUTTON)).not.toHaveAttribute('aria-disabled', 'true'));
+  await waitFor(() => expect(getButton(CREATE_BUTTON)).not.toHaveAttribute('aria-disabled', 'true'));
   return app;
 }
 
@@ -294,7 +295,7 @@ async function openEdit(stream: Input = S3_STREAM()) {
   const name = String(stream.DeliveryStreamName);
   streams[name] ??= stream;
   const app = renderApp(editDestinationPath(name, ID));
-  await screen.findByRole('button', { name: SAVE });
+  await waitFor(() => getButton(SAVE));
   return app;
 }
 
@@ -336,7 +337,7 @@ describe('the routes', () => {
     ),
   ] as const)('%s has its heading, linked crumbs, entry and notice', async (path, title, documentTitle, links) => {
     renderApp(path);
-    await screen.findByRole('heading', { level: 1, name: title });
+    await heading(title);
     const last = documentTitle.startsWith('Edit destination') ? 'Edit destination' : documentTitle;
     expect(crumbs().map((crumb) => crumb.getElement().textContent)).toEqual([
       ...['EmuForge', 'AWS', 'Data Firehose'],
@@ -363,25 +364,25 @@ describe("a stream's page", () => {
   it('reads tags and description apart, and offers actions for a current description alone', async () => {
     const description = hold(DESCRIBE);
     renderApp(streamPath('orders'));
-    expect(await screen.findByText('env')).toBeInTheDocument();
-    expect(button('Delete')).toHaveAttribute('aria-disabled', 'true');
+    await waitFor(() => expect(createWrapper().findTable()?.findBodyCell(1, 2)?.getElement().textContent).toBe('env'));
+    expect(getButton('Delete')).toHaveAttribute('aria-disabled', 'true');
     await description.answer(Response.json({ DeliveryStreamDescription: S3_STREAM() }));
-    expect(button('Delete')).not.toHaveAttribute('aria-disabled');
+    expect(getButton('Delete')).not.toHaveAttribute('aria-disabled');
     press('Refresh');
     await description.answer(missing());
     expect(await screen.findByText(/was not found\./)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    expect(queryButton('Delete')).toBeNull();
   });
 
   async function requestDeletion() {
     streams.orders = S3_STREAM();
     const deletion = hold(DELETE);
     const app = renderApp(streamPath('orders'));
-    await waitFor(() => expect(button('Delete')).not.toHaveAttribute('aria-disabled'));
+    await waitFor(() => expect(getButton('Delete')).not.toHaveAttribute('aria-disabled'));
     press('Delete');
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'orders' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    pressIn(dialog, 'Delete');
     await waitFor(() => expect(asks(DELETE)).toHaveLength(1));
     return { ...app, deletion };
   }
@@ -675,9 +676,9 @@ describe('creating a stream', () => {
     const card = section('Tags - optional');
     expect(card).toHaveTextContent('Use up to 50 tags. Keys cannot start with aws:.');
     expect(card).not.toHaveTextContent('You can add up to 50 tags.');
-    const add = button('Add tag');
+    const add = getButton('Add tag');
     for (let count = 0; count < 50; count += 1) fireEvent.click(add);
-    expect(button('Add tag')).toHaveAttribute('aria-disabled', 'true');
+    expect(getButton('Add tag')).toHaveAttribute('aria-disabled', 'true');
     expect(within(card).getByText('Use up to 50 tags. Keys cannot start with aws:.')).toBeInTheDocument();
     expect(within(card).getByText('You can add up to 50 tags.')).toBeInTheDocument();
   });
@@ -716,12 +717,12 @@ describe('creating a stream', () => {
       if (answer === 'Escape') {
         await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
         fireEvent.keyDown(document.activeElement as Element, { key: 'Escape', code: 'Escape', keyCode: 27 });
-      } else fireEvent.click(within(dialog).getByRole('button', { name: answer }));
+      } else pressIn(dialog, answer);
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(input('Delivery stream name')).toHaveValue('orders');
       press('Cancel');
     }
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Discard' }));
+    pressIn(await screen.findByRole('dialog'), 'Discard');
     await heading('Delivery streams');
 
     await act(() => router.navigate(CREATE_STREAM_PATH));
@@ -746,7 +747,7 @@ describe('creating a stream', () => {
     expect(input('Delivery stream name')).toHaveValue('orders.new');
     expect(select('Bucket').findTrigger().getElement()).toHaveTextContent('raw');
     expect(router.state.location.pathname).toBe(CREATE_STREAM_PATH);
-    expect(button(CREATE_BUTTON)).not.toHaveAttribute('aria-disabled', 'true');
+    expect(getButton(CREATE_BUTTON)).not.toHaveAttribute('aria-disabled', 'true');
   });
 
   it('sends one request while it is pending, tells a lost answer and ends at a 501', async () => {
@@ -765,7 +766,7 @@ describe('creating a stream', () => {
     expect(
       (await screen.findAllByText('CreateDeliveryStream — Not implemented by the emulator')).length,
     ).toBeGreaterThan(0);
-    expect(button(CREATE_BUTTON)).toHaveAttribute('aria-disabled', 'true');
+    expect(getButton(CREATE_BUTTON)).toHaveAttribute('aria-disabled', 'true');
     fireEvent.submit(present(document.querySelector('form'), 'form'));
     expect(asks(CREATE)).toHaveLength(2);
   });
@@ -783,7 +784,10 @@ describe('creating a stream', () => {
         ? Response.json({ DeliveryStreamNames: ['a.b'], HasMoreDeliveryStreams: false })
         : refused('InternalFailure', 'The list failed.'),
     );
-    if (outcome === 'failed') expect(await screen.findByText(/The list failed\./)).toBeInTheDocument();
+    if (outcome === 'failed') {
+      const empty = () => createWrapper().findTable()?.findEmptySlot()?.getElement();
+      await waitFor(() => expect(empty()).toHaveTextContent('The list failed.'));
+    }
     expect(notifications()).toContain('Creation requested for a.b.');
     fireEvent.click(present(screen.getAllByRole('link', { name: 'a.b' })[0], 'link'));
     await heading('a.b');
@@ -942,12 +946,12 @@ describe('editing a destination', () => {
     renderApp(editDestinationPath('..', ID));
     const summary = await screen.findByRole('group', { name: 'Destination being edited' });
     for (const text of [label, ID, '42']) expect(summary).toHaveTextContent(text);
-    expect(button(SAVE)).toHaveAttribute('aria-disabled', 'true');
+    expect(getButton(SAVE)).toHaveAttribute('aria-disabled', 'true');
     fireEvent.submit(present(document.querySelector('form'), 'form'));
     await change();
-    await waitFor(() => expect(button(SAVE)).not.toHaveAttribute('aria-disabled', 'true'));
+    await waitFor(() => expect(getButton(SAVE)).not.toHaveAttribute('aria-disabled', 'true'));
     await revert();
-    expect(button(SAVE)).toHaveAttribute('aria-disabled', 'true');
+    expect(getButton(SAVE)).toHaveAttribute('aria-disabled', 'true');
     expect(asks(UPDATE)).toEqual([]);
     await change();
     press(SAVE);
@@ -964,11 +968,11 @@ describe('editing a destination', () => {
     chooseRadio('Endpoint key', 'omit', 'Continue without a key');
     press(SAVE);
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    pressIn(dialog, 'Cancel');
     expect(asks(UPDATE)).toEqual([]);
     expect(input('URL')).toHaveValue('https://two.invalid/in');
     press(SAVE);
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Continue without a key' }));
+    pressIn(await screen.findByRole('dialog'), 'Continue without a key');
     await waitFor(() => expect(asks(UPDATE)).toHaveLength(1));
     expect(asks(UPDATE)[0]).toMatchObject({
       HttpEndpointDestinationUpdate: { EndpointConfiguration: { Url: 'https://two.invalid/in', Name: 'one' } },
@@ -993,7 +997,7 @@ describe('editing a destination', () => {
     expect(await screen.findByText(/The read failed\./)).toBeInTheDocument();
     press('Retry');
     await description.answer(Response.json({ DeliveryStreamDescription: streams.other }));
-    expect(await screen.findByRole('button', { name: SAVE })).toBeInTheDocument();
+    expect(await waitFor(() => getButton(SAVE))).toBeInTheDocument();
     expect(asks(UPDATE)).toEqual([]);
   });
 
@@ -1013,12 +1017,12 @@ describe('editing a destination', () => {
     press('Reload');
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent('Reloading replaces your edits.');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    pressIn(dialog, 'Cancel');
     expect(prefix()).toHaveValue('in/');
     expect(asks(DESCRIBE)).toHaveLength(reads);
 
     press('Reload');
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Reload' }));
+    pressIn(await screen.findByRole('dialog'), 'Reload');
     await description.answer(refused('InternalFailure', 'The read failed.'));
     expect(await screen.findByText(/The read failed\./)).toBeInTheDocument();
     expect(prefix()).toHaveValue('in/');
@@ -1028,7 +1032,7 @@ describe('editing a destination', () => {
     expect(prefix()).toHaveValue('in/');
 
     press('Reload');
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Reload' }));
+    pressIn(await screen.findByRole('dialog'), 'Reload');
     const current = describeStream(
       'orders',
       { ExtendedS3DestinationDescription: { ...HELD_S3, Prefix: 'now/' } },
@@ -1057,7 +1061,7 @@ describe('editing a destination', () => {
     expect(await screen.findByText('UpdateDestination was refused.')).toBeInTheDocument();
     expect(pageText()).toContain(message);
     expect(prefix()).toHaveValue('in/');
-    expect(button('Reload')).toBeInTheDocument();
+    expect(getButton('Reload')).toBeInTheDocument();
   });
 
   it('sends one request while it is pending, and ends at a 501', async () => {
@@ -1074,8 +1078,8 @@ describe('editing a destination', () => {
     expect((await screen.findAllByText('UpdateDestination — Not implemented by the emulator')).length).toBeGreaterThan(
       0,
     );
-    expect(button(SAVE)).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
+    expect(getButton(SAVE)).toHaveAttribute('aria-disabled', 'true');
+    expect(queryButton('Reload')).toBeNull();
     expect(asks(UPDATE)).toHaveLength(2);
   });
 
@@ -1083,7 +1087,7 @@ describe('editing a destination', () => {
     await openEdit();
     changePrefix();
     press('Cancel');
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Keep editing' }));
+    pressIn(await screen.findByRole('dialog'), 'Keep editing');
     expect(prefix()).toHaveValue('in/');
     fireEvent.change(prefix(), { target: { value: 'data/' } });
     press('Cancel');

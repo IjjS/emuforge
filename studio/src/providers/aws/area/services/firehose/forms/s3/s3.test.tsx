@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../../lib/aws/client-factory';
+import { getButton } from '../../cloudscape-lookups.test';
 import { under, type FieldErrors } from '../common/contract';
 import { FormFields } from '../common/form-fields';
 import {
@@ -184,7 +185,7 @@ function type(label: string, value: string, scope: HTMLElement = document.body) 
   fireEvent.change(within(scope).getByRole('textbox', { name: label }), { target: { value } });
 }
 
-const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const press = (name: string) => fireEvent.click(getButton(name));
 
 /** Types into the row `at` (from 0) of a list whose inputs carry `label`. */
 function typeRow(list: string, label: string, at: number, value: string) {
@@ -465,7 +466,7 @@ describe('format conversion', () => {
       typeRow('Timestamp formats - optional', 'Format', at, format);
     }
     press('Remove timestamp format 2');
-    expect(screen.getByRole('button', { name: 'Add timestamp format' })).toHaveFocus();
+    expect(getButton('Add timestamp format')).toHaveFocus();
     await choose('Output format', 'OrcSerDe');
     type('Stripe size in bytes - optional', '8388608');
     type('Block size in bytes - optional', '67108864');

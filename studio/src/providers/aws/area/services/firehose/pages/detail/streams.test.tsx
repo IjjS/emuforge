@@ -14,6 +14,14 @@ import { creationDateText } from '../../../../components/format-date';
 import { HandOverNoteContext, PageFlashContext, usePageFlash } from '../../../../components/page-flash';
 import { useAreaFlash } from '../../../../components/use-area-flash';
 import { matchesPattern, patternParams, type ScreenParams } from '../../../../screen-paths';
+import {
+  getButton,
+  getHeading,
+  headerDescription,
+  queryButton,
+  queryHeading,
+  turnPage,
+} from '../../cloudscape-lookups.test';
 import { STREAMS_PATH } from '../../entries';
 import {
   CREATE_STREAM_PATH,
@@ -241,7 +249,10 @@ function open(path: string, options: PageOptions = {}) {
   };
 }
 
-const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const press = (name: string) => fireEvent.click(getButton(name));
+
+/** Press one of the plain buttons that stand in for the service's own flows. */
+const pressStandIn = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
 function table() {
   const found = createWrapper().findTable();
@@ -251,7 +262,7 @@ function table() {
 
 /** Whether the page's Refresh shows that a read is pending. An open dialog hides it, and it is found all the same. */
 function refreshing(): boolean {
-  const refresh = screen.getByRole('button', { name: 'Refresh', hidden: true });
+  const refresh = getButton('Refresh', { hidden: true });
   const pending = createWrapper(present(refresh.parentElement, 'parent')).findButton()?.findLoadingIndicator() != null;
   expect(refresh.getAttribute('aria-disabled')).toBe(pending ? 'true' : null);
   return pending;
@@ -281,6 +292,24 @@ async function tagsShown(expected: [string, string][]) {
     expect(tags.findRows().map((_, row) => [cell(row + 1, 2), cell(row + 1, 3)])).toEqual(expected);
   });
 }
+
+/** The link of the stream `name` in the first cell of its row. */
+function streamLink(name: string): HTMLElement | undefined {
+  return table()
+    .findRows()
+    .map((_, row) =>
+      table()
+        .findBodyCell(row + 1, 1)
+        ?.findLink()
+        ?.getElement(),
+    )
+    .find((link) => link?.textContent === name);
+}
+
+const shownLink = (name: string) => waitFor(() => present(streamLink(name), `link of ${name}`));
+
+/** What the table says in place of its rows. */
+const emptyText = () => table().findEmptySlot()?.getElement().textContent;
 
 function chooseSource(value: string) {
   const select = createWrapper().findSelect();
@@ -315,11 +344,11 @@ describe('the list', () => {
     open(STREAMS_PATH);
     const list = await request(LIST);
     expect(list.body).toEqual({ Limit: 25 });
-    expect(screen.getAllByText('Loading delivery streams…').length).toBeGreaterThan(0);
+    expect(table().findLoadingText()?.getElement()).toHaveTextContent('Loading delivery streams…');
     await list.answer(names(['zebra', 'alpha', 'gone', 'mid']));
 
-    expect(await screen.findByRole('link', { name: 'zebra' })).toHaveAttribute('href', streamPath('zebra'));
-    expect(screen.getByRole('link', { name: 'mid' })).toHaveAttribute('href', streamPath('mid'));
+    expect(await shownLink('zebra')).toHaveAttribute('href', streamPath('zebra'));
+    expect(streamLink('mid')).toHaveAttribute('href', streamPath('mid'));
     const rows = await Promise.all(['zebra', 'alpha', 'gone', 'mid'].map((name) => describeOf(name)));
     expect(requests(DESCRIBE).map(({ body }) => body)).toEqual(
       ['zebra', 'alpha', 'gone', 'mid'].map((name) => ({ DeliveryStreamName: name })),
@@ -376,16 +405,14 @@ describe('the list', () => {
   it('tells an empty account from an empty filter, and clears the filter', async () => {
     const { address, go } = open(STREAMS_PATH);
     await (await request(LIST)).answer(names([]));
-    expect(await screen.findByText('No delivery streams')).toBeInTheDocument();
-    expect(screen.getByText('Create a delivery stream to get started.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Clear filter' })).not.toBeInTheDocument();
+    await waitFor(() => expect(emptyText()).toBe('No delivery streamsCreate a delivery stream to get started.'));
+    expect(queryButton('Clear filter')).toBeNull();
 
     chooseSource('MSKAsSource');
     const filtered = await request(LIST, 2);
     expect(filtered.body).toEqual({ Limit: 25, DeliveryStreamType: 'MSKAsSource' });
     await filtered.answer(names([]));
-    expect(await screen.findByText('No delivery streams match this source type.')).toBeInTheDocument();
-    expect(screen.queryByText('No delivery streams')).not.toBeInTheDocument();
+    await waitFor(() => expect(emptyText()).toBe('No delivery streams match this source type.Clear filter'));
 
     press('Clear filter');
     expect((await request(LIST, 3)).body).toEqual({ Limit: 25 });
@@ -393,7 +420,7 @@ describe('the list', () => {
     expect(requests(DESCRIBE)).toHaveLength(0);
 
     await go(STREAMS_PATH);
-    fireEvent.click(screen.getByRole('link', { name: 'Create delivery stream' }));
+    press('Create delivery stream');
     expect(address()).toBe(CREATE_STREAM_PATH);
   });
 
@@ -403,7 +430,7 @@ describe('the list', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Could not load delivery streams.');
     expect(alert).toHaveTextContent('InvalidArgumentException: Bad <i>limit</i>');
-    expect(screen.queryByText('No delivery streams')).not.toBeInTheDocument();
+    expect(emptyText()).not.toContain('No delivery streams');
 
     press('Retry');
     await (await request(LIST, 2)).answer(refusal('AccessDeniedException', 'No policy allows it'), 400);
@@ -412,7 +439,7 @@ describe('the list', () => {
 
     press('Retry');
     await (await request(LIST, 3)).answer(names(['orders']));
-    expect(await screen.findByRole('link', { name: 'orders' })).toBeInTheDocument();
+    expect(await shownLink('orders')).toBeInTheDocument();
   });
 
   it.each([
@@ -432,8 +459,10 @@ describe('the list', () => {
       await (await request(LIST)).answer(names(streams));
       await waitFor(() => expect(shownRows()).toHaveLength(streams.length));
       const said = 'Scroll sideways to see all columns.';
-      expect(screen.getByRole('table')).toHaveAccessibleName(cue ? `Delivery streams. ${said}` : 'Delivery streams');
-      expect(screen.queryAllByText(said)).toHaveLength(cue ? 1 : 0);
+      expect(table().find('table')?.getElement()).toHaveAccessibleName(
+        cue ? `Delivery streams. ${said}` : 'Delivery streams',
+      );
+      expect(headerDescription('Delivery streams')).toBe(cue ? said : undefined);
     } finally {
       scroll.mockRestore();
       client.mockRestore();
@@ -443,10 +472,10 @@ describe('the list', () => {
   it('names an operation the emulator lacks and offers neither Retry nor Refresh', async () => {
     open(STREAMS_PATH);
     await (await request(LIST)).answer(refusal('NotImplemented'), 501);
-    expect(await screen.findByText('ListDeliveryStreams — Not implemented by the emulator')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Refresh' })).toBeDisabled();
-    expect(screen.getByRole('link', { name: 'Create delivery stream' })).toBeInTheDocument();
+    await waitFor(() => expect(emptyText()).toBe('ListDeliveryStreams — Not implemented by the emulator'));
+    expect(queryButton('Retry')).toBeNull();
+    expect(getButton('Refresh')).toBeDisabled();
+    expect(getButton('Create delivery stream')).toHaveAttribute('href', CREATE_STREAM_PATH);
   });
 
   it('tells an engine that is gone from an emulator that is gone', async () => {
@@ -469,27 +498,27 @@ describe('the list', () => {
   it('pages by the last name in the chosen filter and size, and starts again when either changes', async () => {
     open(STREAMS_PATH);
     await (await request(LIST)).answer(names(['a', 'b'], true));
-    await screen.findByRole('link', { name: 'b' });
+    await shownLink('b');
 
-    press('Next page');
+    turnPage('Next page');
     const next = await request(LIST, 2);
     expect(next.body).toEqual({ Limit: 25, ExclusiveStartDeliveryStreamName: 'b' });
     await next.answer(names(['c']));
-    await screen.findByRole('link', { name: 'c' });
-    expect(screen.queryByRole('link', { name: 'a' })).not.toBeInTheDocument();
+    await shownLink('c');
+    expect(streamLink('a')).toBeUndefined();
 
-    press('Previous page');
+    turnPage('Previous page');
     await (await request(LIST, 3)).answer(names(['a', 'b'], true));
-    await screen.findByRole('link', { name: 'a' });
-    press('Next page');
+    await shownLink('a');
+    turnPage('Next page');
     await (await request(LIST, 4)).answer(names(['c']));
-    await screen.findByRole('link', { name: 'c' });
+    await shownLink('c');
 
     chooseSource('KinesisStreamAsSource');
     const filtered = await request(LIST, 5);
     expect(filtered.body).toEqual({ Limit: 25, DeliveryStreamType: 'KinesisStreamAsSource' });
     await filtered.answer(names(['k'], true));
-    await screen.findByRole('link', { name: 'k' });
+    await shownLink('k');
 
     const preferences = table().findCollectionPreferences();
     preferences?.findTriggerButton().click();
@@ -520,10 +549,10 @@ describe('the list', () => {
     chooseSource('DirectPut');
     const direct = await request(LIST, 2);
     await direct.answer(names(['direct']));
-    await screen.findByRole('link', { name: 'direct' });
+    await shownLink('direct');
     await all.answer(names(['stale']));
-    expect(screen.queryByRole('link', { name: 'stale' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'direct' })).toBeInTheDocument();
+    expect(streamLink('stale')).toBeUndefined();
+    expect(streamLink('direct')).toBeInTheDocument();
   });
 });
 
@@ -531,15 +560,15 @@ describe('the addresses', () => {
   it.each(['create', '.', '..', 'orders.v2'])('follows %j through its page to its edit page', async (name) => {
     const { address } = open(STREAMS_PATH);
     await (await request(LIST)).answer(names([name]));
-    fireEvent.click(await screen.findByRole('link', { name }));
+    fireEvent.click(await shownLink(name));
     expect(address()).toBe(streamPath(name));
 
     const detail = await describeOf(name, 2);
     expect(detail.body).toEqual({ DeliveryStreamName: name });
     expect((await request(TAGS)).body).toMatchObject({ DeliveryStreamName: name });
     await detail.answer(description(name));
-    expect(screen.getByRole('heading', { level: 1, name })).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('link', { name: 'Edit destination' }));
+    expect(getHeading(name, 1)).toBeInTheDocument();
+    fireEvent.click(await waitFor(() => getButton('Edit destination')));
     expect(address()).toBe(editDestinationPath(name, ID));
     expect(screen.getByText(`Editing ${ID} of [${name}]`)).toBeInTheDocument();
   });
@@ -568,7 +597,7 @@ describe('the addresses', () => {
 async function openStream(members: object) {
   const page = open(streamPath('orders'));
   await (await describeOf('orders')).answer(description('orders', members));
-  await screen.findByRole('heading', { level: 2, name: 'Overview' });
+  await waitFor(() => getHeading('Overview', 2));
   return page;
 }
 
@@ -935,7 +964,7 @@ describe('a destination', () => {
     ];
     const inOrder = (pairs: string[][]) => pairs.map((pair) => pair.join(': ')).sort();
     expect(inOrder(pairsIn(document.body))).toEqual(inOrder(all));
-    expect(screen.getAllByRole('heading', { level: 2, name: `Destination: ${label}` })).toHaveLength(1);
+    expect(getHeading(`Destination: ${label}`, 2)).toBeInTheDocument();
     expect(document.querySelector('script, dd b')).toBeNull();
     expect(document.body).not.toHaveTextContent('synthetic-token');
   });
@@ -981,7 +1010,7 @@ describe('a destination', () => {
         },
       ],
     });
-    expect(screen.getAllByRole('heading', { level: 2, name: /^Destination:/ })).toHaveLength(1);
+    expect(getHeading(/^Destination:/, 2)).toBeInTheDocument();
     expect(pairsIn(group('Different values in the basic S3 description'))).toEqual([
       ['Compression format', 'GZIP'],
       ['Prefix', 'basic/'],
@@ -1018,8 +1047,8 @@ describe('a destination', () => {
     await openStream({ CreateTimestamp: undefined, Destinations: [] });
     const labels = pairsIn(document.body).map(([label]) => label);
     expect(labels).toEqual(['Status', 'Source and destination', 'Version', 'Delivery stream ARN', 'Source type']);
-    expect(screen.queryByRole('heading', { name: 'Stream encryption' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Edit destination' })).not.toBeInTheDocument();
+    expect(queryHeading('Stream encryption')).toBeNull();
+    expect(queryButton('Edit destination')).toBeNull();
   });
 
   it.each([
@@ -1064,7 +1093,7 @@ describe('a destination', () => {
     expect(screen.getByText('synthetic-one')).toBeInTheDocument();
     await go(streamPath('other'));
     await (await describeOf('other')).answer(description('other', splunk('synthetic-two')));
-    expect(await screen.findByRole('button', { name: 'Show token' })).toBeInTheDocument();
+    expect(await waitFor(() => getButton('Show token'))).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('synthetic-two');
   });
 
@@ -1092,12 +1121,12 @@ describe('the states of a stream', () => {
     expect(screen.getByRole('link', { name: 'Delivery streams' })).toHaveAttribute('href', STREAMS_PATH);
     expect(screen.queryByRole('region', { name: 'Tags' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Accept here' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+    expect(queryButton('Retry')).toBeNull();
   });
 
   it('keeps the actions mounted while the stream is missing, and offers them again when it is back', async () => {
     await openStream({});
-    press('Accept here');
+    pressStandIn('Accept here');
     press('Refresh');
     await (await describeOf('orders', 2)).answer(MISSING, 400);
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Delivery stream orders was not found.'));
@@ -1113,7 +1142,6 @@ describe('the states of a stream', () => {
   });
 
   function expectStream() {
-    expect(screen.getByRole('heading', { level: 2, name: 'Overview' })).toBeVisible();
     expect(pairsIn(document.body)).toEqual(
       expect.arrayContaining([
         ['Delivery stream ARN', 'arn:aws:firehose:us-east-1:000000000000:deliverystream/orders'],
@@ -1127,7 +1155,7 @@ describe('the states of a stream', () => {
   function expectMissing() {
     const said = 'Delivery stream orders was not found.';
     expect(screen.getByText((_, element) => element?.role === 'status' && element.textContent === said)).toBeVisible();
-    expect(screen.queryByRole('heading', { name: 'Overview' })).not.toBeInTheDocument();
+    expect(pairsIn(document.body).map(([label]) => label)).not.toContain('Delivery stream ARN');
   }
 
   it.each([
@@ -1172,18 +1200,18 @@ describe('the states of a stream', () => {
     press('Retry');
     await (await describeOf('orders', 2)).answer(refusal('NotImplemented'), 501);
     expect(await screen.findByText('DescribeDeliveryStream — Not implemented by the emulator')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Refresh' })).toBeDisabled();
+    expect(queryButton('Retry')).toBeNull();
+    expect(getButton('Refresh')).toBeDisabled();
   });
 
   it('replaces the settings after a failed refresh, keeps an open action, and recovers', async () => {
     await openStream({ VersionId: '1' });
-    press('Accept here');
+    pressStandIn('Accept here');
     press('Refresh');
     await (await describeOf('orders', 2)).answer(refusal('InternalFailure', 'broken'), 400);
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load delivery stream.');
     expect(screen.getByRole('alert')).toHaveTextContent('The request was accepted. Refresh to see the latest state.');
-    expect(screen.queryByRole('heading', { name: 'Overview' })).not.toBeInTheDocument();
+    expect(queryHeading('Overview')).toBeNull();
     expect(screen.getByLabelText('Action')).toHaveTextContent('Kept result 1');
     expect(screen.getByRole('region', { name: 'Tags' })).toHaveTextContent('No current stream.');
 
@@ -1201,7 +1229,7 @@ describe('the states of a stream', () => {
     await openStream({});
     await (await request(TAGS)).answer(refusal('AccessDeniedException'), 400);
     await waitFor(() => expect(screen.getByRole('region', { name: 'Tags' })).toHaveTextContent('The tags failed.'));
-    expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument();
+    expect(getHeading('Overview', 2)).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });
@@ -1215,7 +1243,7 @@ describe('an accepted write', () => {
 
   it('stays visible with a link to a created stream that the page does not hold', async () => {
     const { address } = open('/elsewhere');
-    press('Accept create');
+    pressStandIn('Accept create');
     expect(address()).toBe(STREAMS_PATH);
     expect(notifications()).toHaveTextContent('Creation requested for new.');
     expect(requests(DESCRIBE)).toHaveLength(0);
@@ -1225,7 +1253,7 @@ describe('an accepted write', () => {
     await (await describeOf('a')).answer(description('a'));
     await created.answer(description('new', { DeliveryStreamStatus: 'CREATING' }));
 
-    expect(await screen.findByText('CREATING')).toBeInTheDocument();
+    await waitFor(() => expect(headerDescription('Delivery streams')).toBe('Not on this page: newCREATING'));
     expect(shownRows().map(([name]) => name)).toEqual(['a', 'b']);
     fireEvent.click(within(notifications()).getByRole('link', { name: 'new' }));
     expect(address()).toBe(streamPath('new'));
@@ -1233,17 +1261,17 @@ describe('an accepted write', () => {
 
   it('shows a created stream in its own row once the list holds it', async () => {
     open('/elsewhere');
-    press('Accept create');
+    pressStandIn('Accept create');
     await (await request(LIST)).answer(names(['new']));
     await (await describeOf('new')).answer(description('new', { DeliveryStreamStatus: 'CREATING' }));
     await waitFor(() => expect(shownRows()[0]?.[1]).toBe('CREATING'));
     expect(requests(DESCRIBE)).toHaveLength(1);
-    expect(screen.queryByText(/Not on this page/)).not.toBeInTheDocument();
+    expect(headerDescription('Delivery streams')).toBeUndefined();
   });
 
   it('keeps the row of a stream being deleted', async () => {
     open('/elsewhere');
-    press('Accept delete');
+    pressStandIn('Accept delete');
     await (await request(LIST)).answer(names(['old', 'orders']));
     await (await describeOf('orders')).answer(description('orders'));
     await (await describeOf('old')).answer(description('old', { DeliveryStreamStatus: 'DELETING' }));
@@ -1256,7 +1284,7 @@ describe('an accepted write', () => {
     ['Accept update', DESCRIBE, 'Destination update accepted for orders.', description('orders')],
   ])('is told apart from a failed read after %s, which can be tried again', async (accept, operation, said, answer) => {
     open('/elsewhere');
-    press(accept);
+    pressStandIn(accept);
     await (await request(operation)).answer(refusal('InternalFailure', 'broken'), 400);
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'The request was accepted. Refresh to see the latest state.',
@@ -1273,7 +1301,7 @@ describe('the page with its own actions and tags', () => {
   const NOT_FOUND = 'Delivery stream orders was not found.';
   const dialog = () => present(createWrapper().findModal(), 'dialog').getElement();
   const closed = () => waitFor(() => expect(createWrapper().findModal()).toBeNull());
-  const inDialog = (name: string) => within(dialog()).getByRole('button', { name });
+  const inDialog = (name: string) => getButton(name, { inside: dialog() });
   const enter = (name: string, value: string) =>
     fireEvent.change(within(dialog()).getByRole('textbox', { name }), { target: { value } });
   const shownFlash = () => createWrapper().findFlashbar()?.getElement().textContent ?? '';
@@ -1285,7 +1313,7 @@ describe('the page with its own actions and tags', () => {
 
   function expectNothingOffered() {
     for (const name of ['Send test records', 'Stream encryption', 'Delete', 'Edit tags', 'Remove tags']) {
-      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+      expect(queryButton(name)).toBeNull();
     }
     expect(createWrapper().findTable()).toBeNull();
   }
@@ -1361,7 +1389,7 @@ describe('the page with its own actions and tags', () => {
   /** Press the page's own `name`, which an open dialog hides, and return the description read it starts. */
   async function readAgain(name: 'Refresh' | 'Retry'): Promise<Sent> {
     const reads = requests(DESCRIBE).length;
-    fireEvent.click(screen.getByRole('button', { name, hidden: true }));
+    fireEvent.click(getButton(name, { hidden: true }));
     return request(DESCRIBE, reads + 1);
   }
 
@@ -1433,7 +1461,7 @@ describe('the page with its own actions and tags', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load delivery stream.');
     await (await request(TAGS)).answer({ Tags: [{ Key: 'env', Value: 'test' }], HasMoreTags: false });
     await tagsShown([['env', 'test']]);
-    expect(screen.getByRole('button', { name: 'Edit tags' })).toBeEnabled();
+    expect(getButton('Edit tags')).toBeEnabled();
   });
 
   it('holds a tag draft back from a missing stream through a failed refresh until it is found', async () => {
@@ -1468,7 +1496,7 @@ describe('the page with its own actions and tags', () => {
     await save.answer({});
     await closed();
     expect(shownFlash()).toContain('Tags saved for orders.');
-    expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
+    expect(getButton('Delete')).toBeEnabled();
   });
 
   it.each(WRITES)('shows how $operation ended after a missing stream could not be read again', async (sending) => {
@@ -1523,7 +1551,7 @@ describe('the page with its own actions and tags', () => {
     const { address, go, write } = await sendThenMiss(sending);
     await go(streamPath('other'));
     await (await describeOf('other')).answer(description('other'));
-    await screen.findByRole('heading', { level: 2, name: 'Overview' });
+    await waitFor(() => getHeading('Overview', 2));
     await write.answer(sending.accepted);
     expect(address()).toBe(streamPath('other'));
     expect(createWrapper().findModal()).toBeNull();

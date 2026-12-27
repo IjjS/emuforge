@@ -12,6 +12,7 @@ import { useState, type ComponentType } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../../lib/aws/client-factory';
+import { getButton } from '../../cloudscape-lookups.test';
 import { changed, type FieldErrors, type GroupProps } from './contract';
 import { dependent, follow, scopeOf, settle } from './dependent';
 import { FormFields } from './form-fields';
@@ -563,7 +564,7 @@ describe('a choice that follows its parent', () => {
     expect(shown('Log stream - optional')).toHaveTextContent('first');
     expect(submit()).toBe('blocked');
     handlers.DescribeLogStreams = () => logStreams(['first']);
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(getButton('Retry'));
     await waitFor(() => expect(submit()).toStrictEqual({ ...HELD, LogGroupName: '/b' }));
   });
 
@@ -605,9 +606,9 @@ describe('processors', () => {
   ])('sends %s with the text of %s', async (processorType, name, value) => {
     const { submit } = open(PROCESSING);
     await choose('Record processing - optional', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'Add processor' }));
+    fireEvent.click(getButton('Add processor'));
     await choose('Processor type', processorType);
-    fireEvent.click(screen.getByRole('button', { name: 'Add a parameter to processor 1' }));
+    fireEvent.click(getButton('Add a parameter to processor 1'));
     await choose('Parameter', name);
     type('Value', value);
     expect(submit()).toStrictEqual({
@@ -618,7 +619,7 @@ describe('processors', () => {
 
   it('offers all six types and eleven parameters, and only two of them as resources', async () => {
     const { submit } = open(PROCESSING);
-    fireEvent.click(screen.getByRole('button', { name: 'Add processor' }));
+    fireEvent.click(getButton('Add processor'));
     toggle('Processor type');
     expect(select('Processor type').findDropdown().findOptions()).toHaveLength(6);
     toggle('Processor type');
@@ -632,11 +633,11 @@ describe('processors', () => {
       [3, 'BufferSizeInMBs', '1'],
       [4, 'BufferIntervalInSeconds', '60'],
     ] as const) {
-      fireEvent.click(screen.getByRole('button', { name: 'Add a parameter to processor 1' }));
+      fireEvent.click(getButton('Add a parameter to processor 1'));
       await choose('Parameter', name, parameter(at, 1));
       type('Value', value, parameter(at, 1));
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Add a parameter to processor 1' }));
+    fireEvent.click(getButton('Add a parameter to processor 1'));
     toggle('Parameter', parameter(5, 1));
     expect(select('Parameter', parameter(5, 1)).findDropdown().findOptions()).toHaveLength(11);
     toggle('Parameter', parameter(5, 1));
@@ -660,10 +661,10 @@ describe('processors', () => {
 
   it('blocks a Lambda processor without its function', () => {
     const { submit } = open(PROCESSING, HELD_PROCESSING);
-    fireEvent.click(screen.getByRole('button', { name: 'Remove parameter 1 of processor 1' }));
+    fireEvent.click(getButton('Remove parameter 1 of processor 1'));
     expect(submit()).toBe('blocked');
     expect(screen.getByText('Add the LambdaArn parameter and choose a function.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add a parameter to processor 1' })).toHaveFocus();
+    expect(getButton('Add a parameter to processor 1')).toHaveFocus();
   });
 
   it('keeps the other rows and their order when one row changes', async () => {
@@ -680,9 +681,9 @@ describe('processors', () => {
     });
     type('Value', '\\n', parameter(1, 2));
     expect(submit()).toBeUndefined();
-    fireEvent.click(screen.getByRole('button', { name: 'Move processor 2 up' }));
+    fireEvent.click(getButton('Move processor 2 up'));
     expect(submit()).toStrictEqual({ Enabled: false, Processors: [delimiter, lambda, decompression] });
-    fireEvent.click(screen.getByRole('button', { name: 'Remove processor 1' }));
+    fireEvent.click(getButton('Remove processor 1'));
     expect(submit()).toStrictEqual({ Enabled: false, Processors: [lambda, decompression] });
   });
 
