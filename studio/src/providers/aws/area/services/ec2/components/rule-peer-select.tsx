@@ -2,7 +2,7 @@ import Box from '@cloudscape-design/components/box';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { ChoiceSelect, NOT_IN_LIST } from '../../../components/choice-select';
 import type { AreaConnection } from '../../../components/emulator-line';
@@ -37,6 +37,14 @@ interface Listed<T> {
 }
 
 type Page<T> = Awaited<ReturnType<ChoiceSource<T>['read']>>;
+
+/** The opened list of a selector inside `container`, or `undefined` while none is open. */
+// eslint-disable-next-line react-refresh/only-export-components -- the editor around the field asks what the field does
+export function openedList(container: Element | null | undefined): HTMLElement | undefined {
+  // The button alone: the list's text field says it is expanded always.
+  const id = container?.querySelector('button[aria-haspopup][aria-expanded="true"]')?.getAttribute('aria-controls');
+  return (id == null ? null : document.getElementById(id)) ?? undefined;
+}
 
 /** Why the list cannot be read, for as long as nothing at the field can change it. */
 function Unreadable({ state }: { state: ReadFailureState }) {
@@ -90,6 +98,20 @@ export function RulePeerSelect<T extends { id: string }>({
   useLayoutEffect(() => {
     if (focused.current) select.current?.focus();
   }, [down]);
+
+  // "Load more" goes while it reads. Focus that went with a control of the opened list moves to the list's own text
+  // field, where the arrows and Esc are the list's: from the page's body they would reach nothing.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const container = root.current;
+    if (container === null) return;
+    const observer = new MutationObserver(() => {
+      if (document.activeElement !== null && document.activeElement !== document.body) return;
+      openedList(container)?.querySelector('input')?.focus({ preventScroll: true });
+    });
+    observer.observe(container, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
 
   const { source: available, failure: unavailable } = useUnavailableChoices(source, connection);
   // Under the source's own key, so what was found stays when the list becomes unavailable.
@@ -157,6 +179,13 @@ export function RulePeerSelect<T extends { id: string }>({
 
   return (
     <div
+      ref={root}
+      onKeyDown={(event) => {
+        // The list closes on Esc from its text field alone; from its buttons the key would close the dialog around it.
+        if (event.key !== 'Escape' || openedList(root.current) === undefined) return;
+        event.stopPropagation();
+        select.current?.focus();
+      }}
       onFocus={() => {
         focused.current = true;
       }}

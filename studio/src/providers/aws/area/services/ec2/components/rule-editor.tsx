@@ -33,7 +33,7 @@ import {
   type RuleFields,
 } from '../rule-form';
 import { unavailableRead } from './ec2-read-unavailable';
-import { RulePeerSelect } from './rule-peer-select';
+import { openedList, RulePeerSelect } from './rule-peer-select';
 
 // "Edit rule" of S6 (issue 868, requirement R3): one rule of the group, replaced in place. It holds only what the
 // developer changed, over the rule as last read, so a reading made while it is open keeps both.
@@ -164,9 +164,11 @@ export function RuleEditor({
   const down = connection.result !== undefined && connection.result.kind !== 'connected';
 
   // Focus whose control went away or was disabled goes to the title, always there and with nothing to press by
-  // mistake: from the page's body Esc would not reach the dialog. After the fields' own effects, which come first.
+  // mistake: from the page's body Esc would not reach the dialog. After the fields' own effects, which come first. An
+  // opened list takes back the focus it loses, and would stay open behind the title.
   const title = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
+    if (openedList(title.current?.closest('[role="dialog"]')) !== undefined) return;
     const active = document.activeElement;
     if (active === null || active === document.body || active.matches('[role="dialog"] :disabled')) {
       title.current?.focus();
