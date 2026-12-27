@@ -216,13 +216,14 @@ describe('the key pairs list', () => {
     expect(screen.getByRole('heading', { level: 1, name: /Key pairs/ })).toBeInTheDocument();
   });
 
-  it('the name and the key pair ID keep room to stand whole on one line', async () => {
+  it('the name and the key pair ID keep room to stand whole on one line, the fingerprint on two', async () => {
     vi.mocked(api.listKeyPairs).mockResolvedValue([keyPair('dev')]);
     open();
     await waitFor(() => expect(names()).toEqual(['dev']));
     const minWidthOf = (name: string) => screen.getByRole<HTMLElement>('columnheader', { name }).style.minWidth;
     expect(minWidthOf('Name')).toBe('29ch');
-    expect(minWidthOf('Key pair ID')).toBe('29ch');
+    expect(minWidthOf('Key pair ID')).toBe('27ch');
+    expect(minWidthOf('Fingerprint')).toBe('30ch');
   });
 
   it('none → "No key pairs" with "Create key pair", which leads to the create address', async () => {
@@ -333,9 +334,14 @@ describe('the key pairs list', () => {
     expect(text(document.body)).toMatch(/Not started on port/);
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(isDisabled(screen.getByRole('button', { name: 'Refresh' }))).toBe(true);
+    // No key pair can be selected, so "Delete" gives the outage's reason.
+    expect(isDisabled(action('Delete'))).toBe(true);
+    expect(reasonOf(action('Delete'))).toMatch(/Not started on port/);
+    expect(reasonOf(action('Delete'))).not.toContain('Select one key pair.');
     vi.mocked(api.listKeyPairs).mockResolvedValue([keyPair('back')]);
     connection.change(connectedResult());
     await waitFor(() => expect(names()).toEqual(['back']));
+    expect(reasonOf(action('Delete'))).toContain('Select one key pair.');
   });
 
   it('no row selected → "Delete" unavailable with "Select one key pair."', async () => {

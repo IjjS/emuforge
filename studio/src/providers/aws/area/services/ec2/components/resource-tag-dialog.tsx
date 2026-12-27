@@ -174,6 +174,7 @@ function TagFields({ writes, resource, connection, action }: DialogProps & { act
           <div aria-live="polite">{blocked}</div>
           <KeyValuePairs
             columns={2}
+            minColumnWidth={220}
             ariaLabel="Tagged resource"
             items={[
               { label: resource.idLabel, value: <ValueText kind="name" value={target.id} /> },
