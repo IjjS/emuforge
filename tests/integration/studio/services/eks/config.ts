@@ -1,9 +1,13 @@
 import { expect } from '../../support/check';
 import type { Data } from './requests';
 
-export const remote = {
+export const multiple = {
   remoteNodeNetworks: [{ cidrs: ['10.80.0.0/16', '10.81.0.0/16'] }, { cidrs: ['10.82.0.0/16'] }],
   remotePodNetworks: [{ cidrs: ['10.83.0.0/16'] }, { cidrs: ['10.84.0.0/16'] }],
+};
+export const remote = {
+  remoteNodeNetworks: [{ cidrs: multiple.remoteNodeNetworks.flatMap((g) => g.cidrs) }],
+  remotePodNetworks: [{ cidrs: multiple.remotePodNetworks.flatMap((g) => g.cidrs) }],
 };
 export const empty = { remoteNodeNetworks: [], remotePodNetworks: [] };
 export const gateway = { gatewayApi: { crds: { managed: true } } };

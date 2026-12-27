@@ -1,11 +1,12 @@
+import { sentBodies } from './support/sent-bodies';
 import { test, expect, ownEmulatorStudio } from './support/request-check';
 import { directPost } from './support/aws-clients-general';
-import { setup, detail, settings, refusal, type Data, type Fixture } from './services/eks/requests';
+import { setup, detail, settings, refusal, sameRefusal, type Data, type Fixture } from './services/eks/requests';
 import { auto, remote, empty, logs, checkLogs, gateway, components } from './services/eks/config';
 import type { Ctx } from './support/check';
 
 async function create(ctx: Ctx, w: Fixture, kind: string, port = ctx.emulatorPort) {
-  const { input, VpcId } = await w.base();
+  const { input, VpcId } = await w.base(kind === 'compute');
   const request: Data = { ...input };
   if (kind === 'duplicate') {
     const existing = await w.seed(input);
@@ -89,6 +90,22 @@ async function create(ctx: Ctx, w: Fixture, kind: string, port = ctx.emulatorPor
       });
   }
   w.track();
+  if (request.outpostConfig) {
+    const sent = sentBodies(ctx);
+    await sameRefusal(
+      'CreateCluster',
+      () => w.eks.createCluster({ ...input, ...request }),
+      () => w.call('createCluster', request),
+    );
+    const writes = sent.filter((r) => r.path.split('?')[0].endsWith('/clusters'));
+    expect(writes).toHaveLength(1);
+    const { clientRequestToken, ...body } = JSON.parse(writes[0].text);
+    expect(body).toEqual(request);
+    expect(Boolean(await w.read())).toBe(false);
+    if (kind !== 'create-composed') return;
+    // The same settings without placement are a separate positive case.
+    delete request.outpostConfig;
+  }
   const accepted = await w.call('createCluster', request);
   expect(accepted.name).toBe(w.name);
   const stored = await w.active();

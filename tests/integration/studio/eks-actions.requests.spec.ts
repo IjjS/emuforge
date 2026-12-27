@@ -1,5 +1,5 @@
 import { test, expect, ownEmulatorStudio } from './support/request-check';
-import { setup, detail, refusal, pages } from './services/eks/requests';
+import { setup, detail, refusal, pages, sameRefusal } from './services/eks/requests';
 
 for (const kind of ['register', 'register-tags', 'register-refused']) {
   test('studio.eks-request-' + kind, async ({ ctx, studio }) => {
@@ -49,12 +49,51 @@ test('studio.eks-request-protected', async ({ ctx, studio }) => {
   expect(after.deletionProtection).toBe(true);
 });
 
-for (const kind of ['tags', 'connector-tags', 'put', 'remove', 'connector-put', 'connector-remove']) {
+test('studio.eks-request-tags', async ({ ctx }) => {
+  const { studio, emulatorPort } = await ownEmulatorStudio(ctx);
+  const w = await setup(ctx, studio, emulatorPort);
+  const c = await w.stacked();
+  const resourceArn = c.arn!;
+  const { tags } = await w.eks.listTagsForResource({ resourceArn });
+  expect(tags).toEqual(c.tags);
+  expect(tags?.blank).toBe('');
+  expect(Object.keys(tags!).some((key) => key.startsWith('aws:'))).toBe(true);
+  expect(await w.call('listTagsForResource', resourceArn)).toEqual(tags);
+});
+
+test('studio.eks-request-system-create', async ({ ctx, studio }) => {
+  const w = await setup(ctx, studio);
+  const { input } = await w.base();
+  const request = { ...input, tags: { origin: w.name, blank: '', keep: 'yes', 'aws:local': 'old' } };
+  w.track();
+  await sameRefusal(
+    'CreateCluster',
+    () => w.eks.createCluster(request),
+    () => w.call('createCluster', request),
+  );
+  expect(Boolean(await w.read())).toBe(false);
+});
+
+test('studio.eks-request-system-put', async ({ ctx, studio }) => {
+  const w = await setup(ctx, studio);
+  const original = { origin: w.name, blank: '', keep: 'yes' };
+  const c = await w.seed({ ...(await w.base()).input, tags: original });
+  const resourceArn = c.arn!;
+  const tags = { new: 'added', origin: 'changed', 'aws:local': 'changed' };
+  await sameRefusal(
+    'TagResource',
+    () => w.eks.tagResource({ resourceArn, tags }),
+    () => w.call('tagResource', resourceArn, tags),
+  );
+  expect((await w.eks.listTagsForResource({ resourceArn })).tags).toEqual(original);
+  expect((await w.active()).tags).toEqual(original);
+});
+
+for (const kind of ['connector-tags', 'put', 'remove', 'connector-put', 'connector-remove']) {
   test('studio.eks-request-' + kind, async ({ ctx, studio }) => {
     const w = await setup(ctx, studio);
     const connector = kind.startsWith('connector-');
     const tags: Record<string, string> = { origin: w.name, blank: '', keep: 'yes' };
-    if (!connector && kind !== 'remove') tags['aws:local'] = 'old';
     const c = connector ? await w.register(tags) : await w.seed({ ...(await w.base()).input, tags });
     const resourceArn = c.arn!;
     const read = async () => (await w.eks.listTagsForResource({ resourceArn })).tags;
@@ -65,7 +104,7 @@ for (const kind of ['tags', 'connector-tags', 'put', 'remove', 'connector-put', 
     }
     const expected = { ...tags };
     if (kind.endsWith('put')) {
-      const additions = connector ? { new: 'added' } : { new: 'added', origin: 'changed', 'aws:local': 'changed' };
+      const additions = connector ? { new: 'added' } : { new: 'added', origin: 'changed', another: '' };
       await w.call('tagResource', resourceArn, additions);
       Object.assign(expected, additions);
     } else {

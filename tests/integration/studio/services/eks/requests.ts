@@ -42,6 +42,23 @@ export async function refusal(request: Promise<unknown>, operation: string) {
   return error.failure;
 }
 
+// The independent call must itself be refused. Compare the service code and complete reason.
+export async function sameRefusal(
+  operation: string,
+  direct: () => Promise<unknown>,
+  throughStudio: () => Promise<unknown>,
+) {
+  const error = await direct().then(
+    () => undefined,
+    (e) => e,
+  );
+  expect(error?.$metadata?.httpStatusCode).toBeGreaterThanOrEqual(400);
+  expect(error.message).toBeTruthy();
+  const failure = await refusal(throughStudio(), operation);
+  expect(failure.code).toBe(error.name);
+  expect(failure.message).toBe(error.message);
+}
+
 // No cluster object is ever an assertion operand. Even a failed comparison must not print CA or connector material.
 export function settings(record: Data) {
   const {

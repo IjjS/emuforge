@@ -1,7 +1,8 @@
 import { test, expect } from './support/request-check';
-import { setup, settings, type Data } from './services/eks/requests';
+import { setup, settings, sameRefusal, type Data } from './services/eks/requests';
 import {
   auto,
+  multiple,
   remote,
   empty,
   logs,
@@ -215,3 +216,15 @@ for (const kind of cases) {
     }
   });
 }
+
+test('studio.eks-request-edit-remote-refused', async ({ ctx, studio }) => {
+  const w = await setup(ctx, studio);
+  const before = await w.seed({ ...(await w.base()).input, remoteNetworkConfig: remote });
+  const request = { name: w.name, remoteNetworkConfig: multiple };
+  await sameRefusal(
+    'UpdateClusterConfig',
+    () => w.eks.updateClusterConfig(request),
+    () => w.call('updateClusterConfig', request),
+  );
+  expect(settings(await w.active())).toEqual(settings(before));
+});

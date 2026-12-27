@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Agent } from 'node:https';
 import { NodeHttpHandler } from '@smithy/node-http-handler';
+import { CloudFormation, StackStatus } from '@aws-sdk/client-cloudformation';
 import { CloudWatchLogs } from '@aws-sdk/client-cloudwatch-logs';
 import { EC2 } from '@aws-sdk/client-ec2';
 import {
@@ -25,6 +26,17 @@ export async function until<T>(what: string, read: () => Promise<T | undefined>)
   return result;
 }
 
+// Allocate distinct /64s within the IPv6 range assigned to this VPC.
+function subnetBlock(block: string, index: number) {
+  const [address, bits] = block.split('/');
+  const [head, tail] = address.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const words = [...left, ...Array(8 - left.length - right.length).fill('0'), ...right];
+  if (Number(bits) > 64 || index >= 2 ** (64 - Number(bits))) throw new EnvError('Insufficient VPC address space');
+  words[3] = (parseInt(words[3], 16) + index).toString(16);
+  return words.slice(0, 4).join(':') + '::/64';
+}
 export type World = ReturnType<typeof world>;
 export function world(ctx: Ctx, port = ctx.emulatorPort) {
   const dir = emulatorDir(ctx.home, port);
@@ -86,17 +98,25 @@ export function world(ctx: Ctx, port = ctx.emulatorPort) {
     own(() => ec2.deleteSecurityGroup({ GroupId }));
     return GroupId!;
   }
-  async function network(suffix = 'net') {
+  async function network(suffix = 'net', dual = false) {
     const label = name + '-' + suffix;
-    const { Vpc } = await ec2.createVpc({ CidrBlock: '10.40.0.0/16' });
+    const { Vpc } = await ec2.createVpc({ CidrBlock: '10.40.0.0/16', AmazonProvidedIpv6CidrBlock: dual || undefined });
     const VpcId = Vpc!.VpcId!;
     own(() => ec2.deleteVpc({ VpcId }));
+    const block = dual
+      ? await until(
+          'VPC IPv6 block',
+          async () =>
+            (await ec2.describeVpcs({ VpcIds: [VpcId] })).Vpcs?.[0].Ipv6CidrBlockAssociationSet?.[0]?.Ipv6CidrBlock,
+        )
+      : undefined;
     const subnetIds: string[] = [];
     for (const [i, zone] of ['a', 'b', 'a'].entries()) {
       const { Subnet } = await ec2.createSubnet({
         VpcId,
         CidrBlock: '10.40.' + i + '.0/24',
         AvailabilityZone: 'us-east-1' + zone,
+        Ipv6CidrBlock: block ? subnetBlock(block, i) : undefined,
       });
       const SubnetId = Subnet!.SubnetId!;
       own(() => ec2.deleteSubnet({ SubnetId }));
@@ -105,9 +125,9 @@ export function world(ctx: Ctx, port = ctx.emulatorPort) {
     await ec2.createTags({ Resources: [VpcId, ...subnetIds], Tags: [{ Key: 'Name', Value: label }] });
     return { VpcId, subnetIds, label };
   }
-  async function base() {
+  async function base(dual = false) {
     const { Arn: roleArn } = await role();
-    const { VpcId, subnetIds } = await network();
+    const { VpcId, subnetIds } = await network('net', dual);
     const input = { name, roleArn: roleArn!, resourcesVpcConfig: { subnetIds: subnetIds.slice(0, 2) } };
     return { input, VpcId, subnetIds };
   }
@@ -219,6 +239,38 @@ export function world(ctx: Ctx, port = ctx.emulatorPort) {
     });
     return Outpost!;
   }
+  // CloudFormation adds system tags which cannot be created by an end user through EKS.
+  async function stacked() {
+    const { input } = await base();
+    const cf = new CloudFormation(options());
+    own(async () => cf.destroy());
+    const StackName = name + '-stack';
+    const Properties = {
+      RoleArn: input.roleArn,
+      ResourcesVpcConfig: { SubnetIds: input.resourcesVpcConfig.subnetIds },
+      Tags: [{ Key: 'origin', Value: name }],
+    };
+    await cf.createStack({
+      StackName,
+      TemplateBody: JSON.stringify({ Resources: { Cluster: { Type: 'AWS::EKS::Cluster', Properties } } }),
+    });
+    let target: string | undefined;
+    own(async () => {
+      await cf.deleteStack({ StackName });
+      if (target) await gone(target);
+    });
+    await until('stack creation', async () => {
+      const status = (await cf.describeStacks({ StackName })).Stacks?.[0].StackStatus;
+      if (status === StackStatus.CREATE_IN_PROGRESS) return undefined;
+      expect(status).toBe(StackStatus.CREATE_COMPLETE);
+      return true;
+    });
+    target = (await cf.describeStackResources({ StackName })).StackResources?.[0].PhysicalResourceId;
+    if (!target) throw new EnvError('Missing stack cluster');
+    const cluster = await active(target);
+    await eks.tagResource({ resourceArn: cluster.arn!, tags: { blank: '' } });
+    return active(target);
+  }
   async function placement() {
     await ec2.createPlacementGroup({ GroupName: name, Strategy: 'spread' });
     own(() => ec2.deletePlacementGroup({ GroupName: name }));
@@ -249,5 +301,6 @@ export function world(ctx: Ctx, port = ctx.emulatorPort) {
     key,
     outpost,
     placement,
+    stacked,
   };
 }
