@@ -136,6 +136,16 @@ export function ignoreRelease(field: HTMLElement) {
   window.addEventListener('mousedown', () => waiting.abort(), { capture: true, signal });
 }
 
+/**
+ * Whether the browser itself moved the page up from `pageAt`: the document got shorter than that, so the page stands at
+ * its new end. A page scrolled up by the developer stands above the end.
+ */
+export function broughtUpByEnd(pageAt: number): boolean {
+  const { scrollHeight, clientHeight } = document.documentElement;
+  // The heights are whole pixels, the page's position is not.
+  return window.scrollY < pageAt && window.scrollY >= scrollHeight - clientHeight - 1;
+}
+
 /** Moves the page by the least that takes `target` out from under the bars or the window's end; not when it is clear. */
 export function clearOfBars(field: HTMLElement, target: Element) {
   if (!onPage(field)) return;
@@ -223,10 +233,15 @@ export function choiceInSight(field: HTMLElement): boolean {
   return top >= list.top - 1 && top + Math.min(height, ROW) <= list.bottom + 1;
 }
 
-/** Whether what stands around the choices of the open list takes more of it than they do, while they need more room. */
+/**
+ * Whether what stands around the choices of the open list takes more of it than they do, while they need more room; of a
+ * list without choices, whether what it says goes past its end, over the page below.
+ */
 export function choicesCrowded(field: HTMLElement): boolean {
   const options = field.querySelector('[role="listbox"]');
   const list = options?.closest('[role="dialog"]');
   if (options === null || list === null || list === undefined) return false;
+  // The heights are rounded to whole pixels, each on its own.
+  if (options.querySelector('[role="option"]') === null) return list.scrollHeight > list.clientHeight + 1;
   return options.scrollHeight > options.clientHeight && options.clientHeight < list.clientHeight / 2;
 }

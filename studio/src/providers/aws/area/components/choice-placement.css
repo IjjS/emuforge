@@ -13,3 +13,9 @@
   max-block-size: max(2.5lh, 25dvh - 2lh);
   overscroll-behavior: contain;
 }
+
+/* With no choice above them the words take the room a choice would have, inside the shortest list, and again end in a
+   cut line there. */
+.aws-area-choice-failure-alone[role='region'] {
+  max-block-size: max(4.5lh, 50dvh - 9lh);
+}

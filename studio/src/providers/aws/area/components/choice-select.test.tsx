@@ -1374,6 +1374,174 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
     });
   });
 
+  describe('"Retry" of a refused first read whose long reason held the page down', () => {
+    /** The page at 1713, its end while the reason is shown; the document ends at 1613 once "Loading" stands there. */
+    const RETRY_AT = 1713;
+    const SHORTER_END = 1613;
+    let at: number;
+    let end: number;
+
+    beforeEach(() => {
+      at = 0;
+      end = RETRY_AT;
+      vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => at);
+      vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockImplementation(() => end);
+      // What has the focus stands 1400 pixels down the document, and moves on the window as the page does.
+      const moves = vi.mocked(window.scrollBy).getMockImplementation();
+      vi.mocked(window.scrollBy).mockImplementation((to?: ScrollToOptions | number) => {
+        at += typeof to === 'object' ? (to.top ?? 0) : 0;
+        place();
+        (moves as ((to?: ScrollToOptions | number) => void) | undefined)?.(to);
+      });
+    });
+    const place = () => {
+      places = { filter: [1400 - at, 1430 - at], list: [1400 - at, 1700 - at] };
+    };
+    const scrollTo = (top: number) => {
+      at = top;
+      place();
+      fireEvent.scroll(window);
+    };
+    /** Presses "Retry" at the page's end; the document gets shorter under it, as far as the browser tells or not yet. */
+    const askAgain = async (filtering: ChoiceFiltering, told: 'told' | 'not told') => {
+      let answer: (page: TokenPage<Thing>) => void = () => undefined;
+      read
+        .mockRejectedValueOnce(new RequestError({ kind: 'other', operation: 'ListThings', code: 'Broken' }))
+        .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+      open({ filtering });
+      press();
+      await waitFor(() => expect(select().findErrorRecoveryButton()).not.toBeNull());
+      scrollTo(RETRY_AT);
+      select().findErrorRecoveryButton()?.click();
+      await waitFor(() => expect(statusText()).toBe('Loading things'));
+      expect(movesOfPage()).toEqual([]);
+      return {
+        shorten: () => {
+          end = SHORTER_END;
+          at = SHORTER_END;
+          place();
+          if (told === 'told') fireEvent.scroll(window);
+        },
+        answer: async () => {
+          act(() => answer({ items: [thing('a')] }));
+          await waitFor(() => expect(screen.getByTestId('reads-in-flight')).toHaveTextContent('0'));
+        },
+      };
+    };
+    const FILTERINGS = ['sent', 'none'] as const;
+
+    it.each(FILTERINGS.flatMap((filtering) => [[filtering, 'told'] as const, [filtering, 'not told'] as const]))(
+      'filter "%s", the page brought up to the new end, %s before the answer → what has the focus is in sight',
+      async (filtering, told) => {
+        const { shorten, answer } = await askAgain(filtering, told);
+        shorten();
+        await answer();
+        expect(movesOfPage()).toEqual([1400 - SHORTER_END]);
+        expect(at).toBe(1400);
+        expect(holder(filtering)).toHaveFocus();
+        expect(read).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it.each(
+      FILTERINGS.flatMap((filtering) => [
+        [filtering, 'up from there', [1550]] as const,
+        [filtering, 'away and back to it', [1340, 1400]] as const,
+        [filtering, 'back down to the end', [1500, SHORTER_END]] as const,
+      ]),
+    )('filter "%s", then scrolled %s by the developer → it stays there', async (filtering, _, stops) => {
+      const { shorten, answer } = await askAgain(filtering, 'told');
+      shorten();
+      const moved = movesOfPage().length;
+      for (const stop of stops) scrollTo(stop);
+      await answer();
+      expect(movesOfPage()).toHaveLength(moved);
+      expect(at).toBe(stops.at(-1));
+      expect(holder(filtering)).toHaveFocus();
+    });
+
+    it('scrolled by the developer before the document gets shorter → the page is not brought back', async () => {
+      const { shorten, answer } = await askAgain('sent', 'told');
+      scrollTo(1650);
+      shorten();
+      await answer();
+      expect(movesOfPage()).toEqual([]);
+      expect(at).toBe(SHORTER_END);
+    });
+
+    it('the focus on another control as the document gets shorter → the page is not brought back', async () => {
+      render(<button type="button">Elsewhere</button>);
+      const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+      const { shorten, answer } = await askAgain('sent', 'told');
+      act(() => elsewhere.focus());
+      shorten();
+      await answer();
+      expect(movesOfPage()).toEqual([]);
+      expect(elsewhere).toHaveFocus();
+    });
+  });
+
+  describe('a refused first read whose reason does not fit in the list', () => {
+    const REASON = 'The user is not allowed to list the things. '.repeat(12).trim();
+    const DENIED = new RequestError({ kind: 'access-denied', operation: 'ListThings', message: REASON });
+    /** The list has 140 pixels; Cloudscape's own status needs `needed`, and the words in their box more than it has. */
+    const stateList = (needed: number) => {
+      const boxed = () => document.querySelector('.aws-area-choice-failure') !== null;
+      vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+        if (this.matches('.aws-area-choice-failure')) return 380;
+        return this.matches('[role="dialog"]') ? (boxed() ? 140 : needed) : 0;
+      });
+      vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+        if (this.matches('.aws-area-choice-failure')) return 64;
+        return this.matches('[role="dialog"]') ? 140 : 0;
+      });
+    };
+
+    it.each(['sent', 'none'] as const)(
+      'filter "%s" → the whole reason scrolls by key inside the list, alone, and "Retry" beside it reads again',
+      async (filtering) => {
+        stateList(583);
+        read.mockRejectedValueOnce(DENIED).mockResolvedValueOnce({ items: [thing('a')] });
+        open({ filtering });
+        press();
+        const reason = await screen.findByRole('region', { name: /The things could not be loaded/ });
+        expect(text(reason)).toContain(REASON);
+        expect(dropdownText()).not.toContain('No things');
+        expect(select().findErrorRecoveryButton()).toBeNull();
+        expect(holder(filtering)).toHaveFocus();
+        await userEvent.tab();
+        expect(reason).toHaveFocus();
+        await userEvent.tab();
+        const retry = screen.getByRole('button', { name: 'Retry' });
+        expect(retry).toHaveFocus();
+        createWrapper(retry).keydown(13);
+        expect(holder(filtering)).toHaveFocus();
+        await waitFor(() => expectOptions({ a: 'a' }));
+        expect(screen.queryByRole('region')).toBeNull();
+        expect(read).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it('a reason that fits → Cloudscape says it, as before', async () => {
+      stateList(141);
+      read.mockRejectedValue(DENIED);
+      open();
+      press();
+      await waitFor(() => expect(dropdownText()).toContain(REASON));
+      expect(select().findErrorRecoveryButton()).not.toBeNull();
+      expect(document.querySelector('.aws-area-choice-failure')).toBeNull();
+    });
+
+    it('an operation the emulator lacks → Cloudscape says it, as before', async () => {
+      stateList(583);
+      read.mockRejectedValue(new RequestError({ kind: 'not-implemented', operation: 'ListThings' }));
+      open();
+      press();
+      await waitFor(() => expect(dropdownText()).toContain('501 Not Implemented for ListThings.'));
+      expect(document.querySelector('.aws-area-choice-failure')).toBeNull();
+    });
+  });
+
   describe('a window of another size', () => {
     /** Sizes the window as a phone held upright, or on its side; the page's width is the window's. */
     const sizeWindow = (width: number, height: number) => {

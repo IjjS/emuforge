@@ -11,6 +11,7 @@ import { flushSync } from 'react-dom';
 
 import type { RequestFailure } from '../../../../lib/aws/request';
 import {
+  broughtUpByEnd,
   choiceInSight,
   choicesCrowded,
   clearOfBars,
@@ -138,6 +139,13 @@ function focusTargetOf(field: HTMLElement | null): HTMLElement | null {
   );
 }
 
+/** What "Load more" or "Retry" gave the focus to, where the page then stood, and whether the developer scrolled it since. */
+interface AwaitedChoices {
+  target: HTMLElement;
+  pageAt: number;
+  scrolled: boolean;
+}
+
 /** Apply Cloudscape's current input text before the browser can select from the dropdown. */
 function LocalFilterText({ text, onChange }: { text: string; onChange: (text: string) => void }) {
   useLayoutEffect(() => {
@@ -146,13 +154,21 @@ function LocalFilterText({ text, onChange }: { text: string; onChange: (text: st
   return null;
 }
 
+interface SmallFailureProps {
+  words: string;
+  /** No choice stands above the words, which then take its room. */
+  alone: boolean;
+  onRetry: () => void;
+  onPlaced: () => void;
+}
+
 /**
  * The words and "Retry" of a failed page at the end of a list with little room. Cloudscape's own error status takes a
  * string and shows all of it at once, in which a long reason can leave no room for the choices kept above it. Here words
  * too long for their box scroll in it, by the keyboard too, and "Retry" stands below it, always in sight. `onPlaced`
  * runs before each height it takes is painted.
  */
-function SmallFailure({ words, onRetry, onPlaced }: { words: string; onRetry: () => void; onPlaced: () => void }) {
+function SmallFailure({ words, alone, onRetry, onPlaced }: SmallFailureProps) {
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
   const [scrolls, setScrolls] = useState(false);
@@ -179,7 +195,7 @@ function SmallFailure({ words, onRetry, onPlaced }: { words: string; onRetry: ()
       <div
         ref={box}
         id={id}
-        className="aws-area-choice-failure"
+        className={alone ? 'aws-area-choice-failure aws-area-choice-failure-alone' : 'aws-area-choice-failure'}
         {...(scrolls ? { tabIndex: 0, role: 'region', 'aria-labelledby': id } : {})}
       >
         <LiveRegion tagName="span">
@@ -195,6 +211,25 @@ function SmallFailure({ words, onRetry, onPlaced }: { words: string; onRetry: ()
 /** Brings `element` into view by the shortest way, where the document can scroll (one without a layout cannot). */
 function scrollToNearest(element: Partial<Pick<HTMLElement, 'scrollIntoView'>> | null | undefined): void {
   element?.scrollIntoView?.({ block: 'nearest' });
+}
+
+/**
+ * Notes whether the page was scrolled from where `awaited` has it. A long reason that gives way to "Loading" can leave
+ * the document shorter than that, and the browser then brings the page up to its new end. That is no scroll of the
+ * developer's: what has the focus is brought back into view at once, since a page left at its end is moved down again
+ * by the browser as the document grows with the choices.
+ */
+function followPage(field: HTMLElement, awaited: AwaitedChoices) {
+  if (awaited.scrolled || window.scrollY === awaited.pageAt) return;
+  if (!broughtUpByEnd(awaited.pageAt)) {
+    awaited.scrolled = true;
+    return;
+  }
+  if (awaited.target === awaited.target.ownerDocument.activeElement) {
+    scrollToNearest(awaited.target);
+    clearOfBars(field, awaited.target);
+  }
+  awaited.pageAt = window.scrollY;
 }
 
 /** An option as Cloudscape takes it, without the heading the source named for it. */
@@ -244,12 +279,11 @@ export function useChoiceField<T>(
   const choices = usePagedChoices(source, opened && lockedBy === undefined, text);
 
   const readsOnOpen = source.readAgainOnOpen === true;
-  // What "Load more" or "Retry" gave the focus to, where the page then stood and whether it has been scrolled from there
-  // since, until the choices it asked for are rendered or the list closes.
-  const awaitingChoices = useRef<{ target: HTMLElement; pageAt: number; scrolled: boolean }>(null);
+  /** Held until the choices asked for are rendered or the list closes. */
+  const awaitingChoices = useRef<AwaitedChoices>(null);
   const pressed = useRef(false);
   const [tight, setTight] = useState(false);
-  /** The failure whose words, in Cloudscape's own status, left the choices too little room. */
+  /** The failure whose words, in Cloudscape's own status, left the choices too little room, or did not fit in the list. */
   const [crowding, setCrowding] = useState<RequestFailure>();
   /** The failure that the open list was seen to say in the words given here, with "Retry". */
   const [offered, setOffered] = useState<RequestFailure>();
@@ -268,7 +302,10 @@ export function useChoiceField<T>(
         setTight(room.tight);
         if (room.moved && pressed.current) ignoreRelease(field);
         // A page can fail while the list is closed, which then shows nothing of it.
-        if (canOfferRetry(field)) setOffered(choices.failure);
+        if (canOfferRetry(field)) {
+          setOffered(choices.failure);
+          if (choicesCrowded(field)) setCrowding(choices.failure);
+        }
       } else {
         releasePageEnd(field);
         // The room given to the list may have taken the field, which has the focus again, under the bars.
@@ -316,8 +353,7 @@ export function useChoiceField<T>(
     // of an element inside the page, as the options, does not come here, and the page's own move as "Load more" was
     // pressed is told only later, with the page where that move left it.
     const noteScroll = () => {
-      const awaited = awaitingChoices.current;
-      if (awaited !== null && window.scrollY !== awaited.pageAt) awaited.scrolled = true;
+      if (awaitingChoices.current !== null) followPage(field, awaitingChoices.current);
     };
     window.addEventListener('scroll', noteScroll, { signal });
 
@@ -387,14 +423,21 @@ export function useChoiceField<T>(
   // that was, even back to where it stood, is left where the developer put it. The focus itself is not moved. After a
   // failure the target is kept for "Retry".
   const failed = choices.failure !== undefined;
+  // Looked at as each state is rendered too: an answer can come before the browser tells of the page it brought up.
+  useLayoutEffect(() => {
+    if (fieldRef.current !== null && awaitingChoices.current !== null) {
+      followPage(fieldRef.current, awaitingChoices.current);
+    }
+  }, [choices.loading, failed]);
   useEffect(() => {
     if (choices.loading) return;
     const field = fieldRef.current;
     const awaited = awaitingChoices.current;
     if (!failed) awaitingChoices.current = null;
     if (field === null || awaited === null) return;
-    const { target, pageAt, scrolled } = awaited;
-    if (target !== target.ownerDocument.activeElement || scrolled || window.scrollY !== pageAt) return;
+    followPage(field, awaited);
+    const { target, scrolled } = awaited;
+    if (target !== target.ownerDocument.activeElement || scrolled) return;
     if (!failed) scrollToNearest(target);
     clearOfBars(field, target);
     awaited.pageAt = window.scrollY;
@@ -417,13 +460,12 @@ export function useChoiceField<T>(
   }
   // A further page is read when the developer asks for it with "Load more" at the list's end, never by itself.
   const more = statusType === 'finished' && choices.more;
-  // The failure leaves room for the choices it stands under; with none to keep, Cloudscape's own status says it. So it
-  // does for an operation the emulator lacks, and for a form that has words of its own or offers no "Retry".
+  // The failure leaves room for the choices it stands under, and with none stays inside the list, which Cloudscape's own
+  // status leaves for the page below it. That status still says an operation the emulator lacks, and the words of a form
+  // that has its own or offers no "Retry".
+  const alone = options.length === 0;
   const smallFailure =
-    statusType === 'error' &&
-    offered === choices.failure &&
-    (tight || crowding === choices.failure) &&
-    options.length > 0;
+    statusType === 'error' && offered === choices.failure && ((tight && !alone) || crowding === choices.failure);
   // A refused further page takes room from the choices, which can hide the highlighted one while a key still chooses it.
   const keepChoiceInSight = () => {
     const target = awaitingChoices.current?.target;
@@ -469,10 +511,11 @@ export function useChoiceField<T>(
       loadingText: `Loading ${things}`,
       errorText: failureText,
       recoveryText: RETRY,
-      empty,
+      // The list's own words that it holds nothing would stand beside those of the failure.
+      empty: smallFailure ? null : empty,
       disabled: lockedBy !== undefined,
       ...(finishedText === undefined ? {} : { finishedText }),
-      noMatch,
+      noMatch: smallFailure ? null : noMatch,
       ...(filtering === 'none'
         ? {}
         : {
@@ -501,7 +544,12 @@ export function useChoiceField<T>(
           <>
             {syncText && <LocalFilterText text={filterText} onChange={setText} />}
             {smallFailure && (
-              <SmallFailure words={failureText} onRetry={() => readOn(choices.retry)} onPlaced={keepChoiceInSight} />
+              <SmallFailure
+                words={failureText}
+                alone={alone}
+                onRetry={() => readOn(choices.retry)}
+                onPlaced={keepChoiceInSight}
+              />
             )}
             {more && (
               <Box padding={{ vertical: tight ? 'xxs' : 'xs', horizontal: 's' }}>
