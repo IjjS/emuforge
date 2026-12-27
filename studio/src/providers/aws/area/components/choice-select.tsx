@@ -118,6 +118,17 @@ interface FieldParts<T> {
   >;
 }
 
+const RETRY = 'Retry';
+
+/**
+ * Whether the open list of `field` says `words` with "Retry". A form may give Cloudscape's status words of its own, or
+ * take "Retry" from it, after this hook has given its props: only what the list then shows tells.
+ */
+function offersRetry(field: HTMLElement, words: string): boolean {
+  if (!field.textContent.includes(words)) return false;
+  return [...field.querySelectorAll('button, [role="button"]')].some((control) => control.textContent === RETRY);
+}
+
 /** Apply Cloudscape's current input text before the browser can select from the dropdown. */
 function LocalFilterText({ text, onChange }: { text: string; onChange: (text: string) => void }) {
   useLayoutEffect(() => {
@@ -151,7 +162,7 @@ function SmallFailure({ words, onRetry, onPlaced }: { words: string; onRetry: ()
   }, [words, scrolls]);
   const retry = (
     <Link fontSize="body-s" onFollow={onRetry}>
-      Retry
+      {RETRY}
     </Link>
   );
   return (
@@ -224,13 +235,21 @@ export function useChoiceField<T>(
   const choices = usePagedChoices(source, opened && lockedBy === undefined, text);
 
   const readsOnOpen = source.readAgainOnOpen === true;
-  // What "Load more" gave the focus to and where the page then stood, until the choices it asked for are rendered or the
-  // list closes.
-  const awaitingChoices = useRef<{ target: HTMLElement; pageAt: number }>(null);
+  // What "Load more" gave the focus to, where the page then stood and whether it has been scrolled from there since, until
+  // the choices it asked for are rendered or the list closes.
+  const awaitingChoices = useRef<{ target: HTMLElement; pageAt: number; scrolled: boolean }>(null);
   const pressed = useRef(false);
   const [tight, setTight] = useState(false);
   /** The failure whose words, in Cloudscape's own status, left the choices too little room. */
   const [crowding, setCrowding] = useState<RequestFailure>();
+  /** The failure that the open list was seen to say in the words given here, with "Retry". */
+  const [offered, setOffered] = useState<RequestFailure>();
+  const failureText =
+    choices.failure === undefined
+      ? ''
+      : `The ${things} could not be loaded: ${failureWords(choices.failure, connection, things)}`;
+  const canOfferRetry = (field: HTMLElement) =>
+    choices.failure !== undefined && choices.failure.kind !== 'not-implemented' && offersRetry(field, failureText);
   const handleExpansion = useEffectEvent((expanded: boolean, trigger: HTMLElement) => {
     const field = fieldRef.current;
     if (!expanded) awaitingChoices.current = null;
@@ -239,6 +258,8 @@ export function useChoiceField<T>(
         const room = makeRoomBelow(field, trigger);
         setTight(room.tight);
         if (room.moved && pressed.current) ignoreRelease(field);
+        // A page can fail while the list is closed, which then shows nothing of it.
+        if (canOfferRetry(field)) setOffered(choices.failure);
       } else {
         releasePageEnd(field);
         // The room given to the list may have taken the field, which has the focus again, under the bars.
@@ -279,7 +300,17 @@ export function useChoiceField<T>(
     const listeners = new AbortController();
     const { signal } = listeners;
     trigger.addEventListener('mousedown', () => (pressed.current = true), { signal, capture: true });
-    window.addEventListener('mouseup', () => (pressed.current = false), { signal });
+    // In the capture phase: the release that `ignoreRelease` keeps from the list ends the press too.
+    window.addEventListener('mouseup', () => (pressed.current = false), { signal, capture: true });
+
+    // A page scrolled away and back while a further page is read has been moved by the developer all the same. The scroll
+    // of an element inside the page, as the options, does not come here, and the page's own move as "Load more" was
+    // pressed is told only later, with the page where that move left it.
+    const noteScroll = () => {
+      const awaited = awaitingChoices.current;
+      if (awaited !== null && window.scrollY !== awaited.pageAt) awaited.scrolled = true;
+    };
+    window.addEventListener('scroll', noteScroll, { signal });
 
     // Cloudscape does not fit an open list to a window of another size. One that is no longer wholly in sight, or shows no
     // choice any more, closes to its field, to be opened again with the room there is now. It is looked at once the page
@@ -338,16 +369,16 @@ export function useChoiceField<T>(
     if (field !== null && target !== null && target !== undefined) {
       scrollToNearest(target);
       clearOfBars(field, target);
-      awaitingChoices.current = { target, pageAt: window.scrollY };
+      awaitingChoices.current = { target, pageAt: window.scrollY, scrolled: false };
     }
     read();
   };
   const items = choices.choices ?? [];
 
   // The choices or the failure that end the read change the list's height, which can take the filter under the bars. It is
-  // brought back only while the same opening still has the focus there and the page stands where it stood at the request:
-  // a page scrolled since is left where the developer put it. The focus itself is not moved. After a failure the target is
-  // kept for "Retry".
+  // brought back only while the same opening still has the focus there and the page was not scrolled since the request: one
+  // that was, even back to where it stood, is left where the developer put it. The focus itself is not moved. After a
+  // failure the target is kept for "Retry".
   const failed = choices.failure !== undefined;
   useEffect(() => {
     if (choices.loading) return;
@@ -355,8 +386,8 @@ export function useChoiceField<T>(
     const awaited = awaitingChoices.current;
     if (!failed) awaitingChoices.current = null;
     if (field === null || awaited === null) return;
-    const { target, pageAt } = awaited;
-    if (target !== target.ownerDocument.activeElement || window.scrollY !== pageAt) return;
+    const { target, pageAt, scrolled } = awaited;
+    if (target !== target.ownerDocument.activeElement || scrolled || window.scrollY !== pageAt) return;
     if (!failed) scrollToNearest(target);
     clearOfBars(field, target);
     awaited.pageAt = window.scrollY;
@@ -379,24 +410,30 @@ export function useChoiceField<T>(
   }
   // A further page is read when the developer asks for it with "Load more" at the list's end, never by itself.
   const more = statusType === 'finished' && choices.more;
-  const failureText =
-    choices.failure === undefined
-      ? ''
-      : `The ${things} could not be loaded: ${failureWords(choices.failure, connection, things)}`;
-  // The failure leaves room for the choices it stands under; with none to keep, Cloudscape's own status says it.
-  const smallFailure = (tight || crowding === choices.failure) && statusType === 'error' && options.length > 0;
+  // The failure leaves room for the choices it stands under; with none to keep, Cloudscape's own status says it. So it
+  // does for an operation the emulator lacks, and for a form that has words of its own or offers no "Retry".
+  const smallFailure =
+    statusType === 'error' &&
+    offered === choices.failure &&
+    (tight || crowding === choices.failure) &&
+    options.length > 0;
   // A refused further page takes room from the choices, which can hide the highlighted one while a key still chooses it.
   const keepChoiceInSight = () => {
     const target = awaitingChoices.current?.target;
     if (fieldRef.current === null || target === undefined || target !== target.ownerDocument.activeElement) return;
     keepHighlighted(fieldRef.current);
   };
-  const keepAfterFailure = useEffectEvent(keepChoiceInSight);
-  // Cloudscape's status is tried first where the window has room, and measured before it is painted.
+  // Cloudscape's status is tried first, and what it says and the room it leaves are looked at before it is painted.
+  const lookAtFailure = useEffectEvent((failure: RequestFailure, field: HTMLElement) => {
+    const offers = canOfferRetry(field);
+    const crowded = offers && choicesCrowded(field);
+    if (offers) setOffered(failure);
+    if (crowded) setCrowding(failure);
+    if (!offers || !(tight || crowded)) keepChoiceInSight();
+  });
   useLayoutEffect(() => {
     if (choices.failure === undefined || smallFailure || fieldRef.current === null) return;
-    if (choicesCrowded(fieldRef.current)) setCrowding(choices.failure);
-    else keepAfterFailure();
+    lookAtFailure(choices.failure, fieldRef.current);
   }, [choices.failure, smallFailure]);
   // A local filter narrows the choices read here, so its text is the field's own, not the text read for.
   const typed = filtering === 'local' ? text : choices.text;
@@ -424,7 +461,7 @@ export function useChoiceField<T>(
       statusType: smallFailure ? 'finished' : statusType,
       loadingText: `Loading ${things}`,
       errorText: failureText,
-      recoveryText: 'Retry',
+      recoveryText: RETRY,
       empty,
       disabled: lockedBy !== undefined,
       ...(finishedText === undefined ? {} : { finishedText }),
@@ -440,7 +477,10 @@ export function useChoiceField<T>(
         if (!readsOnOpen) setOpened(true);
         if (detail.samePage) {
           // "Retry" asks again for the page that failed, the first or a further one.
-          if (awaitingChoices.current !== null) awaitingChoices.current.pageAt = window.scrollY;
+          if (awaitingChoices.current !== null) {
+            awaitingChoices.current.pageAt = window.scrollY;
+            awaitingChoices.current.scrolled = false;
+          }
           choices.retry();
         }
         if (filtering === 'sent' && (!readsOnOpen || opened)) {
