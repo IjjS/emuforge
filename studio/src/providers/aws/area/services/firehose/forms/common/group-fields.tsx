@@ -27,14 +27,14 @@ export function BufferingFields({
     <SpaceBetween size="m">
       <NumberField
         path={`${path}.SizeInMBs`}
-        label="Buffer size in MB"
+        label={limits.size.required === true ? 'Buffer size in MB' : 'Buffer size in MB - optional'}
         limits={limits.size}
         value={draft.SizeInMBs}
         onChange={(SizeInMBs) => onChange((latest) => ({ ...latest, SizeInMBs }))}
       />
       <NumberField
         path={`${path}.IntervalInSeconds`}
-        label="Buffer interval in seconds"
+        label="Buffer interval in seconds - optional"
         limits={limits.interval}
         value={draft.IntervalInSeconds}
         onChange={(IntervalInSeconds) => onChange((latest) => ({ ...latest, IntervalInSeconds }))}
@@ -47,7 +47,7 @@ export function RetryFields({ path, draft, onChange }: GroupProps<RetryDraft>) {
   return (
     <NumberField
       path={`${path}.DurationInSeconds`}
-      label="Retry duration in seconds"
+      label="Retry duration in seconds - optional"
       limits={RETRY_LIMITS}
       value={draft.DurationInSeconds}
       onChange={(DurationInSeconds) => onChange((latest) => ({ ...latest, DurationInSeconds }))}
@@ -62,7 +62,7 @@ export function LoggingFields({ path, start, draft, onChange }: GroupProps<Loggi
     <SpaceBetween size="m">
       <BooleanField
         path={`${path}.Enabled`}
-        label="CloudWatch error logging"
+        label="CloudWatch error logging - optional"
         on="Sends logging as on, with the log group and stream chosen here."
         off="Sends logging as off, with the log group and stream chosen here."
         start={start.Enabled}
@@ -71,7 +71,7 @@ export function LoggingFields({ path, start, draft, onChange }: GroupProps<Loggi
       />
       <HeldField
         path={`${path}.LogGroupName`}
-        label="Log group"
+        label="Log group - optional"
         things="log groups"
         source={deliveryLogGroupChoices(connection.engineOrigin)}
         start={start.LogGroupName}
@@ -87,7 +87,7 @@ export function LoggingFields({ path, start, draft, onChange }: GroupProps<Loggi
       />
       <DependentField
         path={`${path}.LogStreamName`}
-        label="Log stream"
+        label="Log stream - optional"
         things="log streams"
         noun="a log stream"
         source={deliveryLogStreamChoices(connection.engineOrigin, group)}
@@ -134,7 +134,7 @@ export function SecretsFields({
       />
       <RoleField
         path={`${path}.RoleARN`}
-        label="Secret access role"
+        label="Secret access role - optional"
         start={start.RoleARN}
         value={draft.RoleARN}
         optional

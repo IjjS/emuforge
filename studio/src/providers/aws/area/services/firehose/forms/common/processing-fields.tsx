@@ -169,7 +169,7 @@ export function ProcessingFields({ path, start, draft, onChange }: GroupProps<Pr
     <SpaceBetween size="m">
       <BooleanField
         path={`${path}.Enabled`}
-        label="Record processing"
+        label="Record processing - optional"
         on="Sends processing as on, with the processors below in their order."
         off="Sends processing as off, with the processors below."
         start={start.Enabled}
