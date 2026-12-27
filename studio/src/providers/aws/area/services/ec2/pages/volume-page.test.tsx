@@ -2,11 +2,11 @@ import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RequestError } from '../../../../../../lib/aws/request';
+import { RequestError, type RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
 import AwsArea from '../../../index';
 import * as instances from '../api';
@@ -64,6 +64,31 @@ const connection: AreaConnection = {
   engineOrigin: ENDPOINT,
   result: { kind: 'connected', checkedAt: 0, emulator: { port: 9311, endpoint: 'https://127.0.0.1:9311' } },
 };
+const emulator = { port: 9311, endpoint: 'https://127.0.0.1:9311' };
+const notStarted: AreaConnection = {
+  engineOrigin: ENDPOINT,
+  result: { kind: 'emulator-unreachable', reason: 'not_started', message: '', checkedAt: 1, emulator },
+};
+// Every other way to lose the connection, with what each says.
+const losses: [AreaConnection['result'], string][] = [
+  [
+    { kind: 'emulator-unreachable', reason: 'no_answer', message: '', checkedAt: 2, emulator },
+    'Not answering at https://127.0.0.1:9311',
+  ],
+  [
+    { kind: 'engine-unreachable', checkedAt: 3, lastEmulatorPort: 9311 },
+    'The EmuForge engine at http://127.0.0.1:8311 is not answering',
+  ],
+  [
+    { kind: 'engine-error', checkedAt: 4, status: 500, code: 'EngineBroken', message: undefined },
+    'The EmuForge engine answered with an error: EngineBroken',
+  ],
+  [
+    { kind: 'engine-error', checkedAt: 5, status: 502, code: undefined, message: undefined },
+    'The EmuForge engine answered with HTTP status 502',
+  ],
+];
+const Connection = createContext(connection);
 const available: api.VolumeRead = {
   found: true,
   volume: { id: ID, size: 8, type: 'gp2', zone: 'us-east-1a', state: 'available', attachments: [] },
@@ -92,10 +117,12 @@ function unimplemented(operation: string) {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 function TestVolumeList() {
@@ -120,7 +147,7 @@ function Area({ observe }: { observe: boolean }) {
         onPageTitle={() => undefined}
         onContentTarget={() => undefined}
         routeChanges={visit.count}
-        connection={connection}
+        connection={useContext(Connection)}
       />
     </>
   );
@@ -143,17 +170,30 @@ function RefreshObservers() {
   );
 }
 
-function open(observe = false) {
+function openAt(at: AreaConnection, observe = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createMemoryRouter([{ path: '/aws/*', element: <Area observe={observe} /> }], {
     initialEntries: [`${PATH}/volume/${ID}`],
   });
-  render(
-    <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
+  const tree = (current: AreaConnection) => (
+    <Connection value={current}>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </Connection>
   );
-  return router;
+  const view = render(tree(at));
+  return { router, connect: (current: AreaConnection) => view.rerender(tree(current)) };
+}
+
+function open(observe = false) {
+  return openAt(connection, observe).router;
+}
+
+function frameStatusLink() {
+  return within(screen.getByRole('group', { name: 'Local emulator, not AWS' })).getByRole('link', {
+    name: 'Connection status',
+  });
 }
 
 const page = createWrapper(document.body);
@@ -368,9 +408,72 @@ describe('volume detail', () => {
       ['Type', 'gp2'],
       ['Availability Zone', 'us-east-1a'],
       ['State', 'in-use'],
+      ['Encrypted', '-'],
+      ['KMS key', '-'],
+      ['Source snapshot', '-'],
     ]);
     expectAttachment('attached');
     expect(attachmentLink()).toHaveAttribute('href', `/aws/ec2/instances/instance/${TARGET.instanceId}`);
+  });
+
+  it('shows encryption, key, source snapshot and exact tags as returned, and replaces them on a fresh read', async () => {
+    const kmsKeyId = 'arn:aws:kms:us-east-1:000000000000:key/1234abcd-12ab-34cd-56ef-1234567890ab';
+    const full: api.VolumeRead = {
+      found: true,
+      volume: {
+        ...available.volume,
+        encrypted: true,
+        kmsKeyId,
+        snapshotId: 'snap-0a1b2c3d4e5f60718',
+        tags: [
+          { key: 'team', value: 'core' },
+          { key: 'note', value: '' },
+        ],
+      },
+    };
+    vi.mocked(api.getVolume)
+      .mockResolvedValueOnce(full)
+      .mockResolvedValueOnce({ found: true, volume: { ...available.volume, encrypted: false, tags: [] } });
+    open();
+    const values = () =>
+      Object.fromEntries(
+        (page.findKeyValuePairs()?.findItems() ?? []).map((item) => [
+          item.findLabel()?.getElement().textContent,
+          item.findValue()?.getElement().textContent,
+        ]),
+      );
+    const tags = () => within(screen.getByRole('table', { name: 'Tags' }));
+    await waitFor(() =>
+      expect(values()).toMatchObject({
+        Encrypted: 'Yes',
+        'KMS key': kmsKeyId,
+        'Source snapshot': 'snap-0a1b2c3d4e5f60718',
+      }),
+    );
+    expect(
+      tags()
+        .getAllByRole('row')
+        .map((row) => row.textContent),
+    ).toEqual(['KeyValue', 'teamcore', 'noteEmpty value']);
+    expect(tags().queryAllByRole('button')).toHaveLength(0);
+
+    fireEvent.click(button('Refresh'));
+    await waitFor(() => expect(values()).toMatchObject({ Encrypted: 'No', 'KMS key': '-', 'Source snapshot': '-' }));
+    expect(tags().getByText('No tags')).toBeVisible();
+    expect(api.getVolume).toHaveBeenCalledTimes(2);
+  });
+
+  it('says why an in-use volume cannot be attached', async () => {
+    vi.mocked(api.getVolume).mockResolvedValue(attached);
+    open();
+    await waitFor(() => expectVolumeState('in-use'));
+    const attach = button('Attach volume');
+    expect(attach).toHaveAttribute('aria-disabled', 'true');
+    expect(attach).toHaveAccessibleDescription(
+      'Only an available volume can be attached. The state of this volume is in-use.',
+    );
+    fireEvent.click(attach);
+    expect(page.findModal()).toBeNull();
   });
 
   it('links back to volumes for a missing ID', async () => {
@@ -412,6 +515,13 @@ describe('volume detail', () => {
       expect(detailMessage()).toBeVisible();
       expect(detailMessage()).toHaveTextContent('501 Not Implemented for DescribeVolumes');
     });
+    const retry = detailContainer()?.findContent().findButton()?.getElement();
+    if (retry === undefined) throw new Error('Missing detail retry action');
+    for (const control of [retry, button('Refresh')]) {
+      expect(control).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(control);
+    }
+    expect(api.getVolume).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -828,5 +938,115 @@ describe('delete volume', () => {
       fireEvent.click(volumes);
     });
     expect(router.state.location.pathname).toBe(PATH);
+  });
+});
+
+describe('volume detail without a connection', () => {
+  function expectOutage(reason: string) {
+    const content = detailContainer()?.findContent();
+    expect(detailStatus()).toHaveTextContent(reason);
+    expect(content?.getElement()).toHaveTextContent('The volume could not be read.');
+    expect(content?.findLink()?.getElement()).toHaveTextContent('Connection status');
+    expect(content?.findLink()?.getElement()).toHaveAttribute('href', '/');
+    expect(frameStatusLink()).toHaveAttribute('href', '/');
+    expect(content?.findButton()).toBeNull();
+    expect(page.findModal()).toBeNull();
+    expect(page.findKeyValuePairs()).toBeNull();
+    expect(screen.queryByText('Loading volume')).not.toBeInTheDocument();
+    expect(screen.queryByText('Volume not found')).not.toBeInTheDocument();
+    expect(pageHeader()?.findHeadingText().getElement()).toHaveTextContent(ID);
+    expect(pageHeader()?.findActions()?.findAllButtons()).toHaveLength(1);
+    expect(button('Refresh')).toBeDisabled();
+  }
+
+  const denied: RequestFailure = { kind: 'access-denied', operation: 'DescribeVolumes', message: 'not allowed' };
+  const silent: RequestFailure = {
+    kind: 'emulator-did-not-answer',
+    operation: 'DescribeVolumes',
+    message: 'connection refused',
+  };
+  const checking: AreaConnection = { engineOrigin: ENDPOINT, result: undefined };
+
+  it.each<[string, AreaConnection, RequestFailure, string]>([
+    ['access denied before the first status answer', checking, denied, 'DescribeVolumes was refused: not allowed'],
+    ['access denied while connected', connection, denied, 'DescribeVolumes was refused: not allowed'],
+    ['no answer before the first status answer', checking, silent, 'connection refused'],
+    ['no answer while connected', connection, silent, 'connection refused'],
+  ])('explains %s and shows the answer of a Retry', async (_name, at, failure, reason) => {
+    vi.mocked(api.getVolume).mockRejectedValueOnce(new RequestError(failure));
+    openAt(at);
+    expect(detailStatus()).toHaveTextContent('Loading volume');
+    await waitFor(() => expect(detailContainer()?.findContent().getElement()).toHaveTextContent(reason));
+    act(() => detailContainer()?.findContent().findButton()?.click());
+    await waitFor(() => expectVolumeState('available'));
+  });
+
+  it('explains a stopped emulator on direct entry, then each later state in its own words', () => {
+    const { connect } = openAt(notStarted);
+    expectOutage('Not started on port 9311');
+    for (const [result, reason] of losses) {
+      connect({ engineOrigin: ENDPOINT, result });
+      expectOutage(reason);
+      expect(detailStatus()).not.toHaveTextContent('Not started');
+    }
+    expect(api.getVolume).not.toHaveBeenCalled();
+  });
+
+  it('ends a read that is under way and never shows its late answer', async () => {
+    const early = deferred<api.VolumeRead>();
+    vi.mocked(api.getVolume).mockReturnValueOnce(early.promise);
+    const { connect } = openAt(connection);
+    expect(detailStatus()).toHaveTextContent('Loading volume');
+    connect(notStarted);
+    expectOutage('Not started on port 9311');
+    vi.mocked(api.getVolume).mockResolvedValue(attached);
+    connect(connection);
+    await waitFor(() => expectVolumeState('in-use'));
+    await act(async () => early.resolve(available));
+    expectVolumeState('in-use');
+  });
+
+  it.each([
+    ['its current detail', attached],
+    ['that it is gone', missing],
+  ])('closes the dialog, drops the volume and reads the URL again to show %s', async (_name, answer) => {
+    const { connect } = openAt(connection);
+    await openDialog('Delete volume');
+    connect(notStarted);
+    expectOutage('Not started on port 9311');
+
+    vi.mocked(api.getVolume).mockReset().mockResolvedValue(answer);
+    connect(connection);
+    await waitFor(() => {
+      if (answer.found) expectVolumeState('in-use');
+      else expect(detailMessage()?.textContent).toBe('Volume not found');
+    });
+    expect(api.getVolume).toHaveBeenCalledExactlyOnceWith(ENDPOINT, ID, expect.any(AbortSignal));
+    expect(page.findModal()).toBeNull();
+  });
+
+  it.each(['success', 'failure'])('ignores the late %s of an action begun before the outage', async (outcome) => {
+    const removal = deferred<undefined>();
+    vi.mocked(api.deleteVolume).mockReturnValueOnce(removal.promise);
+    const { router, connect } = openAt(connection);
+    confirmDelete(await openDialog('Delete volume'));
+    expect(api.deleteVolume).toHaveBeenCalledTimes(1);
+    connect(notStarted);
+    expectOutage('Not started on port 9311');
+    connect(connection);
+    await waitFor(() => expectVolumeState('available'));
+    const reads = vi.mocked(api.getVolume).mock.calls.length;
+
+    await act(async () => {
+      if (outcome === 'success') removal.resolve(undefined);
+      else removal.reject(refuse('DeleteVolume', 'VolumeInUse', 'late refusal'));
+    });
+    expect(router.state.location.pathname).toBe(`${PATH}/volume/${ID}`);
+    expect(page.findModal()).toBeNull();
+    expect(flashItem('success')).toBeUndefined();
+    expect(screen.queryByText(/late refusal/)).not.toBeInTheDocument();
+    expect(api.getVolume).toHaveBeenCalledTimes(reads);
+    expect(api.listVolumes).not.toHaveBeenCalled();
+    expectVolumeState('available');
   });
 });

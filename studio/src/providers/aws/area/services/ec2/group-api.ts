@@ -2,25 +2,28 @@ import {
   DeleteSecurityGroupCommand,
   DescribeSecurityGroupRulesCommand,
   DescribeSecurityGroupsCommand,
+  ModifySecurityGroupRulesCommand,
   RevokeSecurityGroupEgressCommand,
   RevokeSecurityGroupIngressCommand,
   type SecurityGroup as SdkSecurityGroup,
   type SecurityGroupRule as SdkRule,
+  type SecurityGroupRuleRequest,
 } from '@aws-sdk/client-ec2';
 
 import { RequestError } from '../../../../../lib/aws/request';
-import { sendEc2, text } from '../../lib/ec2-client';
+import { sendEc2, tagsOf, text, type Tag } from '../../lib/ec2-client';
 
 // The calls of EC2's security group screens, S4 and S6 (issue 553, design task 4), through `sendEc2` with each
 // operation's name, mapped to plain typed results. Every value is the emulator's, as it came.
 
-/** The operations of S4, S6 and the two delete dialogs, as a failure names them. */
+/** The operations of S4, S6 and its dialogs, as a failure names them. */
 export const GROUP_OPERATIONS = {
   describeSecurityGroups: 'DescribeSecurityGroups',
   describeSecurityGroupRules: 'DescribeSecurityGroupRules',
   deleteSecurityGroup: 'DeleteSecurityGroup',
   revokeSecurityGroupIngress: 'RevokeSecurityGroupIngress',
   revokeSecurityGroupEgress: 'RevokeSecurityGroupEgress',
+  modifySecurityGroupRules: 'ModifySecurityGroupRules',
 } as const;
 
 /** How many groups one page of S4 asks for. */
@@ -39,25 +42,47 @@ export interface SecurityGroup {
   description?: string;
   vpcId?: string;
   arn?: string;
+  /** Absent for a group without a tag. */
+  tags?: Tag[];
 }
 
-/** What a rule lets in or out: an IPv4 range, an IPv6 range, or another group by its ID. */
+/** What a new rule lets in or out: an IPv4 range, an IPv6 range, or another group by its ID. */
 export interface RulePeer {
   kind: 'ipv4' | 'ipv6' | 'group';
   value: string;
 }
 
-/** A rule of a group as S6 shows it. */
+/** What a rule the emulator holds lets in or out: as a new rule's, or a managed prefix list by its ID. */
+export interface StoredRulePeer {
+  kind: RulePeer['kind'] | 'prefix-list';
+  value: string;
+}
+
+/** A rule of a group as S6 shows it. What the answer lacks stays absent, so an edit never starts from a guess. */
 export interface SecurityGroupRule {
+  /** Empty when the answer gave none. */
   id: string;
-  /** An outbound rule. */
-  egress: boolean;
-  /** `IpProtocol` as the API gives it: `tcp`, `udp`, `icmp`, `-1`, or a number. */
+  /** `true` for an outbound rule, `false` for an inbound one, absent when the answer did not say. */
+  egress?: boolean;
+  /** `IpProtocol` as the API gives it: `tcp`, `udp`, `icmp`, `-1`, or a number; empty when it gave none. */
   protocol: string;
   fromPort?: number;
   toPort?: number;
-  /** The source of an inbound rule, the destination of an outbound one. */
-  peer?: RulePeer;
+  /** The source of an inbound rule, the destination of an outbound one, when the answer gave exactly one. */
+  peer?: StoredRulePeer;
+  /** Every source or destination of an answer that gave more than one. */
+  ambiguousPeers?: StoredRulePeer[];
+  /** An empty text is a description the emulator holds as empty. */
+  description?: string;
+}
+
+/** Everything a rule is replaced with: `ModifySecurityGroupRules` keeps nothing it is not sent. */
+export interface RuleReplacement {
+  protocol: string;
+  fromPort?: number;
+  toPort?: number;
+  peer: StoredRulePeer;
+  /** Left out for a rule without one; empty clears the one it has. */
   description?: string;
 }
 
@@ -84,6 +109,8 @@ function groupOf(raw: SdkSecurityGroup): SecurityGroup | undefined {
   if (description !== undefined) group.description = description;
   if (vpcId !== undefined) group.vpcId = vpcId;
   if (arn !== undefined) group.arn = arn;
+  const tags = tagsOf(raw.Tags);
+  if (tags.length > 0) group.tags = tags;
   return group;
 }
 
@@ -94,28 +121,26 @@ function groupsOf(raw: readonly SdkSecurityGroup[] | undefined): SecurityGroup[]
   });
 }
 
-function peerOf(raw: SdkRule): RulePeer | undefined {
-  const ipv4 = text(raw.CidrIpv4);
-  if (ipv4 !== undefined) return { kind: 'ipv4', value: ipv4 };
-  const ipv6 = text(raw.CidrIpv6);
-  if (ipv6 !== undefined) return { kind: 'ipv6', value: ipv6 };
-  const group = text(raw.ReferencedGroupInfo?.GroupId);
-  if (group !== undefined) return { kind: 'group', value: group };
-  return undefined;
+function peersOf(raw: SdkRule): StoredRulePeer[] {
+  const given: [StoredRulePeer['kind'], string | undefined][] = [
+    ['ipv4', text(raw.CidrIpv4)],
+    ['ipv6', text(raw.CidrIpv6)],
+    ['group', text(raw.ReferencedGroupInfo?.GroupId)],
+    ['prefix-list', text(raw.PrefixListId)],
+  ];
+  return given.flatMap(([kind, value]) => (value === undefined ? [] : [{ kind, value }]));
 }
 
-function ruleOf(raw: SdkRule): SecurityGroupRule | undefined {
-  const id = text(raw.SecurityGroupRuleId);
-  if (id === undefined) {
-    return undefined;
-  }
-  const rule: SecurityGroupRule = { id, egress: raw.IsEgress === true, protocol: raw.IpProtocol ?? '' };
+function ruleOf(raw: SdkRule): SecurityGroupRule {
+  const rule: SecurityGroupRule = { id: raw.SecurityGroupRuleId ?? '', protocol: raw.IpProtocol ?? '' };
+  if (typeof raw.IsEgress === 'boolean') rule.egress = raw.IsEgress;
   if (typeof raw.FromPort === 'number') rule.fromPort = raw.FromPort;
   if (typeof raw.ToPort === 'number') rule.toPort = raw.ToPort;
-  const peer = peerOf(raw);
-  if (peer !== undefined) rule.peer = peer;
-  const description = text(raw.Description);
-  if (description !== undefined) rule.description = description;
+  const peers = peersOf(raw);
+  const [peer] = peers;
+  if (peers.length > 1) rule.ambiguousPeers = peers;
+  else if (peer !== undefined) rule.peer = peer;
+  if (typeof raw.Description === 'string') rule.description = raw.Description;
   return rule;
 }
 
@@ -192,12 +217,7 @@ export async function listSecurityGroupRules(
       ),
     signal,
   );
-  const page: RulePage = {
-    rules: (output.SecurityGroupRules ?? []).flatMap((raw) => {
-      const rule = ruleOf(raw);
-      return rule === undefined ? [] : [rule];
-    }),
-  };
+  const page: RulePage = { rules: (output.SecurityGroupRules ?? []).map(ruleOf) };
   const next = text(output.NextToken);
   if (next !== undefined) page.nextToken = next;
   return page;
@@ -218,11 +238,17 @@ export function revokeOperation(egress: boolean): string {
   return egress ? GROUP_OPERATIONS.revokeSecurityGroupEgress : GROUP_OPERATIONS.revokeSecurityGroupIngress;
 }
 
+/** A rule named for its revoke: its ID and its direction. */
+export interface RuleToDelete {
+  id: string;
+  egress: boolean;
+}
+
 /** "Delete" of a rule: the revoke of its direction, with the group's ID and the one rule ID. */
 export async function deleteSecurityGroupRule(
   endpoint: string,
   groupId: string,
-  rule: Pick<SecurityGroupRule, 'id' | 'egress'>,
+  rule: RuleToDelete,
   signal: AbortSignal,
 ): Promise<void> {
   const input = { GroupId: groupId, SecurityGroupRuleIds: [rule.id] };
@@ -233,6 +259,46 @@ export async function deleteSecurityGroupRule(
       rule.egress
         ? client.send(new RevokeSecurityGroupEgressCommand(input), { abortSignal })
         : client.send(new RevokeSecurityGroupIngressCommand(input), { abortSignal }),
+    signal,
+  );
+}
+
+const PEER_MEMBERS = {
+  ipv4: 'CidrIpv4',
+  ipv6: 'CidrIpv6',
+  group: 'ReferencedGroupId',
+  'prefix-list': 'PrefixListId',
+} as const satisfies Record<StoredRulePeer['kind'], keyof SecurityGroupRuleRequest>;
+
+/**
+ * "Edit rule": `ModifySecurityGroupRules` with the group's ID and the one rule's, and the whole rule as it is to be,
+ * since the emulator refuses a partial one and drops a description it is not sent. The rule keeps its ID and tags.
+ */
+export async function modifySecurityGroupRule(
+  endpoint: string,
+  groupId: string,
+  ruleId: string,
+  { protocol, fromPort, toPort, peer, description }: RuleReplacement,
+  signal: AbortSignal,
+): Promise<void> {
+  const rule: SecurityGroupRuleRequest = {
+    IpProtocol: protocol,
+    ...(fromPort === undefined ? {} : { FromPort: fromPort }),
+    ...(toPort === undefined ? {} : { ToPort: toPort }),
+    [PEER_MEMBERS[peer.kind]]: peer.value,
+    ...(description === undefined ? {} : { Description: description }),
+  };
+  await sendEc2(
+    endpoint,
+    GROUP_OPERATIONS.modifySecurityGroupRules,
+    (client, abortSignal) =>
+      client.send(
+        new ModifySecurityGroupRulesCommand({
+          GroupId: groupId,
+          SecurityGroupRules: [{ SecurityGroupRuleId: ruleId, SecurityGroupRule: rule }],
+        }),
+        { abortSignal },
+      ),
     signal,
   );
 }
