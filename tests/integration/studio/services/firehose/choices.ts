@@ -1,4 +1,5 @@
 import { expect, type StudioCode } from '../../support/request-check';
+import { sentBodies } from '../../support/sent-bodies';
 import { until, type Data, type World } from './direct';
 import { database, table, services, domain, cluster, topic, redshift, collections } from './resources';
 import { root } from './requests';
@@ -198,6 +199,15 @@ export async function choices(w: World, studio: StudioCode, slug: string) {
       return;
     }
     const CatalogId = key.endsWith('catalog') ? catalogs.CatalogList![0].CatalogId : undefined;
+    if (key.endsWith('catalog')) expect(CatalogId).toBeTruthy();
+    const sent = sentBodies(w.ctx);
+    function checkCatalog(operation: string) {
+      const request = sent.at(-1)!;
+      expect(request.target).toContain('.' + operation);
+      const body = JSON.parse(request.text);
+      if (key.endsWith('catalog')) expect(body.CatalogId).toBe(CatalogId);
+      else expect(Object.hasOwn(body, 'CatalogId')).toBe(false);
+    }
     const db = await database(w),
       DatabaseName = db.Name;
     const scope = { ...(CatalogId && { catalogId: CatalogId }) };
@@ -207,6 +217,7 @@ export async function choices(w: World, studio: StudioCode, slug: string) {
       const NextToken = cursor(next ? (await g.getDatabases({ CatalogId, MaxResults })).NextToken : undefined);
       const raw = await g.getDatabases({ CatalogId, MaxResults, NextToken });
       const page = await api.getDatabases(e, scope, NextToken, s, MaxResults);
+      checkCatalog('GetDatabases');
       expect(page.items).toEqual(
         raw.DatabaseList!.map((d) => ({ name: d.Name, description: d.Description || undefined })),
       );
@@ -229,6 +240,7 @@ export async function choices(w: World, studio: StudioCode, slug: string) {
       const NextToken = cursor(next ? (await g.getTables(input)).NextToken : undefined);
       const raw = await g.getTables({ ...input, NextToken }),
         page = await api.getTables(e, tableScope, NextToken, s, MaxResults);
+      checkCatalog('GetTables');
       expect(page.items).toEqual(
         raw.TableList!.map((d) => ({
           name: d.Name,
@@ -253,6 +265,7 @@ export async function choices(w: World, studio: StudioCode, slug: string) {
     const NextToken = cursor(next ? (await g.getTableVersions(input)).NextToken : undefined);
     const raw = await g.getTableVersions({ ...input, NextToken }),
       page = await api.getTableVersions(e, versionScope, NextToken, s, MaxResults);
+    checkCatalog('GetTableVersions');
     expect(page.items).toEqual(raw.TableVersions!.map((d) => ({ id: d.VersionId, table: d.Table!.Name })));
     expect(page.next).toBe(raw.NextToken);
     return;

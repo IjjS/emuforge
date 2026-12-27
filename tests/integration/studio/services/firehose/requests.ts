@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { DeliveryStreamEncryptionStatus as Status } from '@aws-sdk/client-firehose';
 import { expect, type StudioCode } from '../../support/request-check';
@@ -23,6 +24,10 @@ function observe(ctx: Ctx) {
     },
   });
   return { last: () => replies.at(-1)!, body: () => JSON.parse(bodies.at(-1)!.text), replies };
+}
+// A failed assertion must never print endpoint keys or processor credentials.
+function exact(actual: unknown, expected: unknown, label: string) {
+  expect(isDeepStrictEqual(actual, expected), label).toBe(true);
 }
 function checkMembers(actual: any, expected: any, path = 'settings') {
   if (expected instanceof Date || expected === null || typeof expected !== 'object') {
@@ -92,10 +97,14 @@ export async function run(ctx: Ctx, studio: StudioCode, port: number, slug: stri
   async function compare(d: Data, family: string) {
     const read = await call('describeDeliveryStream', d.DeliveryStreamName);
     expect(read.found).toBe(true);
-    checkMembers(read.stream, d);
+    exact(read.stream, d, 'Complete delivery stream description');
     const kind = kindOf(family),
       dest = d.Destinations[0];
     const expected = dest[(kind === 'S3' ? 'ExtendedS3' : family) + 'DestinationDescription'];
+    if (kind === 'S3') {
+      expect(dest.S3DestinationDescription !== undefined).toBe(true);
+      expect(dest.ExtendedS3DestinationDescription !== undefined).toBe(true);
+    }
     expect(api.streamSummary(read.stream)).toEqual({
       name: d.DeliveryStreamName,
       status: d.DeliveryStreamStatus,
@@ -106,7 +115,7 @@ export async function run(ctx: Ctx, studio: StudioCode, port: number, slug: stri
     const opened = opening.openDestination(read, dest.DestinationId);
     expect(opened.kind).toBe(kind);
     expect(opened.versionId).toBe(d.VersionId);
-    checkMembers(opened.settings, expected);
+    exact(opened.settings, expected, 'Selected destination settings');
     if (kind === 'S3') expect(opened.distinctBasic).toEqual({});
     return read.stream;
   }
@@ -118,13 +127,13 @@ export async function run(ctx: Ctx, studio: StudioCode, port: number, slug: stri
         { input, update, family } = await settings(w, key, variant, edit);
       if (!edit) {
         w.track();
-        const result = await call('createDeliveryStream', input);
+        const result = await call('createDeliveryStream', structuredClone(input));
         expect(result.name).toBe(w.name);
         const wire = structuredClone(input);
         if (wire.MSKSourceConfiguration?.ReadFromTimestamp)
           wire.MSKSourceConfiguration.ReadFromTimestamp =
             wire.MSKSourceConfiguration.ReadFromTimestamp.getTime() / 1000;
-        checkMembers(observed.body(), wire, 'create');
+        exact(observed.body(), wire, 'CreateDeliveryStream body');
         if (family === 'HttpEndpoint')
           expect(
             Object.hasOwn(observed.body().HttpEndpointDestinationConfiguration.EndpointConfiguration, 'AccessKey'),
@@ -132,9 +141,9 @@ export async function run(ctx: Ctx, studio: StudioCode, port: number, slug: stri
         await verifyCreate(w, input, family, result.arn);
       } else {
         const d = await w.seed(input);
-        await call('updateDestination', updateArgs(d, update));
+        await call('updateDestination', updateArgs(d, structuredClone(update)));
         const body = observed.body();
-        checkMembers(body, { ...target(d), ...update });
+        exact(body, { ...target(d), ...update }, 'UpdateDestination body');
         if (family === 'HttpEndpoint') {
           const ep = body.HttpEndpointDestinationUpdate.EndpointConfiguration;
           expect(ep !== undefined).toBe(key.startsWith('http-replace'));
@@ -180,6 +189,10 @@ export async function run(ctx: Ctx, studio: StudioCode, port: number, slug: stri
       }
       const raw = await w.fh.listDeliveryStreams({ ...first, ExclusiveStartDeliveryStreamName: after } as any);
       const result = await call('listDeliveryStreams', { limit: 1, ...(type && { type }), ...(after && { after }) });
+      expect(observed.body()).toStrictEqual({
+        ...first,
+        ...(after !== undefined && { ExclusiveStartDeliveryStreamName: after }),
+      });
       expect(result.items).toEqual(raw.DeliveryStreamNames);
       expect(result.next).toBe(raw.HasMoreDeliveryStreams ? raw.DeliveryStreamNames!.at(-1) : undefined);
       for (const n of result.items) expect((await w.describe(n)).DeliveryStreamType).toBe(type ?? types.get(n));
@@ -223,6 +236,7 @@ export async function run(ctx: Ctx, studio: StudioCode, port: number, slug: stri
       const d = await w.seed({ ...input, DeliveryStreamEncryptionConfigurationInput: owned });
       expect(api.canStopEncryption(d)).toBe(true);
       await call('stopDeliveryStreamEncryption', w.name);
+      expect(observed.body()).toStrictEqual({ DeliveryStreamName: w.name });
       const off = await encryption(w, Status.DISABLED);
       expect(api.canStopEncryption(off)).toBe(false);
       expect(api.canStartEncryption(off)).toBe(key === 'direct');
@@ -300,6 +314,7 @@ export async function run(ctx: Ctx, studio: StudioCode, port: number, slug: stri
   }
   if (slug === 'delete') {
     await call('deleteDeliveryStream', name);
+    expect(observed.body()).toStrictEqual(N);
     await w.gone();
     return;
   }
@@ -339,6 +354,7 @@ export async function run(ctx: Ctx, studio: StudioCode, port: number, slug: stri
     } else {
       await fh.untagDeliveryStream({ ...N, TagKeys: ['b'] });
       await call('untagDeliveryStream', name, ['a', 'b']);
+      expect(observed.body()).toStrictEqual({ ...N, TagKeys: ['a', 'b'] });
     }
     expect((await fh.listTagsForDeliveryStream(N)).Tags).toEqual(
       slug === 'save-tags'
@@ -377,6 +393,10 @@ export async function run(ctx: Ctx, studio: StudioCode, port: number, slug: stri
   async function put(fixture: World, text: string) {
     const result = await call('putRecord', fixture.name, text),
       answer = observed.last();
+    expect(observed.body()).toStrictEqual({
+      DeliveryStreamName: fixture.name,
+      Record: { Data: Buffer.from(text, 'utf8').toString('base64') },
+    });
     expect(answer.RecordId).toBeTruthy();
     expect(result).toEqual({ outcome: { kind: 'accepted', recordId: answer.RecordId }, encrypted: answer.Encrypted });
   }
@@ -392,8 +412,12 @@ export async function run(ctx: Ctx, studio: StudioCode, port: number, slug: stri
   }
   if (!['batch', 'delimiter'].includes(slug)) throw new Error(slug);
   const records = slug === 'delimiter' ? ['one', 'two'] : [' 한글 ', '', '\t', 'last\n'];
-  const result = await call('putRecordBatch', name, records),
+  const result = await call('putRecordBatch', name, [...records]),
     answer = observed.last();
+  expect(observed.body()).toStrictEqual({
+    ...N,
+    Records: records.map((text) => ({ Data: Buffer.from(text, 'utf8').toString('base64') })),
+  });
   expect(answer.FailedPutCount).toBe(0);
   expect(answer.RequestResponses).toHaveLength(records.length);
   expect(result).toEqual({

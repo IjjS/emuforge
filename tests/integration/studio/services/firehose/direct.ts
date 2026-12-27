@@ -186,10 +186,24 @@ export function world(ctx: Ctx, port = ctx.emulatorPort) {
     });
   function track(DeliveryStreamName = name) {
     own(async () => {
-      if (await missing(DeliveryStreamName)) return;
-      const d = await describe(DeliveryStreamName);
-      if (d.DeliveryStreamStatus !== DeliveryStreamStatus.DELETING)
-        await fh.deleteDeliveryStream({ DeliveryStreamName });
+      const state = await until(async () => {
+        try {
+          const { DeliveryStreamStatus: status } = await describe(DeliveryStreamName);
+          if (
+            status === DeliveryStreamStatus.ACTIVE ||
+            status === DeliveryStreamStatus.CREATING_FAILED ||
+            status === DeliveryStreamStatus.DELETING_FAILED
+          )
+            return 'deletable';
+          // Creation must settle first. An existing deletion needs no second request.
+          return undefined;
+        } catch (error) {
+          if (error instanceof ResourceNotFoundException) return 'absent';
+          throw error;
+        }
+      });
+      if (state === 'absent') return;
+      await fh.deleteDeliveryStream({ DeliveryStreamName });
       await gone(DeliveryStreamName);
     });
   }
@@ -210,6 +224,7 @@ export function world(ctx: Ctx, port = ctx.emulatorPort) {
     expect(result).toEqual(Buffer.from(text));
   }
   return {
+    ctx,
     name,
     ca,
     own,
