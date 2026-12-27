@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|sns.subscription|dead-letter-queue
-Issue-Check-Ids:
+Issue-Check-Ids: studio.sns-request-settings studio.sns-request-redrive-refusal studio.sns-request-queues-dead-standard studio.sns-request-queues-dead-standard-exclude studio.sns-request-queues-dead-standard-prefix studio.sns-request-queues-dead-standard-prefix-exclude studio.sns-request-queues-dead-fifo studio.sns-request-queues-dead-fifo-exclude studio.sns-request-queues-dead-fifo-prefix studio.sns-request-queues-dead-fifo-prefix-exclude studio.sns-request-queues-dead-standard-next studio.sns-request-queues-dead-standard-exclude-next studio.sns-request-queues-dead-standard-prefix-next studio.sns-request-queues-dead-standard-prefix-exclude-next studio.sns-request-queues-dead-fifo-next studio.sns-request-queues-dead-fifo-exclude-next studio.sns-request-queues-dead-fifo-prefix-next studio.sns-request-queues-dead-fifo-prefix-exclude-next studio.sns-request-redrive studio.sns-request-redrive-remove studio.sns-request-saved-queue studio.sns-request-subscribe-sqs-redrive studio.sns-request-subscribe-lambda-redrive studio.sns-request-subscribe-email-redrive studio.sns-request-subscribe-email-json-redrive studio.sns-request-subscribe-http-redrive studio.sns-request-subscribe-https-redrive studio.sns-request-subscribe-sms-redrive studio.sns-request-subscribe-application-redrive studio.sns-request-subscribe-firehose-redrive studio.sns-request-settings-dead-letter-queue-kind
 Issue-Commit: 4d83a34569047383fcc3eae64d15771490d949b3
 
 # Show and set an SNS subscription's dead-letter queue
