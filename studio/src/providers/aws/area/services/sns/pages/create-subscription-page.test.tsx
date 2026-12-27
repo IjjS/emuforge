@@ -891,6 +891,20 @@ describe('Create subscription, the endpoint and dead-letter choices (issue 681, 
     });
   });
 
+  it('a FIFO topic, a dead-letter queue with an 80-character unbroken name cleared → the warning holds the whole name as a name, and why', async () => {
+    const long = `${'q'.repeat(75)}.fifo`;
+    expect(long).toHaveLength(80);
+    queueNames = ['inbox', long];
+    await openFifo();
+    await chooseDeadLetter(queueArn(long));
+    await choose(queueArn('inbox'));
+    // The area's class of `ValueText kind="name"`, the one that lets a name longer than its line break.
+    expect(deadLetterWarning()?.querySelector('.aws-area-value-name')?.textContent).toBe(long);
+    expect(text(deadLetterWarning())).toBe(
+      `${long} was cleared: the endpoint is a standard queue, so its dead-letter queue must be standard too.`,
+    );
+  });
+
   it('a FIFO topic, the endpoint back on a queue of the cleared choice\'s kind → the reason goes, the field stays on "None"', async () => {
     await openFifo();
     await chooseDeadLetter(queueArn('ledger.fifo'));
