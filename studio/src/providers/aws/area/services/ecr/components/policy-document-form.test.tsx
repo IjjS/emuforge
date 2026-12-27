@@ -325,15 +325,16 @@ describe.each(policyPages)('the $kind policy editor', (policy) => {
     const input = await field();
     const draft = ` ${example}\n`;
     change(input, draft);
-    const toggle = screen.queryByRole('checkbox', { name: 'Allow a policy that blocks later changes' });
-    if (toggle) fireEvent.click(toggle);
+    const force = { name: 'Allow a policy that blocks later changes' };
+    if (kind === 'repository') fireEvent.click(screen.getByRole('switch', force));
+    else expect(screen.queryByRole('switch', force)).toBeNull();
     fireEvent.click(button('Save changes'));
     expect(await within(results()).findByText(feedback, { exact: false })).toBeInTheDocument();
     expect(results()).toHaveTextContent(saveOperation);
     if (status === 501) expect(button('Save changes')).toHaveAttribute('aria-disabled', 'true');
     else expect(results()).toHaveTextContent(message);
     expect(input).toHaveValue(draft);
-    if (toggle) expect(toggle).toBeChecked();
+    if (kind === 'repository') expect(screen.getByRole('switch', force)).toBeChecked();
   });
 
   it('cancels an unchanged form without a question', async () => {
@@ -369,7 +370,7 @@ describe.each(policyPages)('the $kind policy editor', (policy) => {
       readPolicy.mockResolvedValueOnce({ lifecyclePolicyText: distinct, $metadata: metadata });
       open();
       expect(await field()).toHaveValue(distinct);
-      expect(screen.queryByRole('checkbox', { name: 'Allow a policy that blocks later changes' })).toBeNull();
+      expect(screen.queryByRole('switch', { name: 'Allow a policy that blocks later changes' })).toBeNull();
     });
   }
 });

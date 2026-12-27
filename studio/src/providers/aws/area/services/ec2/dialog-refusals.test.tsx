@@ -168,7 +168,7 @@ it.each([
     heading: 'Change termination protection failed',
     send: vi.mocked(modifyInstanceAttribute),
     prepare: (dialog: HTMLElement) => {
-      const field = within(dialog).getByRole('checkbox', { name: 'Enable termination protection' });
+      const field = within(dialog).getByRole('switch', { name: 'Enable termination protection' });
       fireEvent.click(field);
       return () => expect(field).toBeChecked();
     },

@@ -164,7 +164,7 @@ function select(label: string, index = 0) {
 }
 
 function toggle(name: string, index = 0) {
-  const input = screen.getAllByRole('checkbox', { name })[index];
+  const input = screen.getAllByRole('switch', { name })[index];
   if (!input) throw new Error(`Missing switch ${name}`);
   fireEvent.click(input);
 }
@@ -869,7 +869,7 @@ describe('origins', () => {
           });
         expect(fieldLabels.sort()).toEqual([...expected, ...extra].sort());
       };
-      const sslToggle = screen.queryByRole('checkbox', { name: 'Set origin SSL protocols' });
+      const sslToggle = screen.queryByRole('switch', { name: 'Set origin SSL protocols' });
       if (kind === 'custom') expect(sslToggle).toBeVisible();
       else expect(sslToggle).not.toBeInTheDocument();
       expectFields();

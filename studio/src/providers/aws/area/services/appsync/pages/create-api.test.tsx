@@ -312,11 +312,11 @@ it('creates a private merged API with its optional groups, ordered providers, he
   pick('Introspection', 'DISABLED');
   enter('Query depth limit', '7');
   enter('Resolver count limit', '0');
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Configure logging' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Configure logging' }));
   pick('Field log level', 'INFO');
   await pickHeld('CloudWatch Logs role', ROLE);
   pick('Exclude verbose content', 'false');
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Configure enhanced metrics' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Configure enhanced metrics' }));
   pick('Resolver metrics', 'PER_RESOLVER_METRICS');
   pick('Data source metrics', 'FULL_REQUEST_DATA_SOURCE_METRICS');
   pick('Operation metrics', 'ENABLED');
