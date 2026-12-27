@@ -61,6 +61,8 @@ interface SubscriptionSettingsProps {
   subscription: Subscription;
   /** The subscription's topic, whose type narrows the dead-letter queues. */
   topicArn: string;
+  /** That type as the topic's page shows it: used once `GetTopicAttributes` answered 501, when it cannot be read here. */
+  topicFifo: boolean;
   connection: AreaConnection;
   /** Counts the presses that open the panel: each one focuses its heading, also while the panel is open. */
   openings: number;
@@ -757,6 +759,7 @@ function SettingsFields({
 export function SubscriptionSettings({
   subscription,
   topicArn,
+  topicFifo: shownFifo,
   connection,
   openings,
   pending,
@@ -767,13 +770,16 @@ export function SubscriptionSettings({
   const { arn, endpoint } = subscription;
   const { value, failure, loading, refresh } = useSubscriptionSettings(connection.engineOrigin, arn);
   const topic = useTopicType(connection.engineOrigin, topicArn);
-  const topicFifo = topic.value?.found === true ? topic.value.topic.fifo : undefined;
-  const topicFailure =
-    topic.failure === undefined
-      ? topic.value?.found === false
-        ? 'The topic is not in the emulator, so its type is not known and no queue is offered.'
-        : undefined
-      : `The topic's type could not be read: ${readFailureState(topic.failure, connection, 'topic').firstText}`;
+  // A topic never changes its type, so what the page shows holds; its own alert names the refusal.
+  const typeRefused = topic.failure?.kind === 'not-implemented';
+  const readFifo = topic.value?.found === true ? topic.value.topic.fifo : undefined;
+  const topicFifo = typeRefused ? (readFifo ?? shownFifo) : readFifo;
+  let topicFailure: string | undefined;
+  if (topic.failure !== undefined && !typeRefused) {
+    topicFailure = `The topic's type could not be read: ${readFailureState(topic.failure, connection, 'topic').firstText}`;
+  } else if (topic.value?.found === false && !typeRefused) {
+    topicFailure = 'The topic is not in the emulator, so its type is not known and no queue is offered.';
+  }
   const failureState =
     failure === undefined ? undefined : readFailureState(failure, connection, 'subscription settings');
   const readUnavailable = failure?.kind === 'not-implemented';

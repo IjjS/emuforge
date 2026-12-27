@@ -181,6 +181,7 @@ function TopicTabs({
         <SubscriptionsTab
           topicArn={arn}
           topicName={topicName(arn)}
+          topicFifo={topic.fifo}
           connection={connection}
           pageSignal={pageSignal}
           onSaveSetting={onSaveSetting}
@@ -281,6 +282,8 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
   const [pendingWrites, setPendingWrites] = useState<ReadonlySet<string>>(() => new Set());
   const removeTopic = useDeleteTopic(endpoint);
   const { unavailable: unavailableEverywhere, remember } = useUnavailableOperations(endpoint);
+  // What a kept topic shows cannot be read again, so its attributes are not written over.
+  const topicReadRefused = unavailableEverywhere.includes(OPERATIONS.getTopicAttributes);
   const saveSetting = useSetSubscriptionSetting(connection.engineOrigin, arn);
   const savingSetting = useRef(false);
   const [pendingSetting, setPendingSetting] = useState<SubscriptionsTabProps['settingsSave']['pending']>();
@@ -424,6 +427,9 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
   };
 
   const handleSaveTopicSetting: TopicSettingsProps['onSaveSetting'] = (setting) => {
+    if (topicReadRefused) {
+      return Promise.resolve({ saved: false });
+    }
     const name = SETTING_NAMES[setting.name];
     return writeTopic(
       OPERATIONS.setTopicAttributes,
@@ -597,6 +603,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
             <TopicSettings
               key={scope}
               topic={topic}
+              readRefused={topicReadRefused}
               connection={connection}
               tags={tags}
               unavailable={

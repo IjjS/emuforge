@@ -966,6 +966,44 @@ describe('subscription settings, the options and the dead-letter queue (issue 68
     expect(field('dead-letter-queue')?.findDescription()?.getElement()).toHaveTextContent('Only FIFO queues');
   });
 
+  it.each([
+    { type: 'standard', fifo: false, listed: 'audit', described: 'Only standard queues' },
+    { type: 'FIFO', fifo: true, listed: 'ledger.fifo', described: 'Only FIFO queues' },
+  ])(
+    "GetTopicAttributes answered 501 to the panel → a $type topic's queues are offered from the type the page shows, there and in the panel opened again; not sent again",
+    async ({ fifo, listed, described }) => {
+      vi.mocked(api.getTopic)
+        .mockResolvedValueOnce({ found: true, topic: { arn: TOPIC, fifo, contentBasedDeduplication: false } })
+        .mockRejectedValue(new RequestError({ kind: 'not-implemented', operation: 'GetTopicAttributes' }));
+      const expectOffered = async () => {
+        await waitFor(() => expectPolicy(POLICY));
+        await openDeadLetterList(queueArn(listed));
+        expect(offered()).toEqual(['', queueArn(listed)]);
+        expect(deadLetter().findDropdown().getElement()).not.toHaveTextContent('Loading queues');
+        expect(field('dead-letter-queue')?.findDescription()?.getElement()).toHaveTextContent(described);
+        expect(field('dead-letter-queue')?.findError()).toBeNull();
+      };
+      await openSettings();
+      await expectOffered();
+      expect(headerButton(1).getElement()).toHaveTextContent('Close');
+      headerButton(1).click();
+      await waitFor(() => expect(editor()).toBeNull());
+
+      settingsOpener().click();
+      await expectOffered();
+      deadLetter().selectOptionByValue(queueArn(listed));
+      writeButton('save-dead-letter').click();
+      await expectWriteSuccess();
+      expect(api.setSubscriptionSetting).toHaveBeenCalledExactlyOnceWith(
+        ENGINE,
+        ARN,
+        { name: 'RedrivePolicy', value: redrive(listed) },
+        expect.any(AbortSignal),
+      );
+      expect(api.getTopic).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it('another queue chosen, save → RedrivePolicy with the JSON naming its ARN', async () => {
     await openSettings();
     await waitFor(() => expectPolicy(POLICY));

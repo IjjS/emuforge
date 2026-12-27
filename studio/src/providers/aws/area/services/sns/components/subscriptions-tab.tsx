@@ -51,6 +51,8 @@ import { SubscriptionSettings, type FilterPolicyRecovery } from './subscription-
 export interface SubscriptionsTabProps {
   topicArn: string;
   topicName: string;
+  /** The type of the topic as the page shows it, for the settings opened when it cannot be read again. */
+  topicFifo: boolean;
   connection: AreaConnection;
   /** The topic page's signal, for the writes the tab starts: they and their results outlive the tab. */
   pageSignal: () => AbortSignal;
@@ -365,6 +367,7 @@ function PendingConfirmation({
 export function SubscriptionsTab({
   topicArn,
   topicName,
+  topicFifo,
   connection,
   pageSignal,
   onSaveSetting,
@@ -380,6 +383,8 @@ export function SubscriptionsTab({
   const unsubscribe = useUnsubscribe(connection.engineOrigin);
   const { unavailable, remember } = useUnavailableOperations(connection.engineOrigin);
   const deleteUnavailable = unavailable.includes(OPERATIONS.unsubscribe);
+  // "Create subscription" reads the topic before its form and would show this refusal alone.
+  const createUnavailable = unavailable.includes(OPERATIONS.getTopicAttributes);
   const missingToAllow = (row: Row | undefined) =>
     row?.deliveryProtocol === undefined
       ? undefined
@@ -438,7 +443,7 @@ export function SubscriptionsTab({
   }, []);
 
   // The closing dialog gives focus back to "Delete", which has nothing selected any more. "Create subscription" is the
-  // table's control that is enabled in every state.
+  // table's control that takes the focus in every state, also when it is unavailable, as it says why.
   useLayoutEffect(() => {
     if (deletions > 0) {
       createRef.current?.focus();
@@ -589,6 +594,8 @@ export function SubscriptionsTab({
       ref={primary ? createRef : null}
       variant={primary ? 'primary' : 'normal'}
       href={subscribeHref(topicArn)}
+      disabled={createUnavailable}
+      disabledReason={notImplementedReason(OPERATIONS.getTopicAttributes)}
       onFollow={handleFollow}
     >
       Create subscription
@@ -751,6 +758,7 @@ export function SubscriptionsTab({
           key={settingsFor.arn}
           subscription={settingsFor}
           topicArn={topicArn}
+          topicFifo={topicFifo}
           connection={connection}
           openings={settingsOpenings}
           onSave={onSaveSetting}
