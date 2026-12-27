@@ -1027,7 +1027,8 @@ describe('"Edit rule" on a security group', () => {
       return found;
     };
     const valueOf = (label: string) => inputOf(label).findNativeInput().getElement().value;
-    const enter = (label: string, value: string) => inputOf(label).setInputValue(value);
+    const enter = (label: string, value: string) =>
+      fireEvent.change(inputOf(label).findNativeInput().getElement(), { target: { value } });
 
     /** Neither the button nor Enter sends the draft, whatever is typed. */
     function expectBlocked() {
@@ -1075,7 +1076,7 @@ describe('"Edit rule" on a security group', () => {
         expect(alertHeader()).toBe(CHANGED_EARLIER);
         expectBlocked();
 
-        footerButton('Cancel').click();
+        fireEvent.click(footerButton('Cancel').getElement());
         await closed();
         expect(api.modifySecurityGroupRule).not.toHaveBeenCalled();
         await openEditor('sgr-1');
@@ -1124,7 +1125,7 @@ describe('"Edit rule" on a security group', () => {
       expectBlocked();
 
       rulesAre({ 'sg-a|': { rules: [PLAIN] } });
-      alert()?.findActionSlot()?.findButton()?.click();
+      fireEvent.click(alert()?.findActionSlot()?.findButton()?.getElement() as HTMLElement);
       await waitFor(() => expect(alertHeader()).toBe(CHANGED_EARLIER));
       expectBlocked();
     });
