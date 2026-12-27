@@ -2,7 +2,7 @@ import type { Message } from '@aws-sdk/client-sqs';
 import type { Ctx } from '../../support/check';
 import { expect, type StudioCode } from '../../support/request-check';
 import { waitFor } from '../../support/wait';
-import { api, direct, grant, refusal, refused, type Batch, type Direct, type Entry } from './requests';
+import { api, direct, grant, query, refusal, refused, type Batch, type Direct, type Entry } from './requests';
 
 const attributes = [
   { name: 'bin', type: 'Binary', value: new Uint8Array([0, 255, 16]) },
@@ -183,27 +183,11 @@ async function collect(g: Direct, QueueUrl: string, raw: boolean, expected: Deli
   };
 }
 
-// Compare the actual Query fields even when no receipt can expose them. Forward through
-// the fixture's guarded fetch unchanged. Never retain headers or session requests.
-async function onWire<T>(send: () => Promise<T>, expected: URLSearchParams, topic: string) {
-  const forward = globalThis.fetch;
-  const sent: URLSearchParams[] = [];
-  globalThis.fetch = async (input, init) => {
-    const copy = input instanceof Request ? input.clone() : new Request(input, init);
-    if (copy.method === 'POST') {
-      const fields = new URLSearchParams(await copy.text());
-      if (fields.get('Action')?.startsWith('Publish')) sent.push(fields);
-    }
-    return forward(input, init);
-  };
-  try {
-    return await send();
-  } finally {
-    globalThis.fetch = forward;
+function onWire<T>(send: () => Promise<T>, expected: URLSearchParams, topic: string) {
+  return query(expected.get('Action')!, send, (fields) => {
     expected.set('TopicArn', topic);
-    expect(sent).toHaveLength(1);
-    expect([...sent[0]!].sort()).toEqual([...expected].sort());
-  }
+    expect([...fields].sort()).toEqual([...expected].sort());
+  });
 }
 
 export async function publish(ctx: Ctx, s: StudioCode, batch: boolean, shape: string) {
@@ -221,7 +205,7 @@ export async function publish(ctx: Ctx, s: StudioCode, batch: boolean, shape: st
       entries = [{ id: 'one', message: 'message' }];
     await g.sns.deleteTopic({ TopicArn: topic });
     await refused(control(g, topic, entries, batch), operation, () => send(topic, entries));
-    await refusal(g.counts(topic));
+    await g.topicAbsent(topic);
     return;
   }
   const d = await destination(g, fifo, shape.startsWith('content')),
@@ -234,7 +218,7 @@ export async function publish(ctx: Ctx, s: StudioCode, batch: boolean, shape: st
     },
     { step: 'build', name: 'readPublishFields' },
   );
-  let first: Batch | undefined, firstControl: Batch | undefined;
+  let first: Batch['successful'][number] | undefined, firstControl: Batch['successful'][number] | undefined;
   for (const entries of inputs(shape, batch)) {
     const directExpected: Delivery[] = [],
       studioExpected: Delivery[] = [];
@@ -246,38 +230,41 @@ export async function publish(ctx: Ctx, s: StudioCode, batch: boolean, shape: st
     } else {
       const ref = await control(g, d.topic, entries, batch);
       const result = await onWire(() => send(u.topic, entries), wire!, u.topic);
-      expect(result.failed).toEqual(ref.failed);
+
       const failures = entries
         .filter((e) => shape === 'failed' || (shape === 'mixed' && e.id === 'broken'))
         .map((e) => e.id);
-      expect(result.failed.map((e) => e.id).sort()).toEqual(failures.sort());
+      for (const failure of ref.failed) {
+        expect(result.failed.find((e) => e.id === failure.id)).toEqual(failure);
+      }
       const good = entries.filter((e) => !failures.includes(e.id));
       for (const answer of [ref, result]) {
-        expect(answer.successful.map((r) => r.id)).toEqual(good.map((e) => e.id));
+        expect(answer.failed.map((r) => r.id).sort()).toEqual([...failures].sort());
+        expect(answer.successful.map((r) => r.id).sort()).toEqual(good.map((e) => e.id).sort());
         for (const success of answer.successful) {
           expect(success.messageId).toBeTruthy();
           if (fifo) expect(success.sequenceNumber).toBeTruthy();
           else expect(success.sequenceNumber).toBeUndefined();
         }
       }
-      for (const [i, entry] of good.entries()) {
-        const r = ref.successful[i]!,
-          v = result.successful[i]!;
-        if (shape === 'duplicate' && (i || first)) {
+      for (const entry of good) {
+        const r = ref.successful.find((e) => e.id === entry.id)!,
+          v = result.successful.find((e) => e.id === entry.id)!;
+        if (shape === 'duplicate' && first && firstControl) {
           for (const [now, original] of [
-            [r, (firstControl ?? ref).successful[0]!],
-            [v, (first ?? result).successful[0]!],
+            [r, firstControl],
+            [v, first],
           ] as const) {
             expect(now.messageId).toBe(original.messageId);
             expect(now.sequenceNumber).toBe(original.sequenceNumber);
           }
           continue;
         }
+        first ??= v;
+        firstControl ??= r;
         directExpected.push({ entry, messageId: r.messageId });
         studioExpected.push({ entry, messageId: v.messageId });
       }
-      first ??= result;
-      firstControl ??= ref;
     }
     const finish = await Promise.all([
       collect(g, d.envelope, false, directExpected),

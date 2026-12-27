@@ -1,6 +1,6 @@
 import { expect, test, type StudioCode } from './support/request-check';
 import type { Ctx } from './support/check';
-import { api, base, direct, grant, redrive, refusal, refused, type Direct, type Target } from './services/sns/requests';
+import { api, base, direct, grant, redrive, query, refused, type Direct, type Target } from './services/sns/requests';
 
 test('studio.sns-request-topic', async ({ ctx, studio: s }) => {
   const g = direct(ctx),
@@ -25,7 +25,7 @@ test('studio.sns-request-topic', async ({ ctx, studio: s }) => {
       },
     });
     await g.sns.deleteTopic({ TopicArn: arn });
-    await refusal(g.counts(arn));
+    await g.topicAbsent(arn);
     expect(await a.getTopic(s.endpoint, arn, s.signal)).toEqual({ found: false });
   }
 });
@@ -34,7 +34,7 @@ test('studio.sns-request-delete', async ({ ctx, studio: s }) => {
     arn = await g.topic();
   expect((await g.counts(arn)).TopicArn).toBe(arn);
   await (await api(s)).deleteTopic(s.endpoint, arn, s.signal);
-  await refusal(g.counts(arn));
+  await g.topicAbsent(arn);
 });
 test('studio.sns-request-unsubscribe', async ({ ctx, studio: s }) => {
   const g = direct(ctx),
@@ -87,7 +87,13 @@ test('studio.sns-request-redrive-remove', async ({ ctx, studio: s }) => {
   const { g, arn, target, set, save } = await settings(ctx, s);
   await set(redrive(target));
   expect((await g.attributes(arn)).RedrivePolicy).toContain(target);
-  await save('');
+  await query(
+    'SetSubscriptionAttributes',
+    () => save(''),
+    (fields) => {
+      expect(fields.has('AttributeValue')).toBe(false);
+    },
+  );
   expect((await g.attributes(arn)).RedrivePolicy).toBeUndefined();
 });
 test('studio.sns-request-saved-queue', async ({ ctx, studio: s }) => {
@@ -108,7 +114,7 @@ test('studio.sns-request-saved-queue', async ({ ctx, studio: s }) => {
     expect(await held(parts.join(':'))).toBe(false);
   }
   await q.remove();
-  await refusal(g.queueRead(q.url));
+  await g.queueAbsent(q.url);
   expect(await held(saved)).toBe(false);
 });
 
@@ -180,7 +186,7 @@ async function permissions(ctx: Ctx, s: StudioCode, protocol: string, write: boo
     } else expect(await read()).toEqual({ kind: 'unknown', reason: expect.stringMatching(/\S/) });
   }
   await (q ?? fn!).remove();
-  const absent = () => refusal(q ? g.queueRead(q.url) : g.lambda.getFunction({ FunctionName: endpoint }));
+  const absent = () => (q ? g.queueAbsent(q.url) : g.functionAbsent(endpoint));
   await absent();
   if (!write) expect(await read()).toEqual({ kind: q ? 'queue-not-found' : 'function-not-found' });
   else if (q) expect(await allow()).toEqual({ outcome: 'not-changed', reason: expect.stringMatching(/\S/) });
@@ -294,7 +300,7 @@ async function invalid(ctx: Ctx, s: StudioCode, protocol: string) {
     'Subscribe',
     () => a.subscribe(s.endpoint, { topicArn, protocol, endpoint }, s.signal),
   );
-  if (protocol === 'sqs') await refusal(g.counts(topicArn));
+  if (protocol === 'sqs') await g.topicAbsent(topicArn);
   else expect(await g.rows(topicArn)).toEqual([]);
 }
 async function confirm(ctx: Ctx, s: StudioCode, mode: string, auth = false) {
@@ -308,10 +314,17 @@ async function confirm(ctx: Ctx, s: StudioCode, mode: string, auth = false) {
   await checkSubscription(g, t, arn, true);
   const topicArn = ['gone', 'other'].includes(mode) ? await g.topic() : t;
   const send = () =>
-    a.confirmSubscription(
-      s.endpoint,
-      { topicArn, token, ...(auth ? { authenticateOnUnsubscribe: true } : {}) },
-      s.signal,
+    query(
+      'ConfirmSubscription',
+      () =>
+        a.confirmSubscription(
+          s.endpoint,
+          { topicArn, token, ...(auth ? { authenticateOnUnsubscribe: true } : {}) },
+          s.signal,
+        ),
+      (fields) => {
+        expect(fields.getAll('AuthenticateOnUnsubscribe')).toEqual(auth ? ['true'] : []);
+      },
     );
   if (mode === 'gone' || mode === 'bad') {
     if (mode === 'gone') await g.sns.deleteTopic({ TopicArn: topicArn });

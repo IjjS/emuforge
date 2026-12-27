@@ -1,7 +1,7 @@
-import { SNS } from '@aws-sdk/client-sns';
-import { SQS } from '@aws-sdk/client-sqs';
+import { SNS, paginateListTopics } from '@aws-sdk/client-sns';
+import { SQS, paginateListQueues } from '@aws-sdk/client-sqs';
 import { IAM } from '@aws-sdk/client-iam';
-import { Lambda } from '@aws-sdk/client-lambda';
+import { Lambda, paginateListFunctions } from '@aws-sdk/client-lambda';
 import { Firehose } from '@aws-sdk/client-firehose';
 import { S3 } from '@aws-sdk/client-s3';
 import { CloudWatchLogs } from '@aws-sdk/client-cloudwatch-logs';
@@ -55,6 +55,28 @@ export const api = (s: StudioCode) =>
     publish: Call<[Omit<Entry, 'id'> & { topicArn: string }], Success>;
     publishBatch: Call<[{ topicArn: string; entries: Entry[] }], Batch>;
   }>(base + 'api.ts');
+
+// Compare the actual Query fields even when no receipt can expose them. Forward through
+// the fixture's guarded fetch unchanged. Never retain headers or session requests.
+export async function query<T>(action: string, send: () => Promise<T>, check: (fields: URLSearchParams) => void) {
+  const forward = globalThis.fetch;
+  const sent: URLSearchParams[] = [];
+  globalThis.fetch = async (input, init) => {
+    const copy = input instanceof Request ? input.clone() : new Request(input, init);
+    if (copy.method === 'POST') {
+      const fields = new URLSearchParams(await copy.text());
+      if (fields.get('Action') === action) sent.push(fields);
+    }
+    return forward(input, init);
+  };
+  try {
+    return await send();
+  } finally {
+    globalThis.fetch = forward;
+    expect(sent).toHaveLength(1);
+    check(sent[0]!);
+  }
+}
 
 export async function refusal(call: Promise<unknown>) {
   try {
@@ -128,6 +150,21 @@ export function direct(ctx: Ctx, port = ctx.emulatorPort) {
     ).TopicArn!;
     clean(() => sns.deleteTopic({ TopicArn: arn }));
     return arn;
+  }
+  async function topicAbsent(arn: string) {
+    for await (const page of paginateListTopics({ client: sns }, {})) {
+      expect((page.Topics ?? []).map((topic) => topic.TopicArn)).not.toContain(arn);
+    }
+  }
+  async function queueAbsent(url: string) {
+    for await (const page of paginateListQueues({ client: sqs }, { MaxResults: 100 })) {
+      expect(page.QueueUrls ?? []).not.toContain(url);
+    }
+  }
+  async function functionAbsent(arn: string) {
+    for await (const page of paginateListFunctions({ client: lambda }, {})) {
+      expect((page.Functions ?? []).map((fn) => fn.FunctionArn)).not.toContain(arn);
+    }
   }
   const counts = async (TopicArn: string) => (await sns.getTopicAttributes({ TopicArn })).Attributes!;
   const rows = async (TopicArn: string) => (await sns.listSubscriptionsByTopic({ TopicArn })).Subscriptions ?? [];
@@ -233,11 +270,15 @@ def handler(event, context):
       await fire.deleteDeliveryStream({ DeliveryStreamName });
       expect(
         await waitFor(30000, async () => {
-          try {
-            await fire.describeDeliveryStream({ DeliveryStreamName });
-          } catch (e) {
-            if (e instanceof Error && '$metadata' in e && e.name === 'ResourceNotFoundException') return true;
-            throw e;
+          let start: string | undefined;
+          for (;;) {
+            const page = await fire.listDeliveryStreams({ ExclusiveStartDeliveryStreamName: start });
+            const names = page.DeliveryStreamNames ?? [];
+            if (names.includes(DeliveryStreamName)) return;
+            if (!page.HasMoreDeliveryStreams) return true;
+            const last = names.at(-1);
+            if (!last || last === start) throw new Error('Missing stream continuation');
+            start = last;
           }
         }),
       ).toBe(true);
@@ -269,6 +310,9 @@ def handler(event, context):
     fire,
     topic,
     counts,
+    topicAbsent,
+    queueAbsent,
+    functionAbsent,
     rows,
     attributes,
     sub,
