@@ -1,11 +1,13 @@
 import Button from '@cloudscape-design/components/button';
 import ButtonDropdown from '@cloudscape-design/components/button-dropdown';
+import CopyToClipboard from '@cloudscape-design/components/copy-to-clipboard';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
 import { NameText } from '../../../components/name-text';
 import { usePageFlash } from '../../../components/page-flash';
+import { ValueText } from '../../../components/value-text';
 import type { StreamSlotProps } from '../pages/detail/detail-page';
 import { useDeleteStream, usePutRecord, usePutRecordBatch, useStartEncryption, useStopEncryption } from '../queries';
 import { canStartEncryption, canStopEncryption, recordOperations } from '../requests/readings';
@@ -53,6 +55,14 @@ function startBlocked(stream: StreamDescription | undefined): string | undefined
 function stopBlocked(stream: StreamDescription | undefined): string | undefined {
   if (stream === undefined) return NOT_LOADED;
   return canStopEncryption(stream) ? undefined : (changingEncryption(stream) ?? 'Stream encryption is not enabled.');
+}
+
+/**
+ * A stream's name with the end of its sentence in the same box, so that a long name does not push the end onto a line
+ * of its own. A stream's name holds nothing that `NameText` would have to spell out.
+ */
+function NameAndEnd({ name, end }: { name: string; end: string }) {
+  return <ValueText kind="name" value={`${name}${end}`} />;
 }
 
 const withReason = (reason: string | undefined) =>
@@ -213,16 +223,27 @@ function ActionsOfStream({ connection, name, stream, onAccepted, onDeletionReque
         visible={open?.kind === 'delete'}
         header={
           <>
-            Delete delivery stream <NameText name={name} />?
+            Delete delivery stream <NameAndEnd name={name} end="?" />
           </>
         }
         body={
           <>
-            This removes the delivery stream from your local emulator. Type <NameText name={name} /> to confirm.
+            This removes the delivery stream from your local emulator. Type{' '}
+            <NameAndEnd name={name} end=" to confirm." />
           </>
         }
         label="Delivery stream name"
         name={name}
+        nameCopy={
+          <CopyToClipboard
+            variant="button"
+            textToCopy={name}
+            copyButtonText="Copy delivery stream name"
+            copySuccessText="Delivery stream name copied"
+            copyErrorText="Delivery stream name could not be copied"
+            popoverRenderWithPortal={false}
+          />
+        }
         action="Delete"
         pending={deletion.pending}
         pendingText="Requesting deletion"

@@ -79,8 +79,21 @@ beforeEach(() => {
   });
 });
 
+/** What is copied from now on, in order. */
+function clipboard(): string[] {
+  const copied: string[] = [];
+  const writeText = (text: string) => {
+    copied.push(text);
+    return Promise.resolve();
+  };
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  return copied;
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  Reflect.deleteProperty(navigator, 'clipboard');
 });
 
 const refusal = (code: string, message = `${code} from the emulator`) => ({ __type: code, message });
@@ -299,6 +312,44 @@ describe('test records', () => {
     expect(requests(PUT_BATCH)).toHaveLength(0);
   });
 
+  it('opens on the record box, keeps focus on the way chosen, and gives it back to the button', async () => {
+    await openStream();
+    pageButton('Send test records').focus();
+    await openRecords();
+    await waitFor(() => expect(input('Record')).toHaveFocus());
+    const batch = within(dialog()).getByRole('radio', { name: /^Batch/ });
+    batch.focus();
+    fireEvent.click(batch);
+    expect(input('Record 1')).toBeVisible();
+    expect(batch).toHaveFocus();
+    press('Cancel');
+    await closed();
+    expect(pageButton('Send test records')).toHaveFocus();
+  });
+
+  it('opens on the first record where only a batch can be sent', async () => {
+    await openStream(processing(delimiter('\\n')));
+    await openRecords();
+    await waitFor(() => expect(input('Record 1')).toHaveFocus());
+  });
+
+  it('copies each record ID exactly, and offers none for a record that failed', async () => {
+    const copied = clipboard();
+    await openStream();
+    await openRecords();
+    chooseRadio(PUT_BATCH);
+    press('Add record');
+    press('Send records');
+    const id = `${'a1B2+/'.repeat(30)}==`;
+    await (
+      await request(PUT_BATCH)
+    ).answer({ FailedPutCount: 1, RequestResponses: [{ ErrorCode: 'InternalFailure' }, { RecordId: id }] });
+    fireEvent.click(await within(dialog()).findByRole('button', { name: 'Copy Record 2 ID' }));
+    expect(await screen.findByText('Record 2 ID copied')).toBeInTheDocument();
+    expect(copied).toEqual([id]);
+    expect(within(dialog()).queryByRole('button', { name: 'Copy Record 1 ID' })).toBeNull();
+  });
+
   it('sends a batch in order with blank data and line breaks, and none without a record', async () => {
     await openStream();
     await openRecords();
@@ -466,6 +517,37 @@ describe('tags', () => {
       { DeliveryStreamName: 'orders', Limit: 10, ExclusiveStartTagKey: 'c' },
       { DeliveryStreamName: 'orders', Limit: 10 },
     ]);
+  });
+
+  it.each([
+    [404, 'Tags. Scroll sideways to see all columns.'],
+    [348, 'Tags'],
+  ])('says so when the table is wider than what shows of it (%i of 348)', async (width, name) => {
+    const ofPane = (value: number) =>
+      function (this: Element) {
+        return this.querySelector(':scope > table') === null ? 0 : value;
+      };
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(ofPane(348));
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(ofPane(width));
+    await openStream();
+    await showTags();
+    expect(await screen.findByRole('checkbox', { name: 'Select tag a' })).toBeInTheDocument();
+    expect(screen.getByRole('table', { name })).toBeInTheDocument();
+    expect(screen.queryAllByText('Scroll sideways to see all columns.')).toHaveLength(name === 'Tags' ? 0 : 1);
+  });
+
+  it.each([
+    [348, ['Key and value'], ['a1', 'b', 'c3']],
+    [949, ['Key', 'Value'], ['1', '', '3']],
+  ])('puts each value below its key where the table is narrow (%i)', async (width, headers, last) => {
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width);
+    await openStream();
+    await showTags();
+    await waitFor(() => expect(tableRows('Tags').map((cells) => cells.at(-1))).toEqual(last));
+    const shown = screen.getAllByRole('columnheader').map((header) => header.textContent);
+    expect(shown.slice(-headers.length)).toEqual(headers);
+    selectTag('b');
+    expect(isDisabled(pageButton('Remove tags'))).toBe(false);
   });
 
   it('sends the changed and added rows in order, blank values included, and refuses invalid ones', async () => {
@@ -683,6 +765,24 @@ describe('stream encryption', () => {
     });
   });
 
+  it('shows the whole ARN of the held and of the chosen key under the field', async () => {
+    await openStream(encryption('ENABLED', 'CUSTOMER_MANAGED_CMK', keyArn('gone')));
+    await chooseEncryption('start');
+    const constraint = () =>
+      present(
+        wrapper()
+          .findAllFormFields()
+          .find((each) => each.findLabel()?.getElement().textContent === 'KMS key')
+          ?.findConstraint() ?? null,
+        'what stands under the key field',
+      ).getElement();
+    expect(constraint()).toHaveTextContent(keyArn('gone'));
+    await chooseKey('k-2');
+    expect(constraint()).toHaveTextContent(keyArn('k-2'));
+    expect(constraint()).not.toHaveTextContent(keyArn('gone'));
+    expect(constraint().textContent.split(keyArn('k-2'))).toHaveLength(2);
+  });
+
   it.each([
     ['DirectPut', false],
     ['KinesisStreamAsSource', true],
@@ -782,6 +882,17 @@ describe('deletion', () => {
     expect(await screen.findByRole('heading', { name: 'The list' })).toBeVisible();
     expect(page.visited).toEqual([LIST_PATH]);
     expect(flashText()).toContain('Deleting orders');
+  });
+
+  it('copies the name to type', async () => {
+    const copied = clipboard();
+    await openStream();
+    await openFrom('Delete');
+    press('Copy delivery stream name');
+    expect(await screen.findByText('Delivery stream name copied')).toBeInTheDocument();
+    expect(copied).toEqual(['orders']);
+    expect(input(field)).toHaveValue('');
+    expect(requests(DELETE)).toHaveLength(0);
   });
 
   it('leads to the list once when the detail disappears before the answer', async () => {

@@ -2,6 +2,7 @@ import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 
+import { CopyValue } from '../../../components/copy-value';
 import { DialogRefusal } from '../../../components/dialog-refusal';
 import { CodeAndMessage } from '../../../components/failure-states';
 import { ValueText } from '../../../components/value-text';
@@ -31,8 +32,13 @@ const COLUMNS: readonly TableProps.ColumnDefinition<ResultRow>[] = [
     id: 'id',
     header: 'Record ID',
     minWidth: '24ch',
-    cell: ({ outcome }) => (
-      <ValueText kind="name" value={outcome.kind === 'accepted' ? outcome.recordId : undefined} none="-" />
+    cell: ({ record, outcome }) => (
+      <CopyValue
+        label={`Record ${String(record)} ID`}
+        kind="name"
+        value={outcome.kind === 'accepted' ? outcome.recordId : undefined}
+        none="-"
+      />
     ),
   },
   { id: 'failure', header: 'Failure', minWidth: '20ch', cell: ({ outcome }) => <Failure outcome={outcome} /> },
