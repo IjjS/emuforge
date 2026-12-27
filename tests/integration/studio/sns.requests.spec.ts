@@ -88,7 +88,7 @@ test('studio.sns-request-redrive-remove', async ({ ctx, studio: s }) => {
   await set(redrive(target));
   expect((await g.attributes(arn)).RedrivePolicy).toContain(target);
   await query(
-    'SetSubscriptionAttributes',
+    ['SetSubscriptionAttributes'],
     () => save(''),
     (fields) => {
       expect(fields.has('AttributeValue')).toBe(false);
@@ -315,7 +315,7 @@ async function confirm(ctx: Ctx, s: StudioCode, mode: string, auth = false) {
   const topicArn = ['gone', 'other'].includes(mode) ? await g.topic() : t;
   const send = () =>
     query(
-      'ConfirmSubscription',
+      ['ConfirmSubscription'],
       () =>
         a.confirmSubscription(
           s.endpoint,

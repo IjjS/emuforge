@@ -58,14 +58,18 @@ export const api = (s: StudioCode) =>
 
 // Compare the actual Query fields even when no receipt can expose them. Forward through
 // the fixture's guarded fetch unchanged. Never retain headers or session requests.
-export async function query<T>(action: string, send: () => Promise<T>, check: (fields: URLSearchParams) => void) {
+export async function query<T>(
+  actions: readonly string[],
+  send: () => Promise<T>,
+  check: (fields: URLSearchParams) => void,
+) {
   const forward = globalThis.fetch;
   const sent: URLSearchParams[] = [];
   globalThis.fetch = async (input, init) => {
     const copy = input instanceof Request ? input.clone() : new Request(input, init);
     if (copy.method === 'POST') {
       const fields = new URLSearchParams(await copy.text());
-      if (fields.get('Action') === action) sent.push(fields);
+      if (actions.includes(fields.get('Action') ?? '')) sent.push(fields);
     }
     return forward(input, init);
   };

@@ -184,7 +184,7 @@ async function collect(g: Direct, QueueUrl: string, raw: boolean, expected: Deli
 }
 
 function onWire<T>(send: () => Promise<T>, expected: URLSearchParams, topic: string) {
-  return query(expected.get('Action')!, send, (fields) => {
+  return query(['Publish', 'PublishBatch'], send, (fields) => {
     expected.set('TopicArn', topic);
     expect([...fields].sort()).toEqual([...expected].sort());
   });
@@ -200,16 +200,6 @@ export async function publish(ctx: Ctx, s: StudioCode, batch: boolean, shape: st
     const { id, ...entry } = entries[0]!;
     return { successful: [{ id, ...(await a.publish(s.endpoint, { topicArn, ...entry }, s.signal)) }], failed: [] };
   };
-  if (shape === 'gone') {
-    const topic = await g.topic(),
-      entries = [{ id: 'one', message: 'message' }];
-    await g.sns.deleteTopic({ TopicArn: topic });
-    await refused(control(g, topic, entries, batch), operation, () => send(topic, entries));
-    await g.topicAbsent(topic);
-    return;
-  }
-  const d = await destination(g, fifo, shape.startsWith('content')),
-    u = await destination(g, fifo, shape.startsWith('content'));
   let wire: URLSearchParams;
   g.sns.middlewareStack.add(
     (next) => async (args) => {
@@ -218,6 +208,16 @@ export async function publish(ctx: Ctx, s: StudioCode, batch: boolean, shape: st
     },
     { step: 'build', name: 'readPublishFields' },
   );
+  if (shape === 'gone') {
+    const topic = await g.topic(),
+      entries = [{ id: 'one', message: 'message' }];
+    await g.sns.deleteTopic({ TopicArn: topic });
+    await refused(control(g, topic, entries, batch), operation, () => onWire(() => send(topic, entries), wire!, topic));
+    await g.topicAbsent(topic);
+    return;
+  }
+  const d = await destination(g, fifo, shape.startsWith('content')),
+    u = await destination(g, fifo, shape.startsWith('content'));
   let first: Batch['successful'][number] | undefined, firstControl: Batch['successful'][number] | undefined;
   for (const entries of inputs(shape, batch)) {
     const directExpected: Delivery[] = [],
