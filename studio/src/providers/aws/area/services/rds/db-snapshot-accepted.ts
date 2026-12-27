@@ -1,6 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
+import type { RequestFailure } from '../../../../../lib/aws/request';
 import { useHandOverNote, type HandOverNote } from '../../components/page-flash';
+import { RESTORE_OPERATIONS } from './db-restore-api';
 
 // A write the emulator accepted, kept by the page that shows what it changed until that is read again: a read that
 // fails after it says so beside its own failure, and never as the write's.
@@ -8,6 +10,18 @@ import { useHandOverNote, type HandOverNote } from '../../components/page-flash'
 /** The note that hands the accepted `operation` to the page it leads to. */
 export function acceptedNote(operation: string): HandOverNote {
   return { accepted: operation };
+}
+
+/**
+ * `failure` when it is a read the emulator does not implement on a page an accepted restore led to, whatever was read
+ * there since: that page does not send the read again. `undefined` for any other failure or way to the page.
+ */
+export function useHeldAfterRestore(failure: RequestFailure | undefined): RequestFailure | undefined {
+  const handed = useHandOverNote()?.['accepted'] === RESTORE_OPERATIONS.restore;
+  // The note goes with the next result the page shows; the page is mounted anew for each visit and each emulator.
+  const [restored, setRestored] = useState(handed);
+  if (handed && !restored) setRestored(true);
+  return restored && failure?.kind === 'not-implemented' ? failure : undefined;
 }
 
 /** What a failed read says while the accepted `operation` has not been read back; `undefined` without one. */

@@ -1,7 +1,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,6 +12,7 @@ import AwsArea from '../../index';
 import { useClusterListing, useClusterRound } from './cluster-queries';
 import { acceptedNote } from './db-snapshot-accepted';
 import { useDbSnapshotListing } from './db-snapshot-queries';
+import { InstanceListPage } from './pages/instance-list-page';
 import { InstancePage } from './pages/instance-page';
 
 // The DB snapshot flows of issue 579 inside the area's layout. The test plays the engine behind the page's `fetch`, so
@@ -1025,6 +1026,85 @@ describe('a DB instance opened by an accepted restore', () => {
     fireEvent.click(control('Refresh'));
     await expectFailure();
     expect(content()).not.toHaveTextContent(guidance);
+  });
+});
+
+describe('a page opened by an accepted restore, once DescribeDBInstances is not implemented', () => {
+  const restore = 'RestoreDBInstanceFromDBSnapshot';
+  const READ = 'DescribeDBInstances';
+  const surfaces = [
+    {
+      page: 'the DB instance',
+      element: <InstancePage connection={CONNECTED} params={{ id: 'app-db' }} />,
+      resources: 'DB instance',
+      failed: () => PAGE.findContentLayout()?.findContent().getElement(),
+    },
+    {
+      page: 'the DB instance list',
+      element: <InstanceListPage connection={CONNECTED} />,
+      resources: 'DB instances',
+      failed: () => PAGE.findTable()?.findEmptySlot()?.getElement(),
+    },
+  ];
+
+  /** The page with the restore's note, and what takes the note away, as a later result shown on the page does. */
+  function openRestored(page: ReactNode) {
+    const router = createMemoryRouter([{ path: '*', element: page }]);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const visit = (note?: ReturnType<typeof acceptedNote>) => (
+      <HandOverNoteContext.Provider value={note}>
+        <QueryClientProvider client={client}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>
+      </HandOverNoteContext.Provider>
+    );
+    const { rerender } = render(visit(acceptedNote(restore)));
+    return { dropNote: () => rerender(visit()) };
+  }
+
+  const unsupported = () => handlers.set(READ, () => refused('NotImplemented', '', 501));
+  const expectNamed = (failed: () => Element | undefined) =>
+    waitFor(() => expect(failed()).toHaveTextContent(`501 Not Implemented for ${READ}`));
+
+  async function expectNotSentAgain() {
+    const reads = inputsOf(READ).length;
+    for (const name of ['Retry', 'Refresh']) await act(async () => fireEvent.click(control(name)));
+    expect(inputsOf(READ)).toHaveLength(reads);
+  }
+
+  it.each(surfaces)('$page keeps the result and holds Retry and Refresh', async ({ element, resources, failed }) => {
+    unsupported();
+    openRestored(element);
+    await expectNamed(failed);
+    expect(failed()).toHaveTextContent('Not implemented by the emulator');
+    expect(failed()).toHaveTextContent(`${restore} succeeded. Could not refresh ${resources}.`);
+    for (const name of ['Retry', 'Refresh']) {
+      expect(isDisabled(control(name))).toBe(true);
+      expect(reasonOf(control(name))).toBe(`The emulator does not implement ${READ}.`);
+    }
+    await expectNotSentAgain();
+    await expectNamed(failed);
+  });
+
+  it.each(surfaces)('$page holds the read after earlier ones were answered', async ({ page, element, failed }) => {
+    hold({ instances: [{ id: 'app-db' }] });
+    const { dropNote } = openRestored(element);
+    await waitFor(() => expect(isDisabled(control('Stop'))).toBe(page === 'the DB instance list'));
+    if (page === 'the DB instance list') await expectNames(['app-db']);
+    dropNote();
+    unsupported();
+    fireEvent.click(control('Refresh'));
+    await expectNamed(failed);
+    expect(isDisabled(control('Retry'))).toBe(true);
+    const events = inputsOf('DescribeEvents').length;
+    await expectNotSentAgain();
+    await expectNamed(failed);
+    if (page === 'the DB instance') {
+      // The events beside it are a read of their own, which the page's "Refresh" still sends.
+      await waitFor(() => expect(inputsOf('DescribeEvents').length).toBeGreaterThan(events));
+    } else {
+      expect(isDisabled(control('Refresh'))).toBe(true);
+    }
   });
 });
 
