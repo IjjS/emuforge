@@ -1,3 +1,4 @@
+import { RequestError } from '../../../../../lib/aws/request';
 import type { LambdaFunctionChoice } from '../../components/lambda-function-choices';
 import type { QueueItem } from '../../components/queue-topic-choices';
 import type { RoleChoice } from '../../components/role-choices';
@@ -204,13 +205,15 @@ export type StreamReading =
   | { kind: 'missing'; name: string }
   /** The description gave no usable answer; without a name, the list itself failed, so no stream was read. */
   | { kind: 'failed'; name?: string }
+  /** A page named no stream and said that more follow: the emulator holds these streams, and others not named. */
+  | { kind: 'unfinished'; names: readonly string[] }
   /** The list was read from its first page to its end, every page whole: the emulator holds these streams alone. */
   | { kind: 'listed'; names: readonly string[] };
 
 /**
  * The form's choice after `reading`: a stream that is gone is dropped, one that could not be read is kept unverified,
- * and one described again can be sent. The role always stands. A reading of another stream, or a whole list that names
- * the one chosen, returns `choice` itself.
+ * and one described again can be sent. The role always stands. A reading of another stream, or a list that names the one
+ * chosen, returns `choice` itself.
  */
 export function streamChoiceAfter(choice: StreamChoice, reading: StreamReading): StreamChoice {
   const { protocol, stream, role, unverified } = choice;
@@ -219,6 +222,11 @@ export function streamChoiceAfter(choice: StreamChoice, reading: StreamReading):
   }
   if (reading.kind === 'listed') {
     return reading.names.includes(stream.name) ? choice : { protocol, stream: undefined, role };
+  }
+  if (reading.kind === 'unfinished') {
+    return unverified === true || reading.names.includes(stream.name)
+      ? choice
+      : { protocol, stream, role, unverified: true };
   }
   const name = reading.kind === 'described' ? reading.stream.name : reading.name;
   if (name !== undefined && name !== stream.name) {
@@ -241,6 +249,8 @@ export function streamChoiceAfter(choice: StreamChoice, reading: StreamReading):
  * choice the read did not confirm. A read that was ended (the list closed) says nothing of a stream, nor does a further
  * page of the list that failed. Only the end of a list whose every page was read says which streams there are: each
  * page's token carries the names read up to it, so a new opening starts with none and "Retry" of a page adds none twice.
+ * A page that names no stream and says that more follow gives no name to go on from: it fails, so that "Retry" reads it
+ * again and the list is never shown as whole.
  */
 export function deliveryStreamChoices(
   endpoint: string | undefined,
@@ -285,9 +295,15 @@ export function deliveryStreamChoices(
       if (page.nextStart !== undefined) {
         return { items, next: JSON.stringify(names) };
       }
-      if (page.unfinished !== true) {
-        tell({ kind: 'listed', names });
+      if (page.unfinished === true) {
+        tell({ kind: 'unfinished', names });
+        throw new RequestError({
+          kind: 'other',
+          operation: OPERATIONS.listDeliveryStreams,
+          code: 'The emulator named no stream and said that more follow',
+        });
       }
+      tell({ kind: 'listed', names });
       return { items };
     },
     optionOf: ({ arn, name, type, status }) => {

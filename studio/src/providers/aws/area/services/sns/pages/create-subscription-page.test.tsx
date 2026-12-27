@@ -275,6 +275,27 @@ async function answerDiscard(name: 'Keep editing' | 'Discard') {
   button?.click();
 }
 
+/** What stands in the form's place while there is no form: a state of the topic's read, or "Topic not found". */
+const formPlace = () => PAGE.findAppLayout()?.findContentRegion()?.findContainer()?.findContent();
+const formPlaceText = () => text(formPlace()?.getElement());
+
+/** The form place's one control, "Retry" of the topic's read. */
+function topicRetry() {
+  const button = formPlace()?.findButton();
+  expect(text(button?.findTextRegion()?.getElement())).toBe('Retry');
+  if (button === undefined || button === null) {
+    throw new Error('no "Retry"');
+  }
+  return button;
+}
+
+/** "Cancel", the first of the form's actions. */
+function cancel() {
+  const button = PAGE.findForm()?.findActions()?.findButton();
+  expect(text(button?.getElement())).toBe('Cancel');
+  button?.click();
+}
+
 /** The form's button that submits. */
 function submitButton() {
   const button = PAGE.findForm()
@@ -303,7 +324,8 @@ function formAlert() {
 }
 
 function submit() {
-  fireEvent.click(screen.getByRole('button', { name: 'Create subscription' }));
+  expect(text(submitButton().getElement())).toBe('Create subscription');
+  submitButton().click();
 }
 
 async function onTopicPage(router: ReturnType<typeof open>) {
@@ -528,7 +550,7 @@ describe('Create subscription', () => {
       .mockResolvedValueOnce(found());
     open();
     await statusShown('The topic could not be read');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    topicRetry().click();
     await loaded();
   });
 
@@ -543,38 +565,32 @@ describe('Create subscription', () => {
         new RequestError({ kind: 'not-implemented', operation: 'GetTopicAttributes' }),
       );
       open();
-      const retry = () => {
-        const button = PAGE.findAllButtons().find((each) => text(each.getElement()).startsWith('Retry'));
-        if (button === undefined) {
-          throw new Error('no "Retry"');
-        }
-        return button;
-      };
       if (again) {
         await statusShown('The topic could not be read');
-        expect(retry().isDisabled()).toBe(false);
-        retry().click();
+        expect(topicRetry().isDisabled()).toBe(false);
+        topicRetry().click();
       }
       await statusShown('Not implemented by the emulator');
-      expect(
-        screen.getByText(
-          'The emulator answered 501 Not Implemented for GetTopicAttributes, so Studio cannot show the topic.',
-        ),
-      ).toBeVisible();
-      expect(retry().isDisabled()).toBe(true);
-      expect(retry().getElement()).toHaveAccessibleDescription('Not implemented by the emulator: GetTopicAttributes.');
-      retry().focus();
-      expect(text(retry().findDisabledReason()?.getElement())).toBe(
+      expect(formPlaceText()).toContain(
+        'The emulator answered 501 Not Implemented for GetTopicAttributes, so Studio cannot show the topic.',
+      );
+      expect(formPlace()?.getElement()).toBeVisible();
+      expect(topicRetry().isDisabled()).toBe(true);
+      expect(topicRetry().getElement()).toHaveAccessibleDescription(
         'Not implemented by the emulator: GetTopicAttributes.',
       );
-      retry().click();
+      topicRetry().focus();
+      expect(text(topicRetry().findDisabledReason()?.getElement())).toBe(
+        'Not implemented by the emulator: GetTopicAttributes.',
+      );
+      topicRetry().click();
       // The browser is online again, which reads what may be read again.
       act(() => {
         onlineManager.setOnline(false);
         onlineManager.setOnline(true);
       });
       await statusShown('Not implemented by the emulator');
-      expect(retry().isDisabled()).toBe(true);
+      expect(topicRetry().isDisabled()).toBe(true);
       expect(PAGE.findForm()).toBeNull();
       expect(api.getTopic).toHaveBeenCalledTimes(again ? 2 : 1);
     },
@@ -583,7 +599,7 @@ describe('Create subscription', () => {
   it('"Cancel" with nothing changed → the topic\'s page at once', async () => {
     const router = open();
     await loaded();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    cancel();
     await onTopicPage(router);
   });
 
@@ -591,14 +607,14 @@ describe('Create subscription', () => {
     const router = open();
     await loaded();
     allowCheckbox().findNativeInput().click();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    cancel();
     await answerDiscard('Keep editing');
     await waitFor(() => {
       expect(discardDialog()).toBeUndefined();
     });
     expect(router.state.location.pathname).toBe(SUBSCRIBE_PATH);
     expect(allowCheckbox().findNativeInput().getElement()).not.toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    cancel();
     await answerDiscard('Discard');
     await onTopicPage(router);
     expect(api.subscribe).not.toHaveBeenCalled();
@@ -962,7 +978,11 @@ async function chooseIn(label: string, value: string) {
   selectOf(label).selectOptionByValue(value);
 }
 
-const addressInput = () => screen.getByRole('textbox', { name: 'Endpoint' });
+function addressInput(): HTMLInputElement {
+  const input = fieldOf('Endpoint').findControl()?.findInput()?.findNativeInput().getElement();
+  expect(input).toHaveAccessibleName('Endpoint');
+  return input as HTMLInputElement;
+}
 
 function typeAddress(value: string) {
   fireEvent.change(addressInput(), { target: { value } });
@@ -1042,9 +1062,13 @@ describe('Create subscription, the topic of the address (issue 546, R4)', () => 
   function expectNoForm() {
     expect(screen.getByRole('heading', { level: 1, name: 'Create subscription' })).toBeInTheDocument();
     expect(pageDescription()).toBeUndefined();
-    expect(screen.queryByText(/Choose an endpoint for/)).toBeNull();
+    expect(text(PAGE.findAppLayout()?.findContentRegion()?.getElement())).not.toContain('Choose an endpoint for');
     expect(PAGE.findForm()).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Create subscription' })).toBeNull();
+    expect(
+      formPlace()
+        ?.findAllButtons()
+        .map((button) => text(button.getElement())),
+    ).not.toContain('Create subscription');
   }
 
   it('while it is read, after a failed read and when it is not found the page neither names it nor offers a form', async () => {
@@ -1061,11 +1085,13 @@ describe('Create subscription, the topic of the address (issue 546, R4)', () => 
     await statusShown('The topic could not be read');
     expect(vi.mocked(api.getTopic).mock.calls[0]?.[1]).toBe(ARN);
     expectNoForm();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    topicRetry().click();
     await statusShown('Loading topic');
     expectNoForm();
     answer({ found: false });
-    await screen.findByText('Topic not found');
+    await waitFor(() => {
+      expect(formPlaceText()).toContain('Topic not found');
+    });
     expectNoForm();
   });
 
@@ -1111,7 +1137,7 @@ describe('Create subscription, the protocols (issue 546, R2)', () => {
       expect(protocolTiles().findItemByValue(protocol)?.findNativeInput().getElement()).not.toBeDisabled();
     }
     expect(descriptionOf('Protocol')).toBeUndefined();
-    expect(screen.queryByText(GUIDANCE)).toBeNull();
+    expect(text(PAGE.findForm()?.getElement())).not.toContain(GUIDANCE);
   });
 
   it('a FIFO topic → Amazon SQS alone can be chosen, and the field says so', async () => {
@@ -1419,23 +1445,65 @@ describe('Create subscription, a chosen stream read again (issue 546, critique r
     expectDraftKept();
   });
 
+  it('an empty page that says more follow → not sent, everything kept; after "Retry" it is sent as it was chosen', async () => {
+    const router = await filled();
+    const listed = answers.get('ListDeliveryStreams');
+    answers.set('ListDeliveryStreams', () => Response.json({ DeliveryStreamNames: [], HasMoreDeliveryStreams: true }));
+    const refusalShown = () =>
+      waitFor(() => {
+        expect(streamStatus()).toContain('The emulator named no stream and said that more follow');
+      });
+    selectOf('Delivery stream').openDropdown();
+    await refusalShown();
+    selectOf('Delivery stream').closeDropdown();
+    submit();
+    expect(text(errorOf('Delivery stream'))).toBe(UNVERIFIED);
+    expect(triggerOf('Delivery stream')).toContain('held');
+    expectDraftKept();
+    expect(api.subscribe).not.toHaveBeenCalled();
+
+    selectOf('Delivery stream').openDropdown();
+    await refusalShown();
+    if (listed !== undefined) {
+      answers.set('ListDeliveryStreams', listed);
+    }
+    selectOf('Delivery stream').findErrorRecoveryButton()?.click();
+    await waitFor(() => {
+      expect(selectOf('Delivery stream').findDropdown().findOptionByValue(STREAM_ARN)).not.toBeNull();
+    });
+    selectOf('Delivery stream').closeDropdown();
+    expect(errorOf('Delivery stream')).toBeUndefined();
+    submit();
+    await onTopicPage(router);
+    expect(vi.mocked(api.subscribe).mock.calls.map((call) => call[1])).toEqual([
+      {
+        topicArn: ARN,
+        protocol: 'firehose',
+        endpoint: STREAM_ARN,
+        subscriptionRoleArn: ROLE_ARN,
+        deadLetterTargetArn: queueArn('audit'),
+      },
+    ]);
+  });
+
   it.each(['ListDeliveryStreams', 'DescribeDeliveryStream'])(
     '%s answers 501 → the field names it, before and after a submit, and asks for nothing that cannot be done',
     async (operation) => {
       await filled();
       answers.set(operation, () => Response.json({ __type: 'NotImplemented', message: '' }, { status: 501 }));
       selectOf('Delivery stream').openDropdown();
-      expect(
-        await screen.findByText(
+      await waitFor(() => {
+        expect(text(streamField().findControl()?.getElement())).toContain(
           `Not implemented by the emulator. The emulator answered 501 Not Implemented for ${operation}.`,
-        ),
-      ).toBeVisible();
+        );
+      });
+      expect(streamField().findControl()?.getElement()).toBeVisible();
       expect(selectOf('Delivery stream').isDisabled()).toBe(true);
       expect(triggerOf('Delivery stream')).toContain('held');
       expect(streamField().findWarning()).toBeNull();
       submit();
       expect(text(errorOf('Delivery stream'))).toBe(`Not implemented by the emulator: ${operation}.`);
-      expect(screen.queryByText(/Open the list|choose another one/)).toBeNull();
+      expect(text(PAGE.findForm()?.getElement())).not.toMatch(/Open the list|choose another one/);
       expectDraftKept();
       expect(api.subscribe).not.toHaveBeenCalled();
     },
@@ -1448,7 +1516,9 @@ describe('Create subscription, a chosen stream read again (issue 546, critique r
     await loaded();
     chooseProtocol('firehose');
     selectOf('Delivery stream').openDropdown();
-    await screen.findByText(/501 Not Implemented for ListDeliveryStreams/);
+    await waitFor(() => {
+      expect(text(streamField().findControl()?.getElement())).toContain('501 Not Implemented for ListDeliveryStreams');
+    });
     submit();
     expect(text(errorOf('Delivery stream'))).toBe('Not implemented by the emulator: ListDeliveryStreams.');
     expect(text(errorOf('Subscription role'))).toBe('Choose a subscription role.');
@@ -1524,7 +1594,7 @@ describe('Create subscription, changes and Cancel (issue 546, R2)', () => {
     chooseProtocol('email');
     typeAddress('dev@example.invalid');
     chooseProtocol('sqs');
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    cancel();
     await onTopicPage(router);
     expect(discardDialog()).toBeUndefined();
   });
@@ -1534,14 +1604,14 @@ describe('Create subscription, changes and Cancel (issue 546, R2)', () => {
     await loaded();
     chooseProtocol('sms');
     typeAddress('+15555550100');
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    cancel();
     await answerDiscard('Keep editing');
     await waitFor(() => {
       expect(discardDialog()).toBeUndefined();
     });
     expect(addressInput()).toHaveValue('+15555550100');
     expect(protocolTiles().findItemByValue('sms')?.findNativeInput().getElement()).toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    cancel();
     await answerDiscard('Discard');
     await onTopicPage(router);
     expect(api.subscribe).not.toHaveBeenCalled();
@@ -1653,7 +1723,9 @@ describe('Create subscription, what comes after Subscribe (issue 546, R2)', () =
   it('the counts fail to be read again → the result stays', async () => {
     const reads = await subscribed('sms', PHONE);
     reads.failCounts();
-    expect(await screen.findByText(/counts went wrong/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(text(PAGE.findContentLayout()?.findContent()?.getElement())).toContain('counts went wrong');
+    });
     await reads.stillSubscribed();
   });
 
@@ -1667,7 +1739,9 @@ describe('Create subscription, what comes after Subscribe (issue 546, R2)', () =
           { status: 400, headers: { 'content-type': 'text/xml' } },
         ),
     );
-    expect(await screen.findByText(/list went wrong/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(text(PAGE.findTable()?.findEmptySlot()?.getElement())).toContain('list went wrong');
+    });
     await reads.stillSubscribed();
   });
 
@@ -1682,7 +1756,7 @@ describe('Create subscription, what comes after Subscribe (issue 546, R2)', () =
     await waitFor(() => {
       expect(text(formAlert()?.getElement())).toContain(`InvalidParameter: ${message}`);
     });
-    expect(formAlert()?.getElement().querySelector('b')).toBeNull();
+    expect(formAlert()?.findContent().find('b')).toBeNull();
     expect(router.state.location.pathname).toBe(SUBSCRIBE_PATH);
     expect(addressInput()).toHaveValue('noat');
     typeAddress(EMAIL);
@@ -1705,7 +1779,7 @@ describe('Create subscription, what comes after Subscribe (issue 546, R2)', () =
     typeAddress('http://127.0.0.1:1/hook');
     submit();
     await subscribingShown();
-    fireEvent.submit(addressInput().closest('form') as HTMLFormElement);
+    fireEvent.submit(addressInput().form as HTMLFormElement);
     expect(api.subscribe).toHaveBeenCalledTimes(1);
     answer(`${ARN}:sub-1`);
     await onTopicPage(router);
@@ -1721,10 +1795,11 @@ describe('Create subscription, what comes after Subscribe (issue 546, R2)', () =
     await waitFor(() => {
       expect(text(formAlert()?.getElement())).toContain('Not implemented by the emulator');
     });
-    const button = screen.getByRole('button', { name: 'Create subscription' });
+    const button = submitButton().getElement();
+    expect(text(button)).toBe('Create subscription');
     expect(button).toBeDisabled();
     expect(button).toHaveAccessibleDescription('The emulator answered 501 Not Implemented for Subscribe.');
-    fireEvent.submit(addressInput().closest('form') as HTMLFormElement);
+    fireEvent.submit(addressInput().form as HTMLFormElement);
     expect(api.subscribe).toHaveBeenCalledTimes(1);
     expect(addressInput()).toHaveValue(EMAIL);
   });
