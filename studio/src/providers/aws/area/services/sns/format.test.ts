@@ -59,6 +59,22 @@ describe('format', () => {
     expect(endpointName('arn:aws:lambda:us-east-1:000000000000:function:printer')).toBe('printer');
     expect(endpointName('arn:aws:lambda:us-east-1:000000000000:function:printer:live')).toBe('printer');
   });
+
+  it.each([
+    'https://127.0.0.1:18443/integrations/order-events?tenant=europe&version=2',
+    'https://hooks.example.com/integrations/order-events',
+    'http://127.0.0.1:9/hook',
+    'http://hooks.example.com/arn:aws:sqs:us-east-1:000000000000:jobs',
+    'dev@example.com',
+    '+15555550100',
+  ])('an endpoint that is no ARN is whole: %s', (endpoint) => {
+    expect(endpointName(endpoint)).toBe(endpoint);
+  });
+
+  it("an ARN of any other resource is cut to what follows its last ':'", () => {
+    expect(endpointName('arn:aws:firehose:us-east-1:000000000000:deliverystream/audit')).toBe('deliverystream/audit');
+    expect(endpointName('arn:aws-cn:sqs:cn-north-1:000000000000:jobs')).toBe('jobs');
+  });
 });
 
 describe('the dead-letter queue of a subscription (issue 681)', () => {
@@ -80,9 +96,19 @@ describe('the dead-letter queue of a subscription (issue 681)', () => {
   it("the sentences name the topic's kind", () => {
     expect(deadLetterDescription(false)).toContain('Only standard queues');
     expect(deadLetterDescription(true)).toContain('Only FIFO queues');
+    expect(deadLetterDescription(false)).toContain("a dead-letter queue is of the topic's type.");
     expect(queueFieldDescription(false)).toBe(
       'Only standard queues: a standard topic does not deliver to a FIFO queue.',
     );
     expect(queueFieldDescription(true)).toBeUndefined();
+  });
+
+  it("with an SQS endpoint selected, the dead-letter sentence names the endpoint queue's kind", () => {
+    expect(deadLetterDescription(false, true)).toContain(
+      "Only standard queues: a dead-letter queue is of the endpoint queue's type.",
+    );
+    expect(deadLetterDescription(true, true)).toContain(
+      "Only FIFO queues: a dead-letter queue is of the endpoint queue's type.",
+    );
   });
 });

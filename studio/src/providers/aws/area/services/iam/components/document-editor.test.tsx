@@ -7,7 +7,7 @@ import { fontFamilyMonospace } from '@cloudscape-design/design-tokens';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { compile } from 'sass';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { documentErrorText, documentTextForDisplay, NOT_JSON_TEXT } from '../document-text';
 import { DocumentEditor } from './document-editor';
@@ -346,5 +346,157 @@ describe('the JSON error of the document editor', () => {
     '{"a":"\\u12',
   ])('names no position for %j, which only ends too early', (text) => {
     expect(documentErrorText(text)).toBe(NOT_JSON_TEXT);
+  });
+});
+
+/** The draft of issue 885, whose fault is its last sign, and the whole error a submit gives it. */
+const TRAILING_COMMA = '{"Statement": [],}';
+const TRAILING_COMMA_ERROR = 'Enter the policy as one JSON value. Line 1, column 18.';
+
+/**
+ * Watches what is brought into view from here on. For each time: whether it is the error the field names as its own,
+ * the error's text at that moment, where it is put, and what has the focus.
+ */
+function watchReveals(field: HTMLElement) {
+  const reveals: { ownError: boolean; text: string | null; block: unknown; focused: Element | null }[] = [];
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    value(this: HTMLElement, options?: ScrollIntoViewOptions) {
+      const described = (field.getAttribute('aria-describedby') ?? '').split(' ');
+      const error = described
+        .map((id) => document.getElementById(id))
+        .find((element) => element?.contains(this) === true);
+      reveals.push({
+        ownError: error !== undefined,
+        text: this.textContent,
+        block: options?.block,
+        focused: document.activeElement,
+      });
+    },
+  });
+  onTestFinished(() => {
+    if (original === undefined) {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    } else {
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+    }
+  });
+  return {
+    /** What was brought into view since the last call. */
+    take: () => reveals.splice(0),
+  };
+}
+
+// Beside the five callers' own cases (issue 881, R4).
+describe('the error of the document editor in view', () => {
+  function Submitted({ precededByError = false }: { precededByError?: boolean }) {
+    const [text, setText] = useState(TRAILING_COMMA);
+    const [submits, setSubmits] = useState(0);
+    return (
+      <>
+        <DocumentEditor
+          label="Policy document"
+          submits={submits}
+          precededByError={precededByError}
+          value={text}
+          onChange={setText}
+        />
+        <button onClick={() => setSubmits((count) => count + 1)}>Submit</button>
+      </>
+    );
+  }
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+
+  it('is brought there by a submit, not by "Format JSON", an edit or a submit of a valid text', () => {
+    const { container } = render(<Submitted />);
+    const field = screen.getByRole('textbox', { name: 'Policy document' });
+    const reveals = watchReveals(field);
+
+    press('Format JSON');
+    expect(documentFormField(container)?.findError()?.getElement().textContent).toBe(TRAILING_COMMA_ERROR);
+    expect(reveals.take()).toEqual([]);
+    press('Submit');
+    expect(reveals.take().map(({ ownError, text }) => [ownError, text])).toEqual([[true, TRAILING_COMMA_ERROR]]);
+    fireEvent.change(field, { target: { value: '{"Statement": ,}' } });
+    fireEvent.change(field, { target: { value: '{"Statement": []}' } });
+    press('Submit');
+    expect(reveals.take()).toEqual([]);
+  });
+
+  it('is left where it is while a field above is corrected first, until the next submit', () => {
+    const { container, rerender } = render(<Submitted precededByError />);
+    const reveals = watchReveals(screen.getByRole('textbox', { name: 'Policy document' }));
+    press('Submit');
+    expect(documentFormField(container)?.findError()?.getElement().textContent).toBe(TRAILING_COMMA_ERROR);
+    rerender(<Submitted />);
+    expect(reveals.take()).toEqual([]);
+    press('Submit');
+    expect(reveals.take()).toHaveLength(1);
+  });
+
+  // The fixed layout of a dialog: a bar over the top 96 px of the view, a footer over its last 60, and a field of 330 px
+  // whose error ends 400 px below the field's top.
+  it.each([
+    { fit: 'with the field’s top where both fit', height: 700, fieldTop: 100, errorBottom: 500 },
+    { fit: 'with the field’s top where both just fit', height: 560, fieldTop: 100, errorBottom: 500 },
+    { fit: 'alone, in the middle, where they do not', height: 540, fieldTop: -120, errorBottom: 280 },
+    { fit: 'alone, in the middle, in a short view', height: 400, fieldTop: -190, errorBottom: 210 },
+    { fit: 'alone, while the dialog is drawn scaled', height: 700, fieldTop: -40, errorBottom: 360, laidOut: 340 },
+    // The field's last line, with what is below it, takes 28 px: a field that ends at 124 shows it under the bar.
+    { fit: 'alone, where the field has no focus', height: 300, fieldTop: -240, errorBottom: 160 },
+    { fit: 'with the focused field’s last line', height: 300, fieldTop: -206, errorBottom: 194, focused: true },
+    { fit: 'with that line where both just fit', height: 254, fieldTop: -206, errorBottom: 194, focused: true },
+    { fit: 'without that line where they do not', height: 252, fieldTop: -264, errorBottom: 136, focused: true },
+    { fit: 'in the middle, that line in view there', height: 400, fieldTop: -190, errorBottom: 210, focused: true },
+    { fit: 'with the focused field’s top where both fit', height: 560, fieldTop: 100, errorBottom: 500, focused: true },
+  ])('is brought there $fit, on each submit ($height px)', (layout) => {
+    const { height, fieldTop, errorBottom, laidOut = 330, focused = false } = layout;
+    render(
+      <>
+        <div data-testid="bar" style={{ position: 'sticky' }}>
+          <span data-testid="bar-text">Bar</span>
+        </div>
+        <div data-testid="dialog" style={{ overflowY: 'auto' }}>
+          <Submitted />
+          <div data-testid="footer" style={{ position: 'sticky' }} />
+        </div>
+      </>,
+    );
+    const [bar, barText, dialog, footer] = ['bar', 'bar-text', 'dialog', 'footer'].map((id) => screen.getByTestId(id));
+    const field = screen.getByRole('textbox', { name: 'Policy document' });
+    // Where the field's top is in the view; scrolling moves it.
+    let top = 0;
+    const box = (from: number, to: number) => new DOMRect(0, from, 300, to - from);
+    vi.stubGlobal('innerHeight', height);
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === bar) return box(0, 96);
+      if (this === footer) return box(height - 60, height);
+      if (this.textContent === TRAILING_COMMA_ERROR) return box(top + 380, top + 400);
+      return this.contains(field) ? box(top, top + 330) : box(0, 0);
+    });
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(laidOut);
+    const hit = (_x: number, y: number) => (y < 96 ? barText : y >= height - 60 ? footer : dialog) ?? null;
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: hit });
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: () => (top = height / 2 - 390),
+    });
+    Object.defineProperty(dialog, 'scrollBy', { value: (by: ScrollToOptions) => (top -= by.top ?? 0) });
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+      Reflect.deleteProperty(document, 'elementFromPoint');
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    });
+
+    if (focused) field.focus();
+    const focus = document.activeElement;
+    for (const attempt of ['first', 'again, the error out of view and nothing edited']) {
+      // Below the view, the error with it.
+      top = height;
+      press('Submit');
+      expect({ fieldTop: top, errorBottom: top + 400 }, attempt).toEqual({ fieldTop, errorBottom });
+      expect(document.activeElement, attempt).toBe(focus);
+    }
   });
 });

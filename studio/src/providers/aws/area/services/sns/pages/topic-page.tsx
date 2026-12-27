@@ -1,5 +1,5 @@
 import Box from '@cloudscape-design/components/box';
-import Button from '@cloudscape-design/components/button';
+import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
 import Header from '@cloudscape-design/components/header';
@@ -9,7 +9,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Tabs, { type TabsProps } from '@cloudscape-design/components/tabs';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
 import { CopyValue } from '../../../components/copy-value';
@@ -21,6 +21,10 @@ import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
 import { OPERATIONS, type Topic, type TopicSetting } from '../api';
+import {
+  ConfirmSubscriptionDialog,
+  type ConfirmSubscriptionDialogProps,
+} from '../components/confirm-subscription-dialog';
 import { DeleteTopicDialog } from '../components/delete-topic-dialog';
 import { PublishTab } from '../components/publish-tab';
 import type { FilterPolicyRecovery } from '../components/subscription-settings';
@@ -33,6 +37,7 @@ import {
 } from '../components/topic-settings';
 import {
   NONE,
+  notImplementedReason,
   publishTabHref,
   settingsTabHref,
   TAB_PARAMETER,
@@ -41,24 +46,29 @@ import {
   topicName,
   TOPICS_PATH,
 } from '../format';
-import { EMPTY_FORM, type PublishForm, type PublishResult } from '../publish-form';
 import {
   failureOf,
+  useConfirmSubscription,
   useDeleteTopic,
   usePageSignal,
+  usePublishSession,
+  useReadTabAgain,
   useSetSubscriptionSetting,
   useSetTopicSetting,
   useTagTopic,
   useTopic,
   useTopicTags,
+  useUnavailableOperations,
   useUntagTopic,
+  type PublishSession,
 } from '../queries';
 
 // A topic's page, S3 (issue 536, design task 1 step 2, task 3 step 1, task 5 step 2): its header with "Refresh" and
 // "Delete", "Topic details" from `GetTopicAttributes`, then the tabs addressed by the query
 // of the topic’s one address, so the page stays mounted across them and keeps the publish
-// form's text and its last result. A topic the emulator does not hold shows "Topic not found" in their place.
+// form's drafts, a publish in flight and its last result. A topic the emulator does not hold shows "Topic not found" in their place.
 
+const READING = 'Loading topic';
 const REFRESHED = 'Topic refreshed';
 const ARN_LABEL = 'ARN';
 
@@ -127,16 +137,15 @@ function NotFound() {
   );
 }
 
-interface TopicTabsProps extends Pick<SubscriptionsTabProps, 'onSaveSetting' | 'settingsSave'> {
+interface TopicTabsProps extends Pick<
+  SubscriptionsTabProps,
+  'pageSignal' | 'onSaveSetting' | 'settingsSave' | 'confirmUnavailable' | 'onConfirmSubscription'
+> {
   topic: Topic;
   settings: ReactNode;
   arn: string;
   connection: AreaConnection;
-  onTopicChanged: () => void;
-  form: PublishForm;
-  onFormChange: (form: PublishForm) => void;
-  result: PublishResult | undefined;
-  onResultChange: (result: PublishResult | undefined) => void;
+  publishSession: PublishSession;
 }
 
 /** Choosing a topic tab changes only the query. */
@@ -145,13 +154,12 @@ function TopicTabs({
   settings,
   arn,
   connection,
-  onTopicChanged,
+  pageSignal,
   onSaveSetting,
   settingsSave,
-  form,
-  onFormChange,
-  result,
-  onResultChange,
+  confirmUnavailable,
+  onConfirmSubscription,
+  publishSession,
 }: TopicTabsProps) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -173,10 +181,14 @@ function TopicTabs({
         <SubscriptionsTab
           topicArn={arn}
           topicName={topicName(arn)}
+          topicFifo={topic.fifo}
           connection={connection}
-          onTopicChanged={onTopicChanged}
+          pageSignal={pageSignal}
           onSaveSetting={onSaveSetting}
           settingsSave={settingsSave}
+          pendingCount={topic.pending ?? 0}
+          confirmUnavailable={confirmUnavailable}
+          onConfirmSubscription={onConfirmSubscription}
         />
       ),
     },
@@ -190,10 +202,7 @@ function TopicTabs({
           fifo={topic.fifo}
           contentBasedDeduplication={topic.contentBasedDeduplication}
           connection={connection}
-          form={form}
-          onFormChange={onFormChange}
-          result={result}
-          onResultChange={onResultChange}
+          {...publishSession}
         />
       ),
     },
@@ -224,8 +233,10 @@ const SETTING_NAMES: Record<TopicSetting['name'], string> = {
 
 /**
  * `/aws/sns/topics/topic/{arn}`: the topic `arn`, read on every opening and refresh, and after each action that
- * changes it. A failed read is read again once the connection is connected again, so after an emulator restart the
- * page shows "Topic not found".
+ * changes it. A failed read, or a topic shown while the connection was not connected, is read again once the connection
+ * is connected again, so after an emulator restart the page shows "Topic not found". The details and the tabs stay while
+ * the same topic is read again, with what is selected, open and typed in them; "Settings" starts from its loading state.
+ * They stay too, below the named refusal, when `GetTopicAttributes` answered 501 to another reader than the page.
  */
 export function TopicPage({ connection, params }: ScreenPageProps) {
   useShowsResources('topics');
@@ -250,20 +261,15 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
     const key = operationKey(operation);
     setUnavailableOperations((current) => new Set([...current, key]));
   };
-  const attributesUnavailable = inSettings && unavailableOperations.has(operationKey(OPERATIONS.getTopicAttributes));
-  const reading = useTopic(endpoint, arn, !attributesUnavailable);
+  const reading = useTopic(endpoint, arn, true, !inSettings);
   const { value: read, failure, refresh } = reading;
+  const readTabAgain = useReadTabAgain(endpoint, arn);
   const topic = read?.found === true ? read.topic : undefined;
+  const confirmUnavailable = unavailableOperations.has(operationKey(OPERATIONS.confirmSubscription));
   const tagsUnavailable = unavailableOperations.has(operationKey(OPERATIONS.listTagsForResource));
-  const tags = useTopicTags(
-    endpoint,
-    arn,
-    inSettings && topic !== undefined && !attributesUnavailable && !tagsUnavailable,
-  );
-  const operationUnavailable = attributesUnavailable || (inSettings && failure?.kind === 'not-implemented');
-  if (inSettings && !attributesUnavailable && failure?.kind === 'not-implemented') {
-    rememberUnavailable(OPERATIONS.getTopicAttributes);
-  }
+  const tags = useTopicTags(endpoint, arn, inSettings && topic !== undefined && !tagsUnavailable);
+  // Kept by `useTopic` for every page of SNS, so a topic page opened later says so at once and reads nothing.
+  const operationUnavailable = failure?.kind === 'not-implemented';
   if (inSettings && !tagsUnavailable && tags.failure?.kind === 'not-implemented') {
     rememberUnavailable(OPERATIONS.listTagsForResource);
   }
@@ -275,14 +281,24 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
   const activeWrites = useRef(new Set<string>());
   const [pendingWrites, setPendingWrites] = useState<ReadonlySet<string>>(() => new Set());
   const removeTopic = useDeleteTopic(endpoint);
+  const { unavailable: unavailableEverywhere, remember } = useUnavailableOperations(endpoint);
+  // What a kept topic shows cannot be read again, so its attributes are not written over.
+  const topicReadRefused = unavailableEverywhere.includes(OPERATIONS.getTopicAttributes);
   const saveSetting = useSetSubscriptionSetting(connection.engineOrigin, arn);
   const savingSetting = useRef(false);
   const [pendingSetting, setPendingSetting] = useState<SubscriptionsTabProps['settingsSave']['pending']>();
   const [unavailableArns, setUnavailableArns] = useState<ReadonlySet<string>>(() => new Set());
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [form, setForm] = useState<PublishForm>(EMPTY_FORM);
-  const [result, setResult] = useState<PublishResult>();
+  const confirmSubscription = useConfirmSubscription(endpoint);
+  /** The topic whose "Confirm subscription" is open. */
+  const [confirmScope, setConfirmScope] = useState<string>();
+  const confirmOpen = confirmScope === scope;
+  const confirmInFlight = useRef(false);
+  const [confirming, setConfirming] = useState(false);
+  const confirmSettled = useRef(false);
+  const refreshButton = useRef<ButtonProps.Ref>(null);
+  const publishSession = usePublishSession(endpoint, arn);
   const failureState = failure === undefined ? undefined : readFailureState(failure, connection, 'topic');
 
   // Kept from the previous render, as React's own pattern for it, so each change is acted on once.
@@ -296,6 +312,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
   if (down && !wasDown) {
     setWasDown(true);
   }
+  const [reconnections, setReconnections] = useState(0);
   if (refreshing && read !== undefined && !reading.loading) {
     setRefreshing(false);
     announce(REFRESHED);
@@ -312,18 +329,43 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
     setSeenConnected(connected);
     if (connected && (failure !== undefined || wasDown)) {
       setWasDown(false);
-      if (!operationUnavailable) {
-        refresh();
-      }
+      // Sends nothing once `GetTopicAttributes` answered 501; what the tab of a kept topic shows is read all the same.
+      refresh();
+      setReconnections((current) => current + 1);
     }
   }
+  // The mounted "Subscriptions" tab reads its own list again; the rest of what it shows is read again here.
+  const seenReconnections = useRef(0);
+  useEffect(() => {
+    if (seenReconnections.current !== reconnections) {
+      seenReconnections.current = reconnections;
+      readTabAgain();
+    }
+  }, [reconnections, readTabAgain]);
 
-  /** The topic, its subscriptions and their deliveries read again. */
+  // The opener is in the tab, which goes with the topic.
+  if (confirmOpen && !confirming && read?.found === false) {
+    setConfirmScope(undefined);
+  }
+  // Cloudscape gives focus back to what opened the dialog. A confirmation can take that away with the last pending
+  // subscription, and a read of the topic with the whole tab: "Refresh" is there in every state.
+  const confirmWasOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (confirmWasOpen.current && !confirmOpen) {
+      if (confirmSettled.current || document.activeElement === null || document.activeElement === document.body) {
+        refreshButton.current?.focus();
+      }
+      confirmSettled.current = false;
+    }
+    confirmWasOpen.current = confirmOpen;
+  }, [confirmOpen]);
+
+  /** The topic, its subscriptions, their deliveries and the open settings read again. */
   const readAgain = useCallback(() => {
     refresh();
     void client.invalidateQueries({ queryKey: ['aws', 'sns', 'subscriptions', arn] });
-    void client.invalidateQueries({ queryKey: ['aws', 'sns', 'delivery'] });
-  }, [refresh, client, arn]);
+    readTabAgain();
+  }, [refresh, client, arn, readTabAgain]);
 
   const handleRefresh = () => {
     if (operationUnavailable) {
@@ -385,6 +427,9 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
   };
 
   const handleSaveTopicSetting: TopicSettingsProps['onSaveSetting'] = (setting) => {
+    if (topicReadRefused) {
+      return Promise.resolve({ saved: false });
+    }
     const name = SETTING_NAMES[setting.name];
     return writeTopic(
       OPERATIONS.setTopicAttributes,
@@ -450,6 +495,50 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
     }
   };
 
+  const handleConfirmSubscription: ConfirmSubscriptionDialogProps['onConfirm'] = async (confirmation) => {
+    if (confirmInFlight.current) {
+      return undefined;
+    }
+    const signal = pageSignal();
+    confirmInFlight.current = true;
+    setConfirming(true);
+    try {
+      const confirmed = await confirmSubscription({ topicArn: arn, ...confirmation }, signal);
+      if (!signal.aborted && currentScope.current === scope) {
+        confirmSettled.current = true;
+        setConfirmScope(undefined);
+        flash.show([
+          {
+            type: 'success',
+            content:
+              confirmed === undefined ? (
+                'Confirmed a subscription. The emulator returned no ARN for it.'
+              ) : (
+                <>
+                  Confirmed subscription <ValueText kind="address" value={confirmed} />
+                </>
+              ),
+          },
+        ]);
+      }
+      return undefined;
+    } catch (error) {
+      if (signal.aborted) {
+        return undefined;
+      }
+      const refusal = failureOf(error, OPERATIONS.confirmSubscription);
+      if (refusal.kind === 'not-implemented') {
+        rememberUnavailable(OPERATIONS.confirmSubscription);
+      }
+      return refusal;
+    } finally {
+      confirmInFlight.current = false;
+      if (!signal.aborted) {
+        setConfirming(false);
+      }
+    }
+  };
+
   const handleDelete = () => {
     const signal = pageSignal();
     setDeleting(true);
@@ -466,21 +555,21 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
         }
         setDeleting(false);
         setDeleteOpen(false);
-        flash.show([
-          actionFailureItem(failureOf(error, OPERATIONS.deleteTopic), `Delete topic ${name}`, connection.engineOrigin),
-        ]);
+        const failure = failureOf(error, OPERATIONS.deleteTopic);
+        remember(failure);
+        flash.show([actionFailureItem(failure, `Delete topic ${name}`, connection.engineOrigin)]);
       },
     );
   };
 
   let content;
-  if (operationUnavailable) {
+  if (operationUnavailable && topic === undefined) {
     content = (
       <Container>
         <TopicOperationUnavailable operation={OPERATIONS.getTopicAttributes} />
       </Container>
     );
-  } else if (failureState !== undefined) {
+  } else if (failureState !== undefined && !operationUnavailable) {
     content = (
       <Container>
         {inSettings && failure?.kind === 'access-denied' ? (
@@ -497,7 +586,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
     content = (
       <Container>
         <Box textAlign="center" color="inherit">
-          <StatusIndicator type="loading">Loading topic</StatusIndicator>
+          <StatusIndicator type="loading">{READING}</StatusIndicator>
         </Box>
       </Container>
     );
@@ -506,6 +595,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
   } else {
     content = (
       <SpaceBetween size="l">
+        {operationUnavailable && <TopicOperationUnavailable operation={OPERATIONS.getTopicAttributes} />}
         <TopicDetails topic={topic} />
         <TopicTabs
           topic={topic}
@@ -513,6 +603,7 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
             <TopicSettings
               key={scope}
               topic={topic}
+              readRefused={topicReadRefused}
               connection={connection}
               tags={tags}
               unavailable={
@@ -530,13 +621,14 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
           }
           arn={arn}
           connection={connection}
-          onTopicChanged={readAgain}
+          pageSignal={pageSignal}
           onSaveSetting={handleSaveSetting}
           settingsSave={{ pending: pendingSetting, unavailableArns }}
-          form={form}
-          onFormChange={setForm}
-          result={result}
-          onResultChange={setResult}
+          confirmUnavailable={confirmUnavailable}
+          onConfirmSubscription={() => {
+            setConfirmScope(scope);
+          }}
+          publishSession={publishSession}
         />
       </SpaceBetween>
     );
@@ -551,13 +643,19 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
             actions={
               <SpaceBetween direction="horizontal" size="xs">
                 <Button
+                  ref={refreshButton}
                   iconName="refresh"
                   ariaLabel="Refresh"
+                  loading={reading.loading && topic !== undefined}
+                  loadingText={READING}
                   disabled={operationUnavailable}
+                  disabledReason={notImplementedReason(OPERATIONS.getTopicAttributes)}
                   onClick={handleRefresh}
                 />
                 {topic !== undefined && (
                   <Button
+                    disabled={unavailableEverywhere.includes(OPERATIONS.deleteTopic)}
+                    disabledReason={notImplementedReason(OPERATIONS.deleteTopic)}
                     onClick={() => {
                       setDeleteOpen(true);
                     }}
@@ -574,6 +672,22 @@ export function TopicPage({ connection, params }: ScreenPageProps) {
       >
         {content}
       </ContentLayout>
+      {confirmOpen && (
+        <ConfirmSubscriptionDialog
+          key={scope}
+          engineOrigin={endpoint}
+          pending={confirming}
+          unavailable={confirmUnavailable}
+          topicReading={reading.loading}
+          topicFailure={failureState}
+          topicReadRefused={topicReadRefused}
+          onReadTopic={handleRefresh}
+          onConfirm={handleConfirmSubscription}
+          onDismiss={() => {
+            setConfirmScope(undefined);
+          }}
+        />
+      )}
       <DeleteTopicDialog
         visible={deleteOpen}
         name={name}

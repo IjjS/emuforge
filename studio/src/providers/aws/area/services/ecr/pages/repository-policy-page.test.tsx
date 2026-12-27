@@ -60,7 +60,7 @@ it('asks before discarding a force-only change and sends force with the original
     </MemoryRouter>,
   );
 
-  const toggle = await screen.findByRole('checkbox', { name: 'Allow a policy that blocks later changes' });
+  const toggle = await screen.findByRole('switch', { name: 'Allow a policy that blocks later changes' });
   expect(toggle).not.toBeChecked();
   expect(toggle).toHaveAccessibleDescription(
     'Sent as force. Without it, the emulator refuses a policy that would deny setting the repository policy again. Delete repository policy still removes such a policy.',

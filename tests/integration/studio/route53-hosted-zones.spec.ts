@@ -426,7 +426,7 @@ test('studio.route53-change-routed-alias', async ({ ctx, page }) => {
   await verify();
   await button(actions, 'Create record').click();
   await textbox(dialog, 'Record name').fill('www');
-  await dialog.getByRole('checkbox', { name: 'Alias' }).check(ACTION);
+  await dialog.getByRole('switch', { name: 'Alias' }).check(ACTION);
   await chooseRecordOption(page, 'Target hosted zone', target.id);
   await chooseRecordOption(page, 'Target record', dns('inside'));
   await chooseRecordOption(page, 'Routing policy', 'weighted');

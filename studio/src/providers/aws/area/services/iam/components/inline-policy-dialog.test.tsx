@@ -2,8 +2,8 @@ import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useMemo, useRef } from 'react';
-import { MemoryRouter } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
 import { AreaRootContext } from '../../../area-root';
@@ -192,6 +192,8 @@ let nextPort = 9650;
 let engine: FakeEngine;
 let connection: AreaConnection;
 let flashes: FlashResult[];
+let client: QueryClient;
+let router: ReturnType<typeof createMemoryRouter>;
 
 beforeEach(() => {
   engine = new FakeEngine();
@@ -232,13 +234,14 @@ function Page({ name }: { name: string }) {
 
 /** The role's page, once its table "Permissions policies" is shown. */
 async function openRole(name: string) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  router = createMemoryRouter([{ path: '*', element: <Page name={name} /> }], {
+    initialEntries: [`/aws/iam/roles/details/${name}`],
+  });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <MemoryRouter initialEntries={[`/aws/iam/roles/details/${name}`]}>
-      <QueryClientProvider client={client}>
-        <Page name={name} />
-      </QueryClientProvider>
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
   );
   await screen.findByRole('heading', { level: 2, name: 'Permissions policies' });
 }
@@ -330,6 +333,91 @@ function saveButton(modal: HTMLElement, name: 'Add policy' | 'Save changes'): HT
   return within(modal).getByRole('button', { name });
 }
 
+/** The draft of issue 885, whose fault is its last sign, and the whole error a submit gives it. */
+const TRAILING_COMMA = '{"Statement": [],}';
+const TRAILING_COMMA_ERROR = 'Enter the policy as one JSON value. Line 1, column 18.';
+
+/** The two submits of a case: each with the document's error already shown before it. */
+const ATTEMPTS = [
+  ['first', undefined],
+  ['again, the error out of view and nothing edited', TRAILING_COMMA_ERROR],
+] as const;
+
+/**
+ * Models the scroll around `field` from here on, for jsdom lays nothing out: a view of 400 px, at the top of what it
+ * scrolls, where the error the field names as its own stands from 900 to 920 px and everything else at the top. What
+ * is brought into view is moved to the view's middle and noted: whether it is that error, its text at that moment,
+ * where it is asked to be put, and what has the focus.
+ */
+function modelScroll(field: HTMLElement) {
+  const [viewHeight, errorTop, errorHeight] = [400, 900, 20];
+  const reveals: { ownError: boolean; text: string | null; block: unknown; focused: Element | null }[] = [];
+  let scrolled = 0;
+  const ownError = () => {
+    const described = (field.getAttribute('aria-describedby') ?? '').split(' ');
+    return createWrapper(document.body)
+      .findAllFormFields()
+      .flatMap((formField) => formField.findError()?.getElement() ?? [])
+      .find((error) => described.some((id) => document.getElementById(id)?.contains(error)));
+  };
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return ownError()?.contains(this) ? new DOMRect(0, errorTop - scrolled, 300, errorHeight) : new DOMRect();
+  });
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    value(this: HTMLElement, options?: ScrollIntoViewOptions) {
+      const isOwnError = ownError()?.contains(this) === true;
+      scrolled = isOwnError ? errorTop + errorHeight / 2 - viewHeight / 2 : 0;
+      reveals.push({
+        ownError: isOwnError,
+        text: this.textContent,
+        block: options?.block,
+        focused: document.activeElement,
+      });
+    },
+  });
+  onTestFinished(() => {
+    if (original === undefined) {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    } else {
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+    }
+  });
+  return {
+    /** What was brought into view since the last call. */
+    take: () => reveals.splice(0),
+    /** Scrolls back to the top, away from the error. */
+    leaveError: () => {
+      scrolled = 0;
+    },
+    /** The field's own error: its text, and whether the whole of it is in the view. */
+    error: () => {
+      const error = ownError();
+      const box = error?.getBoundingClientRect();
+      return {
+        text: error?.textContent,
+        inView: box !== undefined && box.top >= 0 && box.bottom <= viewHeight,
+      };
+    },
+  };
+}
+
+/** Waits for the end of every save begun, which counts as begun from the click on: what was sent is known then. */
+async function savesEnded() {
+  await waitFor(() => {
+    expect(client.isMutating()).toBe(0);
+  });
+}
+
+/** The focus is on the dialog's refusal, named by its words. */
+async function expectRefusalFocused(modal: HTMLElement, words: RegExp) {
+  const refused = await within(modal).findByRole('group', { name: words });
+  await waitFor(() => {
+    expect(refused).toHaveFocus();
+  });
+}
+
 describe('Add', () => {
   it('the constraint from the start, the skeleton in the editor; each failed check shows its message and sends nothing', async () => {
     given();
@@ -389,6 +477,7 @@ describe('Add', () => {
 
     expect(await within(modal).findByText(/Syntax errors in policy\./)).toBeInTheDocument();
     expect(modal).toHaveTextContent('MalformedPolicyDocument: Syntax errors in policy.');
+    await expectRefusalFocused(modal, /Syntax errors in policy\./);
     expect(screen.getByRole('dialog')).toBe(modal);
     expect(nameField(modal)).toHaveValue('fresh');
     expect(documentField(modal).value).toBe('[1]');
@@ -660,12 +749,90 @@ describe('the errors at the fields', () => {
       type(documentField(modal), DOC_B);
       fireEvent.click(saveButton(modal, saveName));
       expect(await within(modal).findByText(/Syntax errors in policy\./)).toBeInTheDocument();
+      await expectRefusalFocused(modal, /Syntax errors in policy\./);
       expect(screen.getByRole('dialog')).toBe(modal);
+      expect(documentField(modal)).toHaveValue(DOC_B);
       expectNoError(modal);
 
       type(documentField(modal), MALFORMED);
       expectError(modal, SENTENCE);
       expect(engine.of('PutRolePolicy')).toHaveLength(1);
+    },
+  );
+
+  // Test criteria, "Unit s3 — components/inline-policy-dialog.test.tsx" (issue 881, R4).
+  it.each(DIALOGS)(
+    '%s: each save the document stops brings its whole error into view, the same text again too, and leaves the focus',
+    async (_, openReady, saveName) => {
+      given();
+      const modal = await openReady();
+      type(documentField(modal), TRAILING_COMMA);
+      const view = modelScroll(documentField(modal));
+      const save = saveButton(modal, saveName);
+      const { location } = router.state;
+
+      for (const [attempt, shown] of ATTEMPTS) {
+        view.leaveError();
+        documentField(modal).focus();
+        save.focus();
+        expect(view.error(), attempt).toEqual({ text: shown, inView: false });
+        expect(view.take(), attempt).toEqual([]);
+
+        fireEvent.click(save);
+        expect(view.take(), attempt).toEqual([
+          { ownError: true, text: TRAILING_COMMA_ERROR, block: 'center', focused: save },
+        ]);
+        expect(view.error(), attempt).toEqual({ text: TRAILING_COMMA_ERROR, inView: true });
+        await savesEnded();
+        expect(engine.of('PutRolePolicy'), attempt).toEqual([]);
+        expect(screen.getByRole('dialog'), attempt).toBe(modal);
+        expect(save, attempt).toHaveFocus();
+        expect(documentField(modal), attempt).toHaveValue(TRAILING_COMMA);
+        expect(router.state.location, attempt).toEqual(location);
+        expect(router.state.location.pathname, attempt).toBe('/aws/iam/roles/details/app');
+      }
+    },
+  );
+
+  it.each([
+    ['a valid document', '{"Statement": []}'],
+    ['an invalid document too', TRAILING_COMMA],
+  ])(
+    'Add, %s: each save the name stops brings the name’s error alone into view, the same name again too, and leaves the focus',
+    async (_, text) => {
+      given();
+      const modal = await openAdd();
+      type(documentField(modal), text);
+      const NAME_ERROR = 'Enter a policy name.';
+      const view = modelScroll(nameField(modal));
+      const save = saveButton(modal, 'Add policy');
+      const { location } = router.state;
+
+      for (const [attempt, shown] of [
+        ['first', undefined],
+        ['again, the error out of view and nothing edited', NAME_ERROR],
+      ] as const) {
+        view.leaveError();
+        documentField(modal).focus();
+        save.focus();
+        expect(view.error(), attempt).toEqual({ text: shown, inView: false });
+        expect(view.take(), attempt).toEqual([]);
+
+        fireEvent.click(save);
+        expect(view.take(), attempt).toEqual([{ ownError: true, text: NAME_ERROR, block: 'center', focused: save }]);
+        expect(view.error(), attempt).toEqual({ text: NAME_ERROR, inView: true });
+        await savesEnded();
+        expect(engine.of('PutRolePolicy'), attempt).toEqual([]);
+        expect(screen.getByRole('dialog'), attempt).toBe(modal);
+        expect(save, attempt).toHaveFocus();
+        expect(documentField(modal), attempt).toHaveValue(text);
+        expect(router.state.location, attempt).toEqual(location);
+        expect(router.state.location.pathname, attempt).toBe('/aws/iam/roles/details/app');
+      }
+
+      type(nameField(modal), 'fresh');
+      type(nameField(modal), '');
+      expect(view.take()).toEqual([]);
     },
   );
 

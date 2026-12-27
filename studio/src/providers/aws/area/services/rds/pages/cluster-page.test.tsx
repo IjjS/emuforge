@@ -356,18 +356,301 @@ describe('a DB cluster', () => {
     expect(screen.queryByRole('button', { name: 'Copy Database name' })).toBeNull();
   });
 
-  it.each(['aurora-postgresql', 'aurora-mysql'])('uses the described port of an %s cluster', async (engine) => {
-    answer(found({ engine, port: 28304 }), [member('app-aur-1', { engine, port: 28305 })]);
-    open(PATH);
-    await loaded();
+  describe('the Compose host endpoint', () => {
+    const COMPOSE = 'Compose host endpoint';
+    const UNAVAILABLE =
+      'The Compose host endpoint is unavailable because the emulator did not return a writer endpoint with a usable port.';
+    const GUIDANCE =
+      'If the emulator runs in Docker Compose with database ports published, run your SQL client on the machine running Compose.';
+    const AURORA = [
+      { engine: 'aurora-postgresql', port: 5432 },
+      { engine: 'aurora-mysql', port: 3306 },
+    ];
+    const writeText = vi.fn<(value: string) => Promise<void>>();
 
-    expect(pairsOf('Connection')['Port']).toBe('28304');
-    expect(
-      screen.getByText((_, element) => element?.textContent === '127.0.0.1:28304', {
-        selector: '.aws-area-value-address',
-      }),
-    ).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Copy Compose host endpoint' })).toBeInTheDocument();
+    beforeEach(() => {
+      writeText.mockResolvedValue(undefined);
+      vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    });
+
+    /** Every address the page shows on the loopback host that no reported value holds. */
+    function composeAddresses(): string[] {
+      const reported = Object.values(pairsOf('Connection'));
+      return [...document.querySelectorAll('.aws-area-value-address')]
+        .map(text)
+        .filter((value) => value.startsWith('127.0.0.1:') && !reported.includes(value));
+    }
+
+    function expectUnavailable() {
+      expect(screen.getByText(UNAVAILABLE)).toBeVisible();
+      expect(composeAddresses()).toEqual([]);
+      expect(screen.queryByText(COMPOSE)).toBeNull();
+      expect(screen.queryByRole('button', { name: `Copy ${COMPOSE}` })).toBeNull();
+    }
+
+    /** The section headed "Connection". */
+    function connectionSection() {
+      const section = PAGE.findAllContainers().find((item) =>
+        text(item.findHeader()?.getElement() as Element).startsWith('Connection'),
+      );
+      if (section === undefined) throw new Error('Missing the section "Connection".');
+      return createWrapper(section.getElement());
+    }
+
+    /** The one copy control of the section whose button is named "Copy {label}". */
+    function copyControl(label: string) {
+      const button = screen.getByRole('button', { name: `Copy ${label}` });
+      const copy = connectionSection()
+        .findAllCopyToClipboards()
+        .find((item) => item.findCopyButton().getElement() === button);
+      if (copy === undefined) throw new Error(`Missing the copy control "Copy ${label}".`);
+      return copy;
+    }
+
+    /** Presses "Copy {label}" beside `value` and expects `status` of it, with `value` the one thing written. */
+    async function expectCopy(label: string, value: string, status = `${label} copied`) {
+      writeText.mockClear();
+      const copy = copyControl(label);
+      expect(text(copy.findDisplayedText()?.getElement() as Element)).toBe(value);
+      fireEvent.click(copy.findCopyButton().getElement());
+      await waitFor(() => {
+        const shown = copyControl(label).findStatusText({ popoverRenderWithPortal: false });
+        expect(shown?.getElement().textContent).toBe(status);
+      });
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(value);
+    }
+
+    async function expectReported(label: string, value: string) {
+      expect(pairsOf('Connection')[label]).toBe(value);
+      await expectCopy(label, value);
+    }
+
+    function expectNotReported(label: string) {
+      expect(pairsOf('Connection')[label]).toBe('-');
+      expect(screen.queryByRole('button', { name: `Copy ${label}` })).toBeNull();
+    }
+
+    it.each(AURORA)('is the port of the writer endpoint of an $engine cluster, not its Port', async (reported) => {
+      const { engine, port } = reported;
+      answer(found({ engine, port, endpoint: '127.0.0.1:28703', readerEndpoint: '127.0.0.1:28707' }), [
+        member('app-aur-1', { engine, port: 28711 }),
+      ]);
+      open(PATH);
+      await loaded();
+
+      const section = connectionSection();
+      expect(section.getElement()).toContainElement(screen.getByText(COMPOSE));
+      expect(screen.getByText(COMPOSE)).toBeVisible();
+      const address = copyControl(COMPOSE).findDisplayedText()?.getElement() as Element;
+      expect(address).toBeVisible();
+      expect(text(address)).toBe('127.0.0.1:28703');
+      expect(screen.queryByText(UNAVAILABLE)).toBeNull();
+      await expectCopy(COMPOSE, '127.0.0.1:28703');
+      await expectReported('Writer endpoint', '127.0.0.1:28703');
+      await expectReported('Reader endpoint', '127.0.0.1:28707');
+      await expectReported('Port', String(port));
+    });
+
+    it.each(AURORA)('is unavailable for an $engine cluster whose writer endpoint has no port', async (reported) => {
+      const { engine, port } = reported;
+      answer(found({ engine, port, endpoint: 'db.local', readerEndpoint: 'db.local:28707' }), [
+        member('app-aur-1', { engine, port: 28711 }),
+      ]);
+      open(PATH);
+      await loaded();
+
+      expectUnavailable();
+      await expectReported('Writer endpoint', 'db.local');
+      await expectReported('Reader endpoint', 'db.local:28707');
+      await expectReported('Port', String(port));
+    });
+
+    it('needs neither a Port nor a reader endpoint', async () => {
+      const cluster: clusterApi.DbCluster = { ...FULL, endpoint: 'db.local:1' };
+      delete cluster.port;
+      delete cluster.readerEndpoint;
+      answer({ found: true, cluster });
+      open(PATH);
+      await loaded();
+
+      expect(composeAddresses()).toEqual(['127.0.0.1:1']);
+      await expectCopy(COMPOSE, '127.0.0.1:1');
+      await expectReported('Writer endpoint', 'db.local:1');
+      expectNotReported('Port');
+      expectNotReported('Reader endpoint');
+    });
+
+    it('is unavailable without a writer endpoint, whatever the reader endpoint and Port are', async () => {
+      const cluster: clusterApi.DbCluster = { ...FULL, readerEndpoint: 'db.local:28707' };
+      delete cluster.endpoint;
+      answer({ found: true, cluster });
+      open(PATH);
+      await loaded();
+
+      expectUnavailable();
+      expectNotReported('Writer endpoint');
+      await expectReported('Reader endpoint', 'db.local:28707');
+      await expectReported('Port', '5432');
+    });
+
+    it.each([
+      ':28703',
+      'db.local/path:28703',
+      'db.local:',
+      'db.local:0',
+      'db.local:00000',
+      'db.local:065536',
+      'db.local:65536',
+      'db.local:-1',
+      'db.local:3.5',
+      'db.local:28703x',
+      '[.:]:28703',
+      '[abc]:28703',
+      '[::1:28703',
+      '::1:28703',
+      'db..local:28703',
+      '.db.local:28703',
+      '-db.local:28703',
+      'db-.local:28703',
+      '256.0.0.1:28703',
+    ])('is unavailable for the writer endpoint "%s", which stays as reported', async (endpoint) => {
+      answer(found({ endpoint }));
+      open(PATH);
+      await loaded();
+
+      expectUnavailable();
+      await expectReported('Writer endpoint', endpoint);
+    });
+
+    it.each(['app-aur.cluster-x.us-east-1.rds.amazonaws.com', 'localhost', 'db_1.local.', '0.0.0.0', '[::1]'])(
+      'takes the port of a writer endpoint on the host "%s"',
+      async (host) => {
+        answer(found({ endpoint: `${host}:28703` }));
+        open(PATH);
+        await loaded();
+
+        expect(composeAddresses()).toEqual(['127.0.0.1:28703']);
+        expect(screen.queryByText(UNAVAILABLE)).toBeNull();
+        expect(pairsOf('Connection')['Writer endpoint']).toBe(`${host}:28703`);
+      },
+    );
+
+    it.each([
+      { endpoint: 'db.local:028703', address: '127.0.0.1:28703' },
+      { endpoint: 'db.local:00001', address: '127.0.0.1:1' },
+    ])('is $address for the writer endpoint "$endpoint", which stays as reported', async ({ endpoint, address }) => {
+      answer(found({ endpoint }));
+      open(PATH);
+      await loaded();
+
+      expect(composeAddresses()).toEqual([address]);
+      expect(screen.queryByText(UNAVAILABLE)).toBeNull();
+      await expectCopy(COMPOSE, address);
+      await expectReported('Writer endpoint', endpoint);
+    });
+
+    it('follows the writer endpoint of a later answer, and goes when it has no port', async () => {
+      answer(found({ endpoint: 'db.local:28703' }));
+      open(PATH);
+      await loaded();
+      expect(composeAddresses()).toEqual(['127.0.0.1:28703']);
+
+      answer(found({ endpoint: 'db.local:65535' }));
+      fireEvent.click(control('Refresh'));
+      await waitFor(() => {
+        expect(composeAddresses()).toEqual(['127.0.0.1:65535']);
+      });
+      await expectCopy(COMPOSE, '127.0.0.1:65535');
+      expect(pairsOf('Connection')['Port']).toBe('5432');
+
+      answer(found({ endpoint: 'db.local' }));
+      fireEvent.click(control('Refresh'));
+      await screen.findByText(UNAVAILABLE);
+      expectUnavailable();
+    });
+
+    it('keeps the notice and the guidance, and says when the copy is refused', async () => {
+      writeText.mockRejectedValue(new DOMException('denied', 'NotAllowedError'));
+      answer(found({ endpoint: 'db.local:28703' }));
+      open(PATH);
+      await loaded();
+
+      expect(screen.getByText(/These DB clusters are in your local emulator/)).toBeInTheDocument();
+      expect(screen.getByText(GUIDANCE)).toBeVisible();
+      await expectCopy(COMPOSE, '127.0.0.1:28703', `${COMPOSE} could not be copied`);
+      expect(composeAddresses()).toEqual(['127.0.0.1:28703']);
+    });
+
+    it.each(['db.local:28703', 'db.local'])(
+      'is not offered for another engine with the writer "%s"',
+      async (endpoint) => {
+        answer(found({ engine: 'mysql', endpoint }));
+        open(PATH);
+        await loaded();
+
+        expect(composeAddresses()).toEqual([]);
+        expect(screen.queryByText(COMPOSE)).toBeNull();
+        expect(screen.queryByRole('button', { name: `Copy ${COMPOSE}` })).toBeNull();
+        expect(screen.queryByText(UNAVAILABLE)).toBeNull();
+      },
+    );
+
+    describe('the port for a separate port field', () => {
+      const PORT_FIELD = /separate port field/;
+      const portField = (port: number) =>
+        `If your SQL client has a separate port field, enter ${port}, not the Port reported below.`;
+
+      it.each(AURORA)('is the writer port of an $engine cluster that reports another Port', async (reported) => {
+        const { engine, port } = reported;
+        answer(found({ engine, port, endpoint: '127.0.0.1:28703' }));
+        open(PATH);
+        await loaded();
+
+        expect(connectionSection().getElement()).toContainElement(screen.getByText(portField(28703)));
+        expect(screen.getByText(portField(28703))).toBeVisible();
+        expect(screen.getByText(GUIDANCE)).toBeVisible();
+        expect(pairsOf('Connection')['Port']).toBe(String(port));
+      });
+
+      it('follows a later answer, and goes when the reported Port is the writer port', async () => {
+        answer(found({ port: 5432, endpoint: 'db.local:28703' }));
+        open(PATH);
+        await loaded();
+        expect(screen.getByText(portField(28703))).toBeVisible();
+
+        answer(found({ port: 5432, endpoint: 'db.local:28704' }));
+        fireEvent.click(control('Refresh'));
+        expect(await screen.findByText(portField(28704))).toBeVisible();
+        expect(screen.getAllByText(PORT_FIELD)).toHaveLength(1);
+
+        answer(found({ port: 5432, endpoint: 'db.local:5432' }));
+        fireEvent.click(control('Refresh'));
+        await waitFor(() => {
+          expect(composeAddresses()).toEqual(['127.0.0.1:5432']);
+        });
+        expect(screen.queryByText(PORT_FIELD)).toBeNull();
+      });
+
+      it('is not explained when no Port is reported', async () => {
+        const cluster: clusterApi.DbCluster = { ...FULL, endpoint: 'db.local:28703' };
+        delete cluster.port;
+        answer({ found: true, cluster });
+        open(PATH);
+        await loaded();
+
+        expect(composeAddresses()).toEqual(['127.0.0.1:28703']);
+        expect(screen.queryByText(PORT_FIELD)).toBeNull();
+      });
+
+      it('is not explained when the writer endpoint has no usable port', async () => {
+        answer(found({ port: 5432, endpoint: 'db.local' }));
+        open(PATH);
+        await loaded();
+
+        expectUnavailable();
+        expect(screen.queryByText(PORT_FIELD)).toBeNull();
+      });
+    });
   });
 
   it('keeps the reported cluster endpoints when no port is reported', async () => {

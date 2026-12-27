@@ -21,7 +21,7 @@ import { kmsKeyChoices, type KmsKeyChoice } from '../../../components/kms-key-ch
 import type { FlashItem } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
 import { OPERATIONS, type Topic, type TopicSetting, type TopicTag } from '../api';
-import { NONE } from '../format';
+import { NONE, notImplementedReason } from '../format';
 import type { SnsRead } from '../queries';
 import {
   KEY_DESCRIPTION,
@@ -41,6 +41,11 @@ type WriteResult = { saved: true } | { saved: false; error?: FlashItem };
 
 export interface TopicSettingsProps {
   topic: Topic;
+  /**
+   * `GetTopicAttributes` answered 501 after `topic` was read: its attributes may be out of date and a saved one could not
+   * be read back, so none is edited or saved, and an open draft stays. The tags have a read and writes of their own.
+   */
+  readRefused: boolean;
   connection: AreaConnection;
   tags: SnsRead<TopicTag[]>;
   unavailable: ReadonlySet<string>;
@@ -97,12 +102,18 @@ class SectionFocus extends Component<SectionFocusProps> {
   }
 }
 
+/** The prop of a button that says why it is unavailable; none leaves a plain disabled button. */
+function reasonProps(disabledReason: string | undefined) {
+  return disabledReason === undefined ? {} : { disabledReason };
+}
+
 function EditForm({
   formRef,
   children,
   error,
   pending,
   disabled = false,
+  disabledReason,
   onSave,
   onCancel,
 }: {
@@ -111,6 +122,8 @@ function EditForm({
   error: FlashItem | undefined;
   pending: boolean;
   disabled?: boolean;
+  /** Why nothing can be saved, whatever the form holds. */
+  disabledReason?: string | undefined;
   onSave: () => void;
   onCancel: () => void;
 }) {
@@ -119,7 +132,7 @@ function EditForm({
       ref={formRef}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!pending && !disabled) {
+        if (!pending && !disabled && disabledReason === undefined) {
           onSave();
         }
       }}
@@ -130,7 +143,13 @@ function EditForm({
             <Button formAction="none" disabled={pending} onClick={onCancel}>
               Cancel
             </Button>
-            <Button variant="primary" formAction="submit" loading={pending} disabled={disabled}>
+            <Button
+              variant="primary"
+              formAction="submit"
+              loading={pending}
+              disabled={disabled || disabledReason !== undefined}
+              {...reasonProps(disabledReason)}
+            >
               Save changes
             </Button>
           </SpaceBetween>
@@ -150,6 +169,7 @@ function AttributeSetting({
   label,
   value,
   unavailable,
+  blockedReason,
   pending,
   onSave,
 }: {
@@ -157,6 +177,8 @@ function AttributeSetting({
   label: string;
   value: string | undefined;
   unavailable: boolean;
+  /** Why the setting can be neither edited nor saved while its write is there; an open draft stays. */
+  blockedReason: string | undefined;
   pending: boolean;
   onSave: TopicSettingsProps['onSaveSetting'];
 }) {
@@ -194,7 +216,8 @@ function AttributeSetting({
     <Button
       ref={editButton}
       ariaLabel={`Edit ${label.toLowerCase()}`}
-      disabled={unavailable || pending}
+      disabled={unavailable || pending || blockedReason !== undefined}
+      {...reasonProps(blockedReason)}
       onClick={() => {
         setError(undefined);
         setDraft(value ?? '');
@@ -220,6 +243,7 @@ function AttributeSetting({
             formRef={formRef}
             error={error}
             pending={pending}
+            disabledReason={blockedReason}
             onSave={() => {
               void handleSave();
             }}
@@ -274,7 +298,7 @@ function TopicTags({
   pending,
   onSaveTag,
   onRemoveTag,
-}: Omit<TopicSettingsProps, 'topic' | 'onSaveSetting'>) {
+}: Omit<TopicSettingsProps, 'topic' | 'readRefused' | 'onSaveSetting'>) {
   const [draft, setDraft] = useState<TopicTag>();
   const [editingKey, setEditingKey] = useState(false);
   const [saveError, setSaveError] = useState<FlashItem>();
@@ -527,6 +551,7 @@ function KeyEditor({
   start,
   connection,
   unavailable,
+  blockedReason,
   pending,
   onSave,
   onSaved,
@@ -535,6 +560,7 @@ function KeyEditor({
   start: string | undefined;
   connection: AreaConnection;
   unavailable: boolean;
+  blockedReason: string | undefined;
   pending: boolean;
   onSave: TopicSettingsProps['onSaveSetting'];
   onSaved: (value: string | undefined) => void;
@@ -564,7 +590,7 @@ function KeyEditor({
     <form
       onSubmit={(event) => {
         event.preventDefault();
-        if (choice.changed && !pending && !unavailable) {
+        if (choice.changed && !pending && !unavailable && blockedReason === undefined) {
           void handleSave();
         }
       }}
@@ -575,7 +601,13 @@ function KeyEditor({
             <Button formAction="none" disabled={pending} onClick={onCancel}>
               Cancel
             </Button>
-            <Button variant="primary" formAction="submit" loading={pending} disabled={unavailable || !choice.changed}>
+            <Button
+              variant="primary"
+              formAction="submit"
+              loading={pending}
+              disabled={unavailable || blockedReason !== undefined || !choice.changed}
+              {...reasonProps(blockedReason)}
+            >
               Save changes
             </Button>
           </SpaceBetween>
@@ -641,7 +673,8 @@ function KeySetting(
               <Button
                 ref={editButton}
                 ariaLabel={`Edit ${KEY_LABEL.toLowerCase()}`}
-                disabled={props.unavailable || props.pending}
+                disabled={props.unavailable || props.pending || props.blockedReason !== undefined}
+                {...reasonProps(props.blockedReason)}
                 onClick={() => {
                   setEditing(true);
                 }}
@@ -679,9 +712,10 @@ function KeySetting(
   );
 }
 
-export function TopicSettings({ topic, onSaveSetting, ...props }: TopicSettingsProps) {
+export function TopicSettings({ topic, readRefused, onSaveSetting, ...props }: TopicSettingsProps) {
   const unavailable = props.unavailable.has(OPERATIONS.setTopicAttributes);
   const pending = props.pending.has(OPERATIONS.setTopicAttributes);
+  const blockedReason = readRefused ? notImplementedReason(OPERATIONS.getTopicAttributes) : undefined;
   return (
     <SpaceBetween size="l">
       {unavailable && <TopicOperationUnavailable operation={OPERATIONS.setTopicAttributes} />}
@@ -690,6 +724,7 @@ export function TopicSettings({ topic, onSaveSetting, ...props }: TopicSettingsP
         label="Display name"
         value={topic.displayName}
         unavailable={unavailable}
+        blockedReason={blockedReason}
         pending={pending}
         onSave={onSaveSetting}
       />
@@ -698,6 +733,7 @@ export function TopicSettings({ topic, onSaveSetting, ...props }: TopicSettingsP
         label="Access policy"
         value={topic.policy}
         unavailable={unavailable}
+        blockedReason={blockedReason}
         pending={pending}
         onSave={onSaveSetting}
       />
@@ -705,6 +741,7 @@ export function TopicSettings({ topic, onSaveSetting, ...props }: TopicSettingsP
         reported={topic.kmsKeyId}
         connection={props.connection}
         unavailable={unavailable}
+        blockedReason={blockedReason}
         pending={pending}
         onSave={onSaveSetting}
       />

@@ -63,15 +63,16 @@ export function topicType(name: string): 'FIFO' | 'Standard' {
 const FUNCTION_ARN = /^arn:[^:]+:lambda:[^:]*:[^:]*:function:([^:]+)(?::[^:]*)?$/;
 
 /**
- * The name an endpoint's ARN ends with: a queue's name (`arn:aws:sqs:{region}:{account}:{name}`), a function's name
- * (`…:function:{name}`, a qualifier after it left out), or for any other text what follows its last `:`.
+ * What names an endpoint. For an ARN, the name it ends with: a queue's (`arn:aws:sqs:{region}:{account}:{name}`), a
+ * function's (`…:function:{name}`, a qualifier after it left out), or what follows its last `:`. Any other endpoint,
+ * a URL, an email address or a phone number, is whole: a part of it names nothing.
  */
-export function endpointName(arn: string): string {
-  const fn = FUNCTION_ARN.exec(arn);
+export function endpointName(endpoint: string): string {
+  const fn = FUNCTION_ARN.exec(endpoint);
   if (fn?.[1] !== undefined) {
     return fn[1];
   }
-  return arn.slice(arn.lastIndexOf(':') + 1);
+  return endpoint.startsWith('arn:') ? endpoint.slice(endpoint.lastIndexOf(':') + 1) : endpoint;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -85,9 +86,12 @@ export const NO_DEAD_LETTER = 'None';
 export const NO_DEAD_LETTER_ON_CREATE = 'Nothing is sent. The subscription records no dead-letter queue.';
 export const NO_DEAD_LETTER_ON_SETTINGS = "The subscription's dead-letter queue is removed.";
 
-/** The dead-letter field's description: the queue is of the topic's type. */
-export function deadLetterDescription(fifo: boolean): string {
-  return `The subscription records this queue for messages it cannot deliver. Its policy must let the topic send to it. Only ${fifo ? 'FIFO' : 'standard'} queues: a dead-letter queue is of the topic's type.`;
+/**
+ * The dead-letter field's description, for the kind of queue it offers. The emulator takes a queue of the SQS
+ * endpoint's type; before such an endpoint is selected, and for the other protocols, the topic's type decides.
+ */
+export function deadLetterDescription(fifo: boolean, sqsEndpoint = false): string {
+  return `The subscription records this queue for messages it cannot deliver. Its policy must let the topic send to it. Only ${fifo ? 'FIFO' : 'standard'} queues: a dead-letter queue is of the ${sqsEndpoint ? "endpoint queue's" : "topic's"} type.`;
 }
 
 /** What the endpoint's queue field says of its kind; a FIFO topic delivers to both kinds, so it says nothing. */
@@ -97,6 +101,9 @@ export function queueFieldDescription(fifo: boolean): string | undefined {
 
 /** Why the Lambda protocol cannot be chosen on a FIFO topic. */
 export const LAMBDA_ON_FIFO_REASON = 'A FIFO topic does not deliver to a Lambda function.';
+
+/** What "Protocol" says on a FIFO topic, whose other protocols cannot be chosen. */
+export const SQS_ONLY_ON_FIFO = 'FIFO topics support Amazon SQS subscriptions only.';
 
 /** The sentences of the options of a subscription's settings. */
 export const SCOPE_SENTENCES = {
@@ -131,4 +138,21 @@ export function deadLetterArnOf(redrivePolicy: string | undefined): string | und
 /** The `RedrivePolicy` a subscription is saved with for `arn`. */
 export function redrivePolicyOf(arn: string): string {
   return JSON.stringify({ deadLetterTargetArn: arn });
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Publish (issue 546, R3)
+
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+/** The bytes the padded base64 `text` stands for; `undefined` for any other text, the empty one included. */
+export function base64ToBytes(text: string): Uint8Array | undefined {
+  return text === '' || !BASE64.test(text)
+    ? undefined
+    : Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
+}
+
+/** Why a control is unavailable whose operation the emulator answered 501 to. */
+export function notImplementedReason(operation: string): string {
+  return `Not implemented by the emulator: ${operation}.`;
 }

@@ -7,6 +7,7 @@ import { RequestError } from '../../../../../lib/aws/request';
 import * as api from './api';
 import {
   useAllowDelivery,
+  useConfirmSubscription,
   useCreateTopic,
   useDeleteTopic,
   useDelivery,
@@ -19,6 +20,7 @@ import {
   useTopic,
   useTopicListing,
   useTopicTags,
+  useTopicType,
   useUnsubscribe,
 } from './queries';
 
@@ -43,6 +45,7 @@ vi.mock('./api', async (importOriginal) => {
     subscribe: vi.fn(),
     unsubscribe: vi.fn(),
     allowDelivery: vi.fn(),
+    confirmSubscription: vi.fn(),
   };
 });
 
@@ -349,6 +352,164 @@ describe('actions', () => {
       }
     });
   }
+});
+
+describe('confirming a subscription', () => {
+  const confirmation = { topicArn: TOPIC, token: 't' };
+  const pending = { arn: 'PendingConfirmation', protocol: 'email', endpoint: 'dev@example.com', pending: true };
+  const confirmed = { ...pending, arn: `${TOPIC}:1`, pending: false };
+
+  function render() {
+    return renderHook(
+      () => ({
+        list: useSubscriptionListing(ENDPOINT, TOPIC),
+        topic: useTopic(ENDPOINT, TOPIC),
+        confirm: useConfirmSubscription(ENDPOINT),
+      }),
+      { wrapper },
+    );
+  }
+
+  it('confirmed while the first reads are in flight → they are ended and read again, a late answer changes nothing', async () => {
+    const lists = held(api.listSubscriptions);
+    const topics = held(api.getTopic);
+    vi.mocked(api.confirmSubscription).mockResolvedValue(confirmed.arn);
+    const { result } = render();
+    const early = await nth(lists, 0);
+    const earlyTopic = await nth(topics, 0);
+    await act(async () => {
+      expect(await result.current.confirm(confirmation, new AbortController().signal)).toBe(confirmed.arn);
+    });
+    const late = await nth(lists, 1);
+    await nth(topics, 1);
+    expect(early.signal.aborted).toBe(true);
+    expect(earlyTopic.signal.aborted).toBe(true);
+    act(() => late.resolve({ subscriptions: [confirmed] }));
+    await waitFor(() => expect(result.current.list.items).toEqual([confirmed]));
+    await act(async () => early.resolve({ subscriptions: [pending] }));
+    expect(result.current.list.items).toEqual([confirmed]);
+  });
+
+  it('refused → nothing is read again', async () => {
+    const lists = held(api.listSubscriptions);
+    const topics = held(api.getTopic);
+    vi.mocked(api.confirmSubscription).mockRejectedValue(failed());
+    const { result } = render();
+    await nth(lists, 0);
+    await nth(topics, 0);
+    await act(async () => {
+      await expect(result.current.confirm(confirmation, new AbortController().signal)).rejects.toThrow();
+    });
+    expect([lists.length, topics.length]).toEqual([1, 1]);
+  });
+});
+
+describe('GetTopicAttributes answered 501', () => {
+  const OTHER_ENDPOINT = 'http://127.0.0.1:9998';
+  const notImplemented = { kind: 'not-implemented', operation: 'GetTopicAttributes' } as const;
+
+  it.each([
+    ['the page', useTopic, useTopicType],
+    ['the settings', useTopicType, useTopic],
+  ] as const)(
+    "to %s's read → no other read of a topic is sent, a refresh included; behind another engine address it is",
+    async (_, first, second) => {
+      const calls = held(api.getTopic);
+      const refused = renderHook(() => first(ENDPOINT, TOPIC), { wrapper });
+      const call = await nth(calls, 0);
+      act(() => {
+        call.reject(new RequestError(notImplemented));
+      });
+      await waitFor(() => expect(refused.result.current.failure).toEqual(notImplemented));
+
+      const { result, rerender } = renderHook(({ endpoint }) => second(endpoint, TOPIC), {
+        wrapper,
+        initialProps: { endpoint: ENDPOINT },
+      });
+      expect(result.current).toMatchObject({ value: undefined, failure: notImplemented, loading: false });
+      act(() => {
+        refused.result.current.refresh();
+        result.current.refresh();
+      });
+      expect(calls).toHaveLength(1);
+
+      rerender({ endpoint: OTHER_ENDPOINT });
+      const elsewhere = await nth(calls, 1);
+      expect(elsewhere.args.slice(0, 2)).toEqual([OTHER_ENDPOINT, TOPIC]);
+      act(() => {
+        elsewhere.resolve({ found: false });
+      });
+      await waitFor(() => expect(result.current.value).toEqual({ found: false }));
+      expect(refused.result.current.failure).toEqual(notImplemented);
+      expect(calls).toHaveLength(2);
+    },
+  );
+
+  const topicNamed = (displayName: string) => ({
+    found: true as const,
+    topic: { arn: TOPIC, displayName, fifo: false, contentBasedDeduplication: false },
+  });
+  /** The page and the open settings, each with its first answer, then both reading the topic again. */
+  async function bothReadAgain() {
+    const calls = held(api.getTopic);
+    const { result } = renderHook(
+      () => ({
+        page: useTopic(ENDPOINT, TOPIC, true, true),
+        type: useTopicType(ENDPOINT, TOPIC),
+      }),
+      { wrapper },
+    );
+    await nth(calls, 1);
+    act(() => {
+      calls[0]?.resolve(topicNamed('First'));
+      calls[1]?.resolve(topicNamed('First'));
+    });
+    await waitFor(() => {
+      expect([result.current.page.value, result.current.type.value]).toEqual([
+        topicNamed('First'),
+        topicNamed('First'),
+      ]);
+    });
+    act(() => {
+      result.current.page.refresh();
+    });
+    const page = await nth(calls, 2);
+    act(() => {
+      result.current.type.refresh();
+    });
+    const type = await nth(calls, 3);
+    return { calls, result, page, type };
+  }
+
+  it.each(['found', 'refused'] as const)(
+    "to the settings' read while the page's is in flight → both keep their value; the page's own answer, %s, decides",
+    async (answer) => {
+      const { calls, result, page, type } = await bothReadAgain();
+      act(() => {
+        type.reject(new RequestError(notImplemented));
+      });
+      await waitFor(() => expect(result.current.type.failure).toEqual(notImplemented));
+      expect(result.current.type).toMatchObject({ value: topicNamed('First'), loading: false });
+      expect(result.current.page).toMatchObject({ value: topicNamed('First'), failure: undefined, loading: true });
+
+      act(() => {
+        if (answer === 'found') {
+          page.resolve(topicNamed('Second'));
+        } else {
+          page.reject(new RequestError(notImplemented));
+        }
+      });
+      await waitFor(() => expect(result.current.page.failure).toEqual(notImplemented));
+      expect(result.current.page.value).toEqual(answer === 'found' ? topicNamed('Second') : undefined);
+      expect(result.current.page.loading).toBe(false);
+      act(() => {
+        result.current.page.refresh();
+        result.current.type.refresh();
+      });
+      expect(result.current.page.value).toEqual(answer === 'found' ? topicNamed('Second') : undefined);
+      expect(calls).toHaveLength(4);
+    },
+  );
 });
 
 describe('the deliveries', () => {

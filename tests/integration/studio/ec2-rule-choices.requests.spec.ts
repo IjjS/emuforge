@@ -1,4 +1,5 @@
-import { expect, test, type StudioCode } from './support/request-check';
+import { expect, ownEmulatorStudio, test, type StudioCode } from './support/request-check';
+import { checkPrefix } from './support/service-screens';
 import type { Ctx } from './support/check';
 import { items, textAt, type Xml } from './services/ec2/ec2';
 import { asked, Network, seeded, type ChoicePage, type GroupChoice } from './services/ec2/ec2-requests';
@@ -87,9 +88,10 @@ async function groups(ctx: Ctx, studio: StudioCode, next: boolean) {
   if (!next) expect(page.choices.map((c) => c.id)).toContain(self);
 }
 
-async function prefixes(ctx: Ctx, studio: StudioCode, next: boolean) {
-  const make = prefixFactory(ctx, ctx.emulatorPort);
-  const { prefix } = await seeded(ctx, next ? 'prefix-next' : 'prefix-first');
+async function prefixes(ctx: Ctx, studio: StudioCode, dedicatedPort?: number) {
+  const port = dedicatedPort ?? ctx.emulatorPort;
+  const make = prefixFactory(ctx, port);
+  const prefix = dedicatedPort === undefined ? (await seeded(ctx, 'prefix-first')).prefix : checkPrefix(ctx, 'prefix-next');
   const { CHOICES_PAGE_SIZE: size } = await studio.load<{ CHOICES_PAGE_SIZE: number }>(
     'providers/aws/area/lib/ec2-network-choices.ts',
   );
@@ -97,23 +99,39 @@ async function prefixes(ctx: Ctx, studio: StudioCode, next: boolean) {
   const api = await studio.load<{
     listManagedPrefixListChoices(e: string, token: string | undefined, s: AbortSignal): Promise<ChoicePage<List>>;
   }>(base + 'rule-choices-api.ts');
-  for (let i = 0; i <= size; i++) await make(prefix + '-' + i, i % 2 ? 'IPv4' : 'IPv6');
-  const page = await compare(
-    ctx,
-    next,
-    size,
-    'DescribeManagedPrefixLists',
-    'prefixListSet',
-    {},
-    (n) => ({
-      id: required(n, 'prefixListId'),
-      name: textAt(n, 'prefixListName') || undefined,
-      family: textAt(n, 'addressFamily') || undefined,
-      owner: textAt(n, 'ownerId') || undefined,
-    }),
-    (token) => api.listManagedPrefixListChoices(studio.endpoint, token, studio.signal),
-  );
-  if (!next) expect(page.nextToken).toBeTruthy();
+  const ids: string[] = [];
+  for (let i = 0; i <= size; i++) ids.push(await make(prefix + '-' + i, i % 2 ? 'IPv4' : 'IPv6'));
+  const choice = (n: Xml): List => ({
+    id: required(n, 'prefixListId'),
+    name: textAt(n, 'prefixListName') || undefined,
+    family: textAt(n, 'addressFamily') || undefined,
+    owner: textAt(n, 'ownerId') || undefined,
+  });
+  const read = (token?: string) => api.listManagedPrefixListChoices(studio.endpoint, token, studio.signal);
+  if (dedicatedPort === undefined) {
+    const page = await compare(ctx, false, size, 'DescribeManagedPrefixLists', 'prefixListSet', {}, choice, read);
+    expect(page.nextToken).toBeTruthy();
+    return;
+  }
+
+  const seen = new Set<string>();
+  let token: string | undefined;
+  do {
+    const { root } = await asked(ctx, port, 'DescribeManagedPrefixLists', {
+      MaxResults: String(size),
+      ...(token ? { NextToken: token } : {}),
+    });
+    const page = await read(token);
+    expect(page.choices).toEqual(items(root, 'prefixListSet').map(choice));
+    expect(page.nextToken).toBe(textAt(root, 'nextToken') || undefined);
+    if (token === undefined) expect(page.nextToken).toBeTruthy();
+    for (const { id } of page.choices) {
+      expect(seen.has(id), id).toBe(false);
+      seen.add(id);
+    }
+    token = page.nextToken;
+  } while (token);
+  for (const id of ids) expect(seen.has(id), id).toBe(true);
 }
 
 async function rules(ctx: Ctx, studio: StudioCode, next: boolean) {
@@ -156,15 +174,16 @@ test('studio.ec2-request-rule-peer-groups', async ({ ctx, studio }) => {
 });
 test('studio.ec2-request-rule-prefix-first', async ({ ctx, studio }) => {
   test.setTimeout(300_000);
-  await prefixes(ctx, studio, false);
+  await prefixes(ctx, studio);
 });
 test('studio.ec2-request-rule-read-first', async ({ ctx, studio }) => {
   test.setTimeout(300_000);
   await rules(ctx, studio, false);
 });
-test('studio.ec2-request-rule-prefix-next', async ({ ctx, studio }) => {
+test('studio.ec2-request-rule-prefix-next', async ({ ctx }) => {
   test.setTimeout(300_000);
-  await prefixes(ctx, studio, true);
+  const { studio, emulatorPort } = await ownEmulatorStudio(ctx);
+  await prefixes(ctx, studio, emulatorPort);
 });
 test('studio.ec2-request-rule-read-next', async ({ ctx, studio }) => {
   test.setTimeout(300_000);
