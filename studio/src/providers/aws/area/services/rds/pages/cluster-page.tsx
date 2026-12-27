@@ -85,10 +85,22 @@ function portText(port: number | undefined): string | undefined {
   return port === undefined ? undefined : String(port);
 }
 
+/** A host name, an IPv4 address or an IPv6 address in brackets, then a decimal port. */
+const HOST_AND_PORT = /^(?:[a-z0-9_][a-z0-9_.-]*|\[[0-9a-f:.]+\]):([1-9][0-9]{0,4})$/i;
+
+/**
+ * The port of the cluster's writer endpoint, where the emulator listens. The cluster's own `Port` can be the engine's
+ * default, on which another database of the machine may answer, so it never stands in for a missing one.
+ */
+function writerPort(endpoint: string | undefined): number | undefined {
+  const port = Number(HOST_AND_PORT.exec(endpoint ?? '')?.[1]);
+  return port <= 65535 ? port : undefined;
+}
+
 function Connection({ cluster }: { cluster: DbCluster }) {
   return (
     <Container header={<Header variant="h2">Connection</Header>}>
-      <ComposeHostEndpoint kind="cluster" engine={cluster.engine} port={cluster.port} />
+      <ComposeHostEndpoint kind="cluster" engine={cluster.engine} port={writerPort(cluster.endpoint)} />
       <SpaceBetween size="s">
         <Header variant="h3" description={CONNECTION_DESCRIPTION}>
           Reported by the emulator

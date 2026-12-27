@@ -5,10 +5,13 @@ import { CopyValue } from '../../../components/copy-value';
 
 type ComposeHostEndpointProps = {
   engine: string | undefined;
+  /** The port the emulator listens on for this resource: an instance's own, or that of a cluster's writer endpoint. */
   port: number | undefined;
 } & ({ kind: 'cluster' } | { kind: 'instance'; clusterId: string | undefined });
 
 const LABEL = 'Compose host endpoint';
+const NO_WRITER_PORT =
+  'The Compose host endpoint is unavailable because the emulator did not return a writer endpoint with a usable port.';
 
 export function ComposeHostEndpoint(resource: ComposeHostEndpointProps) {
   const { engine, port } = resource;
@@ -18,8 +21,15 @@ export function ComposeHostEndpoint(resource: ComposeHostEndpointProps) {
       ? aurora
       : engine === 'postgres' || engine === 'mysql' || engine === 'mariadb';
 
-  if (!supported || port === undefined || !Number.isInteger(port) || port < 1 || port > 65535) {
+  if (!supported) {
     return null;
+  }
+  if (port === undefined || !Number.isInteger(port) || port < 1 || port > 65535) {
+    return resource.kind === 'cluster' ? (
+      <Box variant="p" margin={{ bottom: 'l' }}>
+        {NO_WRITER_PORT}
+      </Box>
+    ) : null;
   }
 
   return (
