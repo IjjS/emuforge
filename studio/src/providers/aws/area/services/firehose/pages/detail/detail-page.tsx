@@ -30,8 +30,9 @@ export interface StreamSlotProps {
    */
   stream: StreamDescription | undefined;
   /**
-   * The current description says that the stream does not exist. The slots stay mounted then too, for the whole visit,
-   * so a write that is still pending can show how it ends. They offer nothing meanwhile.
+   * The last description that was read says that the stream does not exist. It holds while the stream is read again and
+   * when that read fails, until one finds the stream. The slots stay mounted then too, for the whole visit, so a write
+   * that is still pending can show how it ends. They offer nothing meanwhile.
    */
   missing: boolean;
   /** Grows with each Refresh of the page, for a slot with reads of its own. */
@@ -75,7 +76,9 @@ function StreamVisit({ connection, name, Actions, Tags }: Omit<StreamDetailPageP
     latest.current = value;
   }, [value]);
 
-  const missing = value?.found === false;
+  // What the slots go by. A read that is pending or failed does not say that a missing stream is back.
+  const [missing, setMissing] = useState(false);
+  if (value !== undefined && missing === value.found) setMissing(!value.found);
   const stream = value?.found ? value.stream : undefined;
   const slot: StreamSlotProps = {
     connection,
@@ -124,7 +127,7 @@ function StreamVisit({ connection, name, Actions, Tags }: Omit<StreamDetailPageP
               accepted={accepted !== undefined}
             />
           )}
-          {missing && (
+          {value?.found === false && (
             <SpaceBetween size="xs" alignItems="center">
               <Box nativeAttributes={{ role: 'status' }}>
                 Delivery stream <NameText name={name} /> was not found.
