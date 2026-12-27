@@ -648,6 +648,30 @@ describe('"Tags" of the selected key pair', () => {
   );
 
   it.each(ACTIONS)(
+    '"%s" open, another key pair then under its name → focus on the page heading, on no button of that one',
+    async (label) => {
+      listIs(tagged('dev'), tagged('ops'));
+      await choose('dev');
+      act(() => button(label).focus());
+      await fill(label);
+      connection.change(notStartedResult());
+      await waitFor(() => expect(tags()).toBeNull());
+      listIs(tagged('dev', 'key-new'), tagged('ops'));
+      connection.change(connectedResult());
+      await waitFor(() => expect(text(screen.getByRole('dialog'))).toMatch(/its tags cannot be changed here/));
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      const heading = screen.getByRole('heading', { level: 1 });
+      expect(heading).toContainElement(document.activeElement as HTMLElement);
+      // Its tags, once it is chosen, take no focus either.
+      selectRow('dev');
+      await waitFor(() => expect(tags()).not.toBeNull());
+      expect(screen.getByRole('radio', { name: 'dev' })).toHaveFocus();
+      expectNoWrite();
+    },
+  );
+
+  it.each(ACTIONS)(
     'another key pair selected before "%s" is submitted → the action over, nothing sent',
     async (label) => {
       listIs(tagged('dev'), tagged('ops'));

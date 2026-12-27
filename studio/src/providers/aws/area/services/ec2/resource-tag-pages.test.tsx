@@ -738,6 +738,94 @@ describe.each([
       },
     );
 
+    describe('focus once the dialog closes', () => {
+      const opener = { add: 'Add tag', edit: 'Edit tag env', delete: 'Delete tag env' }[action.kind] ?? '';
+      const heading = () => screen.getByRole('heading', { level: 1 });
+      const onHeading = () => expect(heading()).toContainElement(document.activeElement as HTMLElement);
+      const ways: [string, () => void][] = [
+        [
+          'Esc',
+          () => fireEvent.keyDown(document.activeElement as Element, { key: 'Escape', code: 'Escape', keyCode: 27 }),
+        ],
+        ['"Cancel"', () => press('Cancel')],
+      ];
+      /** The action opened from its focused button and filled in; answers that button. */
+      async function opened() {
+        await open(ENV, TEAM);
+        const from = button(opener);
+        act(() => from.focus());
+        await action.open();
+        expect(dialog().getElement()).toContainElement(document.activeElement as HTMLElement);
+        return from;
+      }
+      /** The connection lost and back, the resource then read with `tags`. */
+      async function redrawn(...tags: Tag[]) {
+        const from = await opened();
+        hand(STOPPED);
+        await waitFor(() => expect(section()).toBeNull());
+        subject.holds(tags);
+        hand(CONNECTED);
+        await tagsShown(rowsOf(tags));
+        expect(from.isConnected).toBe(false);
+      }
+
+      it.each(ways)('%s, nothing redrawn → the button that opened it', async (_, close) => {
+        const from = await opened();
+        close();
+        await closed();
+        expect(from).toHaveFocus();
+      });
+
+      it.each(ways)('%s after an outage → the same action on the same tag, wherever it now is', async (_, close) => {
+        await redrawn(TEAM, { key: 'ENV', value: 'dev' }, { key: 'env', value: 'now' });
+        close();
+        await closed();
+        expect(button(opener)).toHaveFocus();
+        expect(requests()).toEqual([]);
+      });
+
+      it.each(ways)('%s during an outage → the page heading, there still once back', async (_, close) => {
+        await opened();
+        hand(STOPPED);
+        await waitFor(() => expect(section()).toBeNull());
+        close();
+        await closed();
+        onHeading();
+        hand(CONNECTED);
+        await tagsShown(rowsOf([ENV, TEAM]));
+        onHeading();
+      });
+
+      it.each(ways)('%s once the tag is gone → the heading, but "Add tag" itself', async (_, close) => {
+        await redrawn(TEAM);
+        close();
+        await closed();
+        if (action.kind === 'add') expect(button('Add tag')).toHaveFocus();
+        else onHeading();
+      });
+
+      it.each(ways)('%s once the resource is gone → the heading', async (_, close) => {
+        await opened();
+        hand(STOPPED);
+        const reads = subject.holdReads();
+        hand(CONNECTED);
+        await waitFor(() => expect(reads.count()).toBeGreaterThan(0));
+        for (let at = 0; at < reads.count(); at += 1) await reads.gone(at);
+        await waitFor(() => expect(text(dialog().getElement())).toContain('The emulator no longer returns this'));
+        close();
+        await closed();
+        onHeading();
+      });
+
+      it('focus already on the page → left there', async () => {
+        await redrawn(ENV, TEAM);
+        act(() => button('Refresh').focus());
+        press('Cancel');
+        await closed();
+        expect(button('Refresh')).toHaveFocus();
+      });
+    });
+
     describe('focus', () => {
       const confirm = (label: string) => inDialog().getByRole('button', { name: label });
       const status = () => inDialog().queryByRole('link', { name: 'Connection status' });

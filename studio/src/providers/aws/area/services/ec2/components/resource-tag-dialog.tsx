@@ -22,6 +22,7 @@ import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import type { Tag } from '../../../lib/ec2-client';
+import { tagActionKey } from '../resource-tag-focus';
 import type { ResourceTagWrites, TagAction } from '../resource-tag-queries';
 import { unavailableRead } from './ec2-read-unavailable';
 import { volumeOutage } from './volume-outage';
@@ -271,7 +272,7 @@ function DeleteTag({ writes, resource, connection, action, tag }: DialogProps & 
 export function ResourceTagDialog(props: DialogProps) {
   const { action } = props.writes;
   if (action === undefined) return null;
-  const key = JSON.stringify([action.kind, action.target.id, action.kind === 'add' ? '' : action.tag.key]);
+  const key = tagActionKey(action);
   return action.kind === 'delete' ? (
     <DeleteTag key={key} {...props} action={action} tag={action.tag} />
   ) : (

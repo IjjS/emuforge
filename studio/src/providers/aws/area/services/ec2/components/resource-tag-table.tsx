@@ -1,5 +1,5 @@
 import Box from '@cloudscape-design/components/box';
-import Button from '@cloudscape-design/components/button';
+import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
@@ -9,7 +9,8 @@ import { holdsHiddenWhiteSpace, nameIdentity } from '../../../components/name-id
 import { NameText } from '../../../components/name-text';
 import { ValueText } from '../../../components/value-text';
 import type { Tag } from '../../../lib/ec2-client';
-import type { ResourceTagWrites, TagTarget } from '../resource-tag-queries';
+import type { HoldTagButton } from '../resource-tag-focus';
+import type { ResourceTagWrites, TagAction, TagTarget } from '../resource-tag-queries';
 
 // "Tags" of one security group or key pair (issue 868, requirement R4): the tags its own read returned, with one
 // action per tag as an instance's have. The dialog of an open action is the page's (`resource-tag-dialog.tsx`).
@@ -28,12 +29,21 @@ interface ResourceTagTableProps {
   /** The heading's text, for a page that brings it into view. */
   headingRef?: Ref<HTMLSpanElement>;
   writes: ResourceTagWrites;
+  /** The page's, which gives focus back to a button here once its dialog closes. */
+  holdButton: HoldTagButton;
 }
 
-export function ResourceTagTable({ tags, target, description, headingRef, writes }: ResourceTagTableProps) {
+export function ResourceTagTable({ tags, target, description, headingRef, writes, holdButton }: ResourceTagTableProps) {
   const blocked = typeof target === 'string' ? target : undefined;
   const putReason = blocked ?? writes.unavailable('put');
   const deleteReason = blocked ?? writes.unavailable('delete');
+
+  /** What a button that opens `action` takes, or nothing while the resource's tags cannot change. */
+  const opens = (action: TagAction | undefined) =>
+    action !== undefined && {
+      ref: (button: ButtonProps.Ref | null) => holdButton(action, button),
+      onClick: () => writes.open(action),
+    };
 
   const actionButton = (kind: 'edit' | 'delete', label: string, tag: Tag, reason: string | undefined) => (
     <Button
@@ -41,9 +51,7 @@ export function ResourceTagTable({ tags, target, description, headingRef, writes
       ariaLabel={`${label} ${nameIdentity(tag.key)}`}
       disabled={reason !== undefined || writes.pending}
       disabledReason={reason}
-      onClick={() => {
-        if (typeof target !== 'string') writes.open({ kind, tag, target });
-      }}
+      {...opens(typeof target === 'string' ? undefined : { kind, tag, target })}
     >
       {label}
     </Button>
@@ -84,9 +92,7 @@ export function ResourceTagTable({ tags, target, description, headingRef, writes
             <Button
               disabled={putReason !== undefined || writes.pending}
               disabledReason={putReason}
-              onClick={() => {
-                if (typeof target !== 'string') writes.open({ kind: 'add', target });
-              }}
+              {...opens(typeof target === 'string' ? undefined : { kind: 'add', target })}
             >
               Add tag
             </Button>
