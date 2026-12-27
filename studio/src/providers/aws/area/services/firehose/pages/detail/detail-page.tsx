@@ -98,6 +98,9 @@ function StreamVisit({ connection, name, Actions, Tags }: Omit<StreamDetailPageP
             <Button
               iconName="refresh"
               ariaLabel="Refresh"
+              loading={read.reading}
+              // While there is nothing to show, the page says itself that it is loading.
+              loadingText={read.loading ? '' : 'Refreshing delivery stream'}
               disabled={failure?.kind === 'not-implemented'}
               onClick={() => {
                 read.refresh();
