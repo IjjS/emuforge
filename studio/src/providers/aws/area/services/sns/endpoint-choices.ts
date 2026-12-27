@@ -300,7 +300,7 @@ export function deliveryStreamChoices(
         throw new RequestError({
           kind: 'other',
           operation: OPERATIONS.listDeliveryStreams,
-          code: 'The emulator named no stream and said that more follow',
+          code: "the emulator's list was incomplete.",
         });
       }
       tell({ kind: 'listed', names });

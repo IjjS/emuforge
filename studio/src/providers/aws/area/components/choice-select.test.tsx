@@ -832,18 +832,34 @@ describe('the open list and the page', () => {
     for (const scroll of scrolls) expect(scroll).not.toHaveBeenCalled();
   };
 
-  it('"Load more" gives the filter the focus and lets the browser bring it into view', async () => {
+  it.each([
+    ['a press', () => loadMore()],
+    [
+      'the keyboard',
+      async () => {
+        const user = userEvent.setup();
+        await user.tab();
+        await user.keyboard('{Enter}');
+      },
+    ],
+  ])('"Load more" by %s gives the filter the focus, then brings it into view by the shortest way', async (_, press) => {
     read.mockResolvedValueOnce({ items: [thing('a')], next: 'tok-1' }).mockResolvedValueOnce({ items: [thing('b')] });
     open();
     select().openDropdown();
     await waitFor(() => expectOptions({ a: 'a' }));
     const focus = vi.spyOn(filter(), 'focus');
-    loadMore();
+    // jsdom has no layout and no `scrollIntoView`.
+    const scrollIntoView = vi.fn();
+    filter().scrollIntoView = scrollIntoView;
+    await press();
     expect(filter()).toHaveFocus();
-    expect(focus.mock.calls).toEqual([[]]);
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+    expect(scrollIntoView.mock.calls).toEqual([[{ block: 'nearest' }]]);
+    expect(focus.mock.invocationCallOrder[0]).toBeLessThan(scrollIntoView.mock.invocationCallOrder[0] ?? 0);
     await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
     expect(filter()).toHaveFocus();
     expect(focus).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
   it.each(OPENINGS.flatMap(([name, opens]) => [256, 400, 800].map((height) => [name, height, opens] as const)))(

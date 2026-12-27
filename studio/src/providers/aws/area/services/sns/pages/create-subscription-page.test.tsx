@@ -279,6 +279,14 @@ async function answerDiscard(name: 'Keep editing' | 'Discard') {
 const formPlace = () => PAGE.findAppLayout()?.findContentRegion()?.findContainer()?.findContent();
 const formPlaceText = () => text(formPlace()?.getElement());
 
+/** What the page last said in its own live region, the element it was said in; `undefined` for nothing yet. */
+const topicAnnouncement = () =>
+  PAGE.findAppLayout()
+    ?.findContentRegion()
+    ?.findAll('[aria-live="polite"][aria-atomic="true"] > span')
+    .map((said) => said.getElement())
+    .find((said) => text(said) === 'The topic could not be read');
+
 /** The form place's one control, "Retry" of the topic's read. */
 function topicRetry() {
   const button = formPlace()?.findButton();
@@ -552,6 +560,29 @@ describe('Create subscription', () => {
     await statusShown('The topic could not be read');
     topicRetry().click();
     await loaded();
+  });
+
+  it('a failed read of the topic is announced, and announced again when "Retry" fails the same way', async () => {
+    vi.mocked(api.getTopic).mockRejectedValue(refused('GetTopicAttributes', 'InternalError', 'went wrong'));
+    open();
+    await statusShown('The topic could not be read');
+    const first = topicAnnouncement();
+    expect(text(first)).toBe('The topic could not be read');
+
+    topicRetry().click();
+    await waitFor(() => {
+      expect(api.getTopic).toHaveBeenCalledTimes(2);
+    });
+    await statusShown('The topic could not be read');
+    // Another element with the same words: a live region says what is added to it.
+    const second = topicAnnouncement();
+    expect(text(second)).toBe('The topic could not be read');
+    expect(second).not.toBe(first);
+
+    vi.mocked(api.getTopic).mockResolvedValue(found());
+    topicRetry().click();
+    await loaded();
+    expect(topicAnnouncement()).toBe(second);
   });
 
   it.each(['the first read', '"Retry" of a failed read'])(
@@ -1451,7 +1482,7 @@ describe('Create subscription, a chosen stream read again (issue 546, critique r
     answers.set('ListDeliveryStreams', () => Response.json({ DeliveryStreamNames: [], HasMoreDeliveryStreams: true }));
     const refusalShown = () =>
       waitFor(() => {
-        expect(streamStatus()).toContain('The emulator named no stream and said that more follow');
+        expect(streamStatus()).toContain("the emulator's list was incomplete.");
       });
     selectOf('Delivery stream').openDropdown();
     await refusalShown();

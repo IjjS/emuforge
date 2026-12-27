@@ -934,8 +934,7 @@ describe('a delivery stream and its role', () => {
     });
 
     /** What the field says of a page that names no stream and says that more follow. */
-    const INCOMPLETE =
-      'The delivery streams could not be loaded: The emulator named no stream and said that more follow';
+    const INCOMPLETE = "The delivery streams could not be loaded: the emulator's list was incomplete.";
 
     it('an empty page that says more follow → a failed read; both choices kept, unverified until "Retry" reads it', async () => {
       await chooseBoth();
