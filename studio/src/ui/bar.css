@@ -194,4 +194,18 @@
       outline-offset: -2px;
     }
   }
+
+  /* Below 390 the tabs need the wordmark's room (issue 884): the bar shows the tile alone, so Home, Connections and
+     AWS are whole beside the globe at 320 in every language (Polish needs 194px of the 212px left). The whole text is
+     clipped as "Studio" is above, so the link's accessible name stays "EmuForge Studio". */
+  @media (max-width: 389px) {
+    .st-wordmark-text {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
 }
