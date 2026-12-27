@@ -31,7 +31,7 @@ import {
 
 import { createAwsClient } from '../../../../../lib/aws/client-factory';
 import { RequestError, sendRequest } from '../../../../../lib/aws/request';
-import { endpointName, redrivePolicyOf, topicName } from './format';
+import { endpointName, FIFO_SUFFIX, redrivePolicyOf, topicName } from './format';
 import { permissionStatementId, policySids, queuePolicyWithStatement, readPolicy, type PolicyReading } from './policy';
 
 // The calls of SNS's screens (issue 536, design tasks 1 to 6), through the engine, mapped to plain typed results: the
@@ -389,6 +389,17 @@ export interface Subscription {
   endpoint: string;
   /** The subscription waits for a confirmation, so it has no ARN. */
   pending: boolean;
+}
+
+/**
+ * Whether the subscription takes FIFO dead-letter queues: an SQS subscription takes queues of its own endpoint queue's
+ * kind, any other one queues of the topic's.
+ */
+export function usesFifoDeadLetterQueue(
+  subscription: Pick<Subscription, 'protocol' | 'endpoint'>,
+  topicFifo: boolean,
+): boolean {
+  return subscription.protocol === 'sqs' ? subscription.endpoint.endsWith(FIFO_SUFFIX) : topicFifo;
 }
 
 /** One page of a topic's subscriptions, in the emulator's order, and its token when more follow. */
