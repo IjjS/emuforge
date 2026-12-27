@@ -643,9 +643,15 @@ describe('creating a stream', () => {
       expect(errorOf('Delivery stream name')).toBe(message);
     }
     type('Delivery stream name', 'a'.repeat(64));
+    expect(section('Tags - optional')).toHaveTextContent('Use up to 50 tags. Keys cannot start with aws:.');
     press('Add tag');
     press(CREATE_BUTTON);
     expect(screen.getByRole('textbox', { name: 'Key' })).toHaveFocus();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Key' }), { target: { value: 'env' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Value - optional' }), { target: { value: 'v'.repeat(257) } });
+    press(CREATE_BUTTON);
+    expect(screen.getByRole('textbox', { name: 'Value - optional' })).toHaveFocus();
+    expect(screen.getByText('A value can have up to 256 characters.')).toBeInTheDocument();
     press('Remove tag 1');
     fireEvent.click(screen.getByRole('radio', { name: /^Customer managed key/ }));
     press(CREATE_BUTTON);
