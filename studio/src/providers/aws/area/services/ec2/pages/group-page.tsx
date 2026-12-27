@@ -365,6 +365,7 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
   const [deleting, setDeleting] = useState<GroupTarget>();
   const [selectedRule, setSelectedRule] = useState<string>();
   const [editing, setEditing] = useState<EditableRule>();
+  const [editOutdated, setEditOutdated] = useState(false);
   const edit = useRuleEdit(connection.engineOrigin, id, pageSignal, () => setEditing(undefined));
   const { clearUnsupported } = edit;
   const tagWrites = useResourceTagWrites(connection.engineOrigin, EC2_KEYS.securityGroup(id), pageSignal);
@@ -422,17 +423,13 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
     setEditing(undefined);
   }
 
-  // The rule being edited follows its latest reading, but for one that lacks what an edit needs, or whose fields no
-  // longer mean what was typed in them.
+  // The rule being edited follows its latest reading, but for one that lacks what an edit needs. Once a reading gave it
+  // fields that no longer mean what was typed in them, the edit is outdated and follows nothing, though a later reading
+  // has the first ones again: only a new edit can be saved.
   const latest = editing === undefined ? undefined : rules.items?.find((rule) => rule.id === editing.id);
-  if (
-    editing !== undefined &&
-    latest !== undefined &&
-    latest !== editing &&
-    isEditable(latest) &&
-    sharesFields(editing, latest)
-  ) {
-    setEditing(latest);
+  if (editing !== undefined && latest !== undefined && latest !== editing && !editOutdated) {
+    if (!sharesFields(editing, latest)) setEditOutdated(true);
+    else if (isEditable(latest)) setEditing(latest);
   }
   // Its values are the rule's own only while the group and the rules are read and hold it, whole.
   let editBlock: RuleBlock | undefined;
@@ -441,7 +438,7 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
   else if (group === undefined || rules.items === undefined) editBlock = { kind: 'reading' };
   else if (latest === undefined) editBlock = { kind: 'missing' };
   else if (!isEditable(latest)) editBlock = { kind: 'incomplete' };
-  else if (editing !== undefined && !sharesFields(editing, latest)) editBlock = { kind: 'changed', now: latest };
+  else if (editOutdated) editBlock = { kind: 'changed', now: latest };
 
   // A closed editor gives focus back to the button that opened it. When an outage took that button away, focus goes to
   // the one in its place, or to the page's title while there are no rules to edit.
@@ -545,6 +542,7 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
               editPending={edit.pending}
               onEdit={(rule) => {
                 edit.clearRefusal();
+                setEditOutdated(false);
                 setEditing(rule);
               }}
               editRef={editButton}
@@ -580,6 +578,7 @@ function GroupVisit({ connection, id }: { connection: AreaConnection; id: string
           group={known}
           rule={editing}
           block={editBlock}
+          outdated={editOutdated}
           onRetry={readAgain}
           connection={connection}
           pending={edit.pending}
