@@ -91,6 +91,7 @@ export function SnowflakeFields({ path, start, draft, onChange }: GroupProps<Sno
       </FieldGroup>
       <DeliveryFields
         path={path}
+        destination="Snowflake"
         start={start.delivery}
         draft={draft.delivery}
         onChange={partOf(onChange, 'delivery')}

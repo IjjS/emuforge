@@ -1,6 +1,6 @@
-import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
+import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useState, type ReactNode } from 'react';
@@ -10,11 +10,21 @@ import type { FieldProps } from '../common/controls';
 import { useFields } from '../common/fields-context';
 
 /** Settings under a heading of their own, which also tells their fields from others of the same name. */
-export function FieldGroup({ title, children }: { title: string; children: ReactNode }) {
+export function FieldGroup({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: string;
+  children: ReactNode;
+}) {
   return (
     <div role="group" aria-label={title}>
       <SpaceBetween size="m">
-        <Box variant="h3">{title}</Box>
+        <Header variant="h3" {...optional({ description })}>
+          {title}
+        </Header>
         {children}
       </SpaceBetween>
     </div>
