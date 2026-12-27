@@ -8,7 +8,7 @@ import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useRef, useState } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
-import { actionFailureItem, ReadFailure, readFailureState } from '../../../components/failure-states';
+import { actionFailureItem, readFailureState } from '../../../components/failure-states';
 import { creationDateText } from '../../../components/format-date';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
@@ -17,15 +17,18 @@ import { failureOf, usePageSignal } from '../../../components/use-token-listing'
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
 import { DbRestoreForm } from '../components/db-restore-form';
+import { RdsReadFailure } from '../components/db-snapshot-read-failure';
 import { StatusValue } from '../components/status';
 import { RESTORE_OPERATIONS, type RestoreSettings } from '../db-restore-api';
 import { useDbSnapshot, useRestoreDbSnapshot } from '../db-restore-queries';
+import { acceptedNote } from '../db-snapshot-accepted';
 import type { DbSnapshot } from '../db-snapshot-api';
 import {
   DB_SNAPSHOTS_PATH,
   DB_SNAPSHOTS_TITLE,
   engineText,
   instanceHref,
+  INSTANCES_PATH,
   NONE,
   RESTORE_DB_SNAPSHOT_TITLE,
 } from '../format';
@@ -118,7 +121,24 @@ export function DbRestorePage({ connection, params }: ScreenPageProps) {
     try {
       const restoredId = await restore({ identifier, snapshotId: id, ...settings }, signal);
       if (signal.aborted) return;
-      flash.handOver(instanceHref(restoredId), [{ type: 'success', content: `Restore requested for ${restoredId}.` }]);
+      const note = acceptedNote(RESTORE_OPERATIONS.restore);
+      if (restoredId === undefined) {
+        // Accepted, but nothing says what the new DB instance is called: the list shows what the emulator holds.
+        flash.handOver(
+          INSTANCES_PATH,
+          [
+            { type: 'success', content: `Restore requested from DB snapshot ${id}.` },
+            { type: 'info', content: 'The emulator did not return the identifier of the new DB instance.' },
+          ],
+          note,
+        );
+      } else {
+        flash.handOver(
+          instanceHref(restoredId),
+          [{ type: 'success', content: `Restore requested for ${restoredId}.` }],
+          note,
+        );
+      }
     } catch (error) {
       if (signal.aborted) return;
       const refused = failureOf(error, RESTORE_OPERATIONS.restore);
@@ -138,7 +158,11 @@ export function DbRestorePage({ connection, params }: ScreenPageProps) {
   } else if (readFailure !== undefined) {
     content = (
       <Container>
-        <ReadFailure state={readFailureState(readFailure, connection, 'DB snapshot')} onRetry={refresh} />
+        <RdsReadFailure
+          failure={readFailure}
+          state={readFailureState(readFailure, connection, 'DB snapshot')}
+          onRetry={refresh}
+        />
       </Container>
     );
   } else if (snapshot === undefined) {

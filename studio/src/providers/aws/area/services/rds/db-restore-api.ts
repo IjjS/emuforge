@@ -62,8 +62,15 @@ export interface DbRestore extends RestoreSettings {
   snapshotId: string;
 }
 
-/** Restores the DB snapshot to a new DB instance; answers the identifier the emulator gave the instance. */
-export async function restoreDbSnapshot(endpoint: string, values: DbRestore, signal: AbortSignal): Promise<string> {
+/**
+ * Restores the DB snapshot to a new DB instance; answers the identifier the emulator gave the instance, `undefined`
+ * when its answer names none.
+ */
+export async function restoreDbSnapshot(
+  endpoint: string,
+  values: DbRestore,
+  signal: AbortSignal,
+): Promise<string | undefined> {
   const { securityGroupIds = [], tags = [] } = values;
   const output = await sendRds(
     endpoint,
@@ -96,7 +103,7 @@ export async function restoreDbSnapshot(endpoint: string, values: DbRestore, sig
       ),
     signal,
   );
-  return text(output.DBInstance?.DBInstanceIdentifier) ?? values.identifier;
+  return text(output.DBInstance?.DBInstanceIdentifier);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

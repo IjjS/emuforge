@@ -240,12 +240,12 @@ export function useFollowedChoices<T>(
 /** Restores a DB snapshot; what lists or shows the new DB instance is read again once the restore is accepted. */
 export function useRestoreDbSnapshot(
   endpoint: string | undefined,
-): (values: DbRestore, signal: AbortSignal) => Promise<string> {
+): (values: DbRestore, signal: AbortSignal) => Promise<string | undefined> {
   const client = useQueryClient();
   return useCallback(
     async (values: DbRestore, signal: AbortSignal) => {
       const id = await restoreDbSnapshot(endpoint ?? noEndpoint(), values, signal);
-      for (const queryKey of [RDS_KEYS.instances(), RDS_KEYS.instance(id)]) {
+      for (const queryKey of [RDS_KEYS.instances(), ...(id === undefined ? [] : [RDS_KEYS.instance(id)])]) {
         // A read that started before the answer may not hold the new instance.
         await client.cancelQueries({ queryKey });
         void client.invalidateQueries({ queryKey });

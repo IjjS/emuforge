@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AreaConnection } from '../../components/emulator-line';
 import { creationDateText } from '../../components/format-date';
 import AwsArea from '../../index';
+import { useInstanceListing } from './queries';
 
 // "Restore DB snapshot" of issue 579 inside the area's layout. The test plays the engine behind the page's `fetch`, for
 // RDS, EC2 and KMS alike, so each case reads the whole request the form sends.
@@ -23,6 +24,7 @@ const NOT_STARTED: AreaConnection = {
   result: { kind: 'emulator-unreachable', checkedAt: 0, emulator: EMULATOR, reason: 'not_started', message: '' },
 };
 const SNAPSHOTS = '/aws/rds/db-snapshots';
+const INSTANCES = '/aws/rds/instances';
 const RESTORE = 'RestoreDBInstanceFromDBSnapshot';
 const TITLE = 'Restore DB snapshot';
 const ID = 'DB instance identifier';
@@ -326,10 +328,18 @@ function AreaWithStudioProps() {
   );
 }
 
-function open(path: string) {
+/** The DB instance list, read beside the routed page. */
+function OtherInstances() {
+  const { items, failure } = useInstanceListing(ENGINE);
+  const shown = items?.map(({ id, status }) => `${id} ${status}`).join(', ');
+  return <output aria-label="Other instances">{failure === undefined ? shown : 'failed'}</output>;
+}
+
+function open(path: string, otherInstances = false) {
   const router = createMemoryRouter([{ path: '/aws/*', element: <AreaWithStudioProps /> }], { initialEntries: [path] });
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      {otherInstances && <OtherInstances />}
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
@@ -337,21 +347,60 @@ function open(path: string) {
 }
 
 /** Opens the restore of `id` and waits until its parents are read, so every field has settled. */
-async function openForm(id = 'Nightly') {
-  const router = open(restorePath(id));
+async function openForm(id = 'Nightly', otherInstances = false) {
+  const router = open(restorePath(id), otherInstances);
   await screen.findByRole('textbox', { name: ID });
-  await waitFor(() => expect(screen.queryAllByText(/^Checking /)).toEqual([]));
+  await expectChecked();
   return router;
 }
 
 const PAGE = createWrapper(document.body);
 const text = (element: Element | null | undefined) => (element?.textContent ?? '').replace(/\s+/g, ' ').trim();
 
-function field(label: string): HTMLElement {
+const statuses = () => PAGE.findAllStatusIndicators().map((status) => text(status.getElement()));
+const expectChecked = () =>
+  waitFor(() => expect(statuses().filter((status) => status.startsWith('Checking '))).toEqual([]));
+
+function formField(label: string) {
   const found = PAGE.findAllFormFields().find((each) => text(each.findLabel()?.getElement()) === label);
   if (found === undefined) throw new Error(`Missing field ${label}.`);
-  return found.getElement();
+  return found;
 }
+
+const field = (label: string): HTMLElement => formField(label).getElement();
+// A field's error, warning and constraint are found by a `:scope` selector, which jsdom answers by touching the tree: inside
+// a `waitFor`, which looks again after each change, a miss never ends. Each is read once what it follows has settled.
+const errorOf = (label: string) => text(formField(label).findError()?.getElement());
+const warningOf = (label: string) => text(formField(label).findWarning()?.getElement());
+const descriptionOf = (label: string) => text(formField(label).findDescription()?.getElement());
+/** Why the field is held back, when its parent's read gave nothing for it. */
+const reasonOf = (label: string) => text(formField(label).findConstraint()?.getElement());
+/** The field's control, with the status of the read it waits for. */
+const controlOf = (label: string) => formField(label).findControl()?.getElement() as HTMLElement;
+
+const tagKeyErrorOf = (row: number) =>
+  text(PAGE.findAttributeEditor()?.findRow(row)?.findField(1)?.findError()?.getElement());
+
+/** What the page shows in the place of the form. */
+const placeholder = () => PAGE.findContainer()?.findContent().getElement() as HTMLElement;
+
+async function expectPlaceholder(...words: string[]) {
+  await waitFor(() => {
+    for (const word of words) expect(placeholder()).toHaveTextContent(word);
+  });
+}
+
+const retry = () => within(placeholder()).getByRole('button', { name: 'Retry' });
+
+/** The header of the restore page. */
+function pageHeader() {
+  const found = PAGE.findAllHeaders().find((each) => text(each.findHeadingText().getElement()) === TITLE);
+  if (found === undefined) throw new Error('The page has no header.');
+  return found;
+}
+
+/** The failure of a refused restore, inside the form. */
+const refusal = () => PAGE.findForm()?.findContent()?.findAlert();
 
 const isMultiple = (label: string) => label === SECURITY;
 
@@ -449,8 +498,8 @@ function addTag(index: number, key: string, value: string) {
   change(/^Value/, value);
 }
 
-const flashes = () =>
-  (PAGE.findFlashbar()?.findItemsByType('success') ?? []).map((item) => text(item.findContent()?.getElement()));
+const flashes = (type: 'success' | 'info' = 'success') =>
+  (PAGE.findFlashbar()?.findItemsByType(type) ?? []).map((item) => text(item.findContent()?.getElement()));
 
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -479,9 +528,7 @@ describe('the DB snapshot to restore', () => {
         ['Created', creationDateText(new Date(CREATED))],
       ],
     );
-    expect(screen.getByText(/^Create a new DB instance from/)).toHaveTextContent(
-      `Create a new DB instance from ${id}.`,
-    );
+    expect(text(pageHeader().findDescription()?.getElement())).toBe(`Create a new DB instance from ${id}.`);
   });
 
   it('is asked for by the list until a row is selected', async () => {
@@ -497,21 +544,21 @@ describe('the DB snapshot to restore', () => {
   ])('blocks the restore when it %s', async (_, answer) => {
     handlers.set('DescribeDBSnapshots', answer);
     const router = open(restorePath('Nightly'));
-    expect(await screen.findByText('DB snapshot not found')).toBeInTheDocument();
+    await expectPlaceholder('DB snapshot not found');
     expect(screen.queryByRole('textbox', { name: ID })).toBeNull();
     expect(screen.queryByRole('button', { name: TITLE })).toBeNull();
-    fireEvent.click(screen.getByRole('link', { name: 'View DB snapshots' }));
+    fireEvent.click(within(placeholder()).getByRole('link', { name: 'View DB snapshots' }));
     await waitFor(() => expect(router.state.location.pathname).toBe(SNAPSHOTS));
   });
 
   it('needs a new identifier, and untouched settings send the two identities alone', async () => {
     await openForm();
     submit();
-    expect(await screen.findByText(`Enter a value for ${ID}.`)).toBeInTheDocument();
+    expect(errorOf(ID)).toBe(`Enter a value for ${ID}.`);
     expect(screen.getByRole('textbox', { name: ID })).toHaveFocus();
     name('two--hyphens');
     submit();
-    expect(await screen.findByText('An identifier cannot have two hyphens in a row.')).toBeInTheDocument();
+    expect(errorOf(ID)).toBe('An identifier cannot have two hyphens in a row.');
     expect(inputsOf(RESTORE)).toEqual([]);
     expect(await restored()).toEqual({});
   });
@@ -582,7 +629,7 @@ describe('held choices', () => {
       expect(trigger(label)).toHaveTextContent('second');
       await loadMore(label);
       await waitFor(() => expect(trigger(label)).toHaveTextContent(UNSET));
-      expect(field(label)).toHaveTextContent("second is no longer in the emulator's list.");
+      expect(warningOf(label)).toBe("second is no longer in the emulator's list.");
       await closeList(label);
       expect(await restored()).toEqual({});
     },
@@ -673,9 +720,9 @@ describe('missing or failed parents', () => {
       [NETWORK, 'network types'],
     ] as const) {
       expect(isLocked(label)).toBe(true);
-      expect(field(label)).toHaveTextContent(`No ${things} returned for DB snapshot Nightly.`);
+      expect(reasonOf(label)).toBe(`No ${things} returned for DB snapshot Nightly.`);
     }
-    expect(field(MULTI_AZ)).toHaveTextContent('No Multi-AZ options returned for DB snapshot Nightly.');
+    expect(reasonOf(MULTI_AZ)).toBe('No Multi-AZ options returned for DB snapshot Nightly.');
     expect(isLocked(SUBNET_GROUP)).toBe(false);
     expect(isLocked(SECURITY)).toBe(false);
     expect(inputsOf('DescribeDBEngineVersions')).toEqual([]);
@@ -688,7 +735,7 @@ describe('missing or failed parents', () => {
     await openForm();
     for (const [label, things] of versionFields) {
       expect(isLocked(label)).toBe(true);
-      expect(field(label)).toHaveTextContent(`No ${things} returned for postgres 18.4.`);
+      expect(reasonOf(label)).toBe(`No ${things} returned for postgres 18.4.`);
     }
     expect(await restored()).toEqual({});
   });
@@ -698,14 +745,14 @@ describe('missing or failed parents', () => {
     handlers.set('DescribeDBEngineVersions', () => first.answer);
     open(restorePath('Nightly'));
     await screen.findByRole('textbox', { name: ID });
-    await waitFor(() => expect(field(PARAMETERS)).toHaveTextContent('Checking engine version details'));
+    await waitFor(() => expect(controlOf(PARAMETERS)).toHaveTextContent('Checking engine version details'));
     expect(isLocked(PARAMETERS)).toBe(true);
     await act(async () => first.give(refused('InternalFailure', 'broke')));
-    await waitFor(() => expect(field(PARAMETERS)).toHaveTextContent('InternalFailure: broke'));
+    await waitFor(() => expect(controlOf(PARAMETERS)).toHaveTextContent('InternalFailure: broke'));
     handlers.set('DescribeDBEngineVersions', () => refused('NotImplemented', '', 501));
-    fireEvent.click(within(field(PARAMETERS)).getByRole('button', { name: 'Retry' }));
+    fireEvent.click(within(controlOf(PARAMETERS)).getByRole('button', { name: 'Retry' }));
     await waitFor(() =>
-      expect(field(OPTIONS)).toHaveTextContent(
+      expect(controlOf(OPTIONS)).toHaveTextContent(
         'The emulator answered 501 Not Implemented for DescribeDBEngineVersions.',
       ),
     );
@@ -718,11 +765,11 @@ describe('missing or failed parents', () => {
     handlers.set('DescribeDBSubnetGroups', () => subnetGroupsXml([{ name: 'bare' }, APP_GROUP]));
     await openForm();
     expect(isLocked(SECURITY)).toBe(true);
-    expect(field(SECURITY)).toHaveTextContent('No security groups returned for the default VPC.');
+    expect(reasonOf(SECURITY)).toBe('No security groups returned for the default VPC.');
     await choose(SUBNET_GROUP, 'bare');
-    expect(field(SECURITY)).toHaveTextContent('No security groups returned for bare.');
-    expect(field(ZONE)).toHaveTextContent('No Availability Zones returned for postgres 18.4 in bare.');
-    expect(field(NETWORK)).toHaveTextContent('No network types returned for postgres 18.4 in bare.');
+    expect(reasonOf(SECURITY)).toBe('No security groups returned for bare.');
+    expect(reasonOf(ZONE)).toBe('No Availability Zones returned for postgres 18.4 in bare.');
+    expect(reasonOf(NETWORK)).toBe('No network types returned for postgres 18.4 in bare.');
     for (const label of [SECURITY, ZONE, NETWORK]) expect(isLocked(label)).toBe(true);
     expect(isLocked(PARAMETERS)).toBe(false);
     expect(await restored()).toEqual({ DBSubnetGroupName: 'bare' });
@@ -803,7 +850,7 @@ describe('placement', () => {
     handlers.set('DescribeVpcs', () => vpcs.answer);
     open(restorePath('Nightly'));
     await screen.findByRole('textbox', { name: ID });
-    expect(field(SECURITY)).toHaveTextContent('Checking default VPC');
+    expect(controlOf(SECURITY)).toHaveTextContent('Checking default VPC');
     await choose(SUBNET_GROUP, 'app-net');
     await choose(SECURITY, 'vpc-app web');
     await unset(SUBNET_GROUP);
@@ -841,13 +888,14 @@ describe('Multi-AZ', () => {
       { Engine: 'postgres', EngineVersion: '18.4', MaxRecords: '100' },
       { Engine: 'postgres', EngineVersion: '18.4', MaxRecords: '100', Marker: 'page-2' },
     ]);
-    expect(field(MULTI_AZ)).toHaveTextContent('Checking DB instance options');
-    expect(field(MULTI_AZ)).not.toHaveTextContent(NEGATIVE);
+    expect(controlOf(MULTI_AZ)).toHaveTextContent('Checking DB instance options');
+    expect(reasonOf(MULTI_AZ)).toBe('');
     await openList(MULTI_AZ);
     expect(onOption()).toBe('held');
     await closeList(MULTI_AZ);
     await act(async () => second.give(optionsXml([{ multiAz: false }])));
-    await waitFor(() => expect(field(MULTI_AZ)).toHaveTextContent(NEGATIVE));
+    await expectChecked();
+    expect(reasonOf(MULTI_AZ)).toBe(NEGATIVE);
     await openList(MULTI_AZ);
     expect(onOption()).toBe('held');
     await choose(MULTI_AZ, 'Off');
@@ -859,16 +907,16 @@ describe('Multi-AZ', () => {
       Marker === undefined ? optionsXml([{}], 'page-2') : refused('InternalFailure', 'broke'),
     );
     await openForm();
-    expect(field(MULTI_AZ)).toHaveTextContent('InternalFailure: broke');
-    expect(field(MULTI_AZ)).not.toHaveTextContent(NEGATIVE);
+    expect(controlOf(MULTI_AZ)).toHaveTextContent('InternalFailure: broke');
+    expect(reasonOf(MULTI_AZ)).toBe('');
     await openList(MULTI_AZ);
     expect(onOption()).toBe('held');
     await closeList(MULTI_AZ);
     handlers.set('DescribeOrderableDBInstanceOptions', ({ Marker }) =>
       Marker === undefined ? optionsXml([{ multiAz: false }], 'page-2') : optionsXml([{}]),
     );
-    fireEvent.click(within(field(MULTI_AZ)).getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(screen.queryAllByText(/^Checking /)).toEqual([]));
+    fireEvent.click(within(controlOf(MULTI_AZ)).getByRole('button', { name: 'Retry' }));
+    await expectChecked();
     await openList(MULTI_AZ);
     expect(onOption()).toBe('offered');
   });
@@ -881,7 +929,7 @@ describe('Multi-AZ', () => {
     await choose(MULTI_AZ, 'On');
     expect(isLocked(ZONE)).toBe(true);
     expect(trigger(ZONE)).toHaveTextContent(UNSET);
-    expect(field(ZONE)).toHaveTextContent('Leave the Availability Zone unset for Multi-AZ.');
+    expect(reasonOf(ZONE)).toBe('Leave the Availability Zone unset for Multi-AZ.');
     expect(await restored()).toEqual({ MultiAZ: 'true' });
   });
 });
@@ -978,28 +1026,26 @@ describe('access and protection', () => {
       await choose(`${setting} - optional`, 'On');
       await unset(`${setting} - optional`);
     }
-    expect(field('Deletion protection - optional')).toHaveTextContent(
+    expect(descriptionOf('Deletion protection - optional')).toBe(
       'Deletion protection can prevent deletion of the restored instance.',
     );
-    expect(
-      screen.getByText("Leave tags empty to keep the snapshot's tags. Adding tags replaces that set."),
-    ).toBeInTheDocument();
+    expect(PAGE.findForm()?.findContent()?.getElement()).toHaveTextContent(
+      "Leave tags empty to keep the snapshot's tags. Adding tags replaces that set.",
+    );
     expect(await restored()).toEqual({});
   });
 
   it('the locked key says in its description what frees it', async () => {
     await openForm();
     expect(isLocked(KEY)).toBe(true);
-    expect(
-      within(field(KEY)).getByText(/^A key can be chosen only while Manage master user password is On\./),
-    ).toBeInTheDocument();
+    expect(descriptionOf(KEY)).toMatch(/^A key can be chosen only while Manage master user password is On\./);
   });
 
   it('a managed password frees an enabled key, sent by ARN, and leaving On clears it', async () => {
     await openForm();
     expect(isLocked(KEY)).toBe(true);
     expect(trigger(KEY)).toHaveTextContent('Choose On for Manage master user password first');
-    expect(field(KEY)).toHaveTextContent('Leave the key unset to let the emulator choose it.');
+    expect(descriptionOf(KEY)).toContain('Leave the key unset to let the emulator choose it.');
     await choose(PASSWORD, 'On');
     await openList(KEY);
     await waitFor(() => expect(listed(KEY)).toEqual([['alias/app', 'Enabled · alias/app']]));
@@ -1061,11 +1107,11 @@ describe('the restore', () => {
     addTag(1, '', 'orphan');
     name('copy');
     submit();
-    expect(await screen.findByText('Enter a key.')).toBeInTheDocument();
+    expect(tagKeyErrorOf(2)).toBe('Enter a key.');
     const second = () => screen.getAllByRole('textbox', { name: /^Key/ })[1] as HTMLElement;
     expect(second()).toHaveFocus();
     fireEvent.change(second(), { target: { value: 'team' } });
-    expect(await screen.findByText('This key is already used.')).toBeInTheDocument();
+    expect(tagKeyErrorOf(2)).toBe('This key is already used.');
     submit();
     expect(inputsOf(RESTORE)).toEqual([]);
     fireEvent.change(second(), { target: { value: 'Alpha' } });
@@ -1082,17 +1128,17 @@ describe('the restore', () => {
     ['an existing target', refused('DBInstanceAlreadyExists', 'DB instance already exists')],
     ['a vanished snapshot', refused('DBSnapshotNotFound', 'DBSnapshot Nightly not found.', 404)],
     ['a refused key', refused('InternalFailure', 'invalid KMS key', 500)],
-  ])('%s keeps its reason and every selection', async (_, refusal) => {
+  ])('%s keeps its reason and every selection', async (_, answer) => {
     const accept = handlers.get(RESTORE) as Handler;
-    handlers.set(RESTORE, () => refusal);
+    handlers.set(RESTORE, () => answer);
     const router = await openForm();
     await configure();
     name('copy');
     submit();
-    expect(await screen.findByText(new RegExp(refusal.message))).toHaveTextContent(
-      `${refusal.code}: ${refusal.message}`,
+    await waitFor(() =>
+      expect(text(refusal()?.findContent().getElement())).toContain(`${answer.code}: ${answer.message}`),
     );
-    expect(screen.getByText('Restore DB snapshot Nightly failed')).toBeInTheDocument();
+    expect(text(refusal()?.findHeader()?.getElement())).toBe('Restore DB snapshot Nightly failed');
     expect(router.state.location.pathname).toBe(restorePath('Nightly'));
     expect(flashes()).toEqual([]);
 
@@ -1111,21 +1157,130 @@ describe('the restore', () => {
     await restored('App-Copy');
     await waitFor(() => expect(router.state.location.pathname).toBe('/aws/rds/instances/instance/app-copy'));
     await waitFor(() => expect(flashes()).toEqual(['Restore requested for app-copy.']));
-    expect((await screen.findAllByText('creating')).length).toBeGreaterThan(0);
+    await waitFor(() => expect(statuses()).toContain('creating'));
     expect(inputsOf('DescribeDBInstances')[0]).toEqual({ DBInstanceIdentifier: 'app-copy' });
   });
 
-  it('keeps the requested result when the instance and then the list cannot be read', async () => {
-    const accept = handlers.get(RESTORE) as Handler;
-    handlers.set(RESTORE, async (input) => {
-      const answer = await accept(input);
+  describe('whose instance and list are then read apart', () => {
+    const DETAIL = `${INSTANCES}/instance/copy`;
+    const GUIDANCE = `${RESTORE} succeeded. Could not refresh DB instance.`;
+    const BROKEN = refused('InternalFailure', 'broke');
+    const instances = (status: string) =>
+      `<DBInstances><DBInstance><DBInstanceIdentifier>copy</DBInstanceIdentifier><DBInstanceStatus>${status}</DBInstanceStatus><Engine>postgres</Engine></DBInstance></DBInstances>`;
+    const others = () => screen.getByLabelText('Other instances').textContent;
+    const content = () => PAGE.findContentLayout()?.findContent().getElement();
+    const answerReads = (detail: Handler, inventory: Handler) =>
+      handlers.set('DescribeDBInstances', (input) =>
+        input['DBInstanceIdentifier'] === undefined ? inventory(input) : detail(input),
+      );
+
+    /** Restores with the list shown beside the page, and holds both reads that follow the acceptance. */
+    async function restoreAndHold() {
+      const detail = later();
+      const inventory = later();
+      handlers.set('DescribeDBInstances', () => '<DBInstances/>');
+      handlers.set(RESTORE, () => {
+        answerReads(
+          () => detail.answer,
+          () => inventory.answer,
+        );
+        return '<DBInstance><DBInstanceIdentifier>copy</DBInstanceIdentifier></DBInstance>';
+      });
+      const router = await openForm('Nightly', true);
+      const before = inputsOf('DescribeDBInstances').length;
+      await restored();
+      await waitFor(() => expect(router.state.location.pathname).toBe(DETAIL));
+      await waitFor(() => expect(inputsOf('DescribeDBInstances')).toHaveLength(before + 2));
+      expect(
+        inputsOf('DescribeDBInstances')
+          .slice(before)
+          .map(({ DBInstanceIdentifier }) => DBInstanceIdentifier)
+          .sort(),
+      ).toEqual(['copy', undefined]);
+      expect(flashes()).toEqual(['Restore requested for copy.']);
+      expect(statuses()).toContain('Loading DB instance');
+      return { detail, inventory };
+    }
+
+    async function expectDetailFailure() {
+      await waitFor(() => expect(content()).toHaveTextContent('InternalFailure: broke'));
+      expect(content()).toHaveTextContent(GUIDANCE);
+      expect(flashes()).toEqual(['Restore requested for copy.']);
+    }
+
+    async function retryDetail() {
+      answerReads(
+        () => instances('creating'),
+        () => instances('creating'),
+      );
+      fireEvent.click(within(content() as HTMLElement).getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(statuses()).toContain('creating'));
+      expect(content()).not.toHaveTextContent(GUIDANCE);
+      expect(flashes()).toEqual(['Restore requested for copy.']);
+    }
+
+    it('keeps its result when the instance fails before the list answers', async () => {
+      const { detail, inventory } = await restoreAndHold();
+      await act(async () => detail.give(BROKEN));
+      await expectDetailFailure();
+      expect(others()).not.toContain('copy');
+      await act(async () => inventory.give(instances('creating')));
+      await waitFor(() => expect(others()).toBe('copy creating'));
+      await expectDetailFailure();
+      await retryDetail();
+    });
+
+    it('keeps its result when the list fails before the instance does', async () => {
+      const { detail, inventory } = await restoreAndHold();
+      await act(async () => inventory.give(BROKEN));
+      await waitFor(() => expect(others()).toBe('failed'));
+      expect(statuses()).toContain('Loading DB instance');
+      expect(flashes()).toEqual(['Restore requested for copy.']);
+      await act(async () => detail.give(BROKEN));
+      await expectDetailFailure();
+      await retryDetail();
+    });
+
+    it('shows the instance while the list is still being read', async () => {
+      const { detail, inventory } = await restoreAndHold();
+      await act(async () => detail.give(instances('available')));
+      await waitFor(() => expect(statuses()).toContain('available'));
+      expect(content()).not.toHaveTextContent(GUIDANCE);
+      expect(others()).not.toContain('copy');
+      await act(async () => inventory.give(BROKEN));
+      await waitFor(() => expect(others()).toBe('failed'));
+      expect(statuses()).toContain('available');
+      expect(flashes()).toEqual(['Restore requested for copy.']);
+    });
+  });
+
+  it.each([
+    ['no DB instance', ''],
+    ['a DB instance without an identifier', '<DBInstance><DBInstanceStatus>creating</DBInstanceStatus></DBInstance>'],
+  ])('answered with %s says it was accepted and leads to the list, never to the entered name', async (_, answer) => {
+    handlers.set(RESTORE, () => {
       handlers.set('DescribeDBInstances', () => refused('InternalFailure', 'broke'));
       return answer;
     });
-    await openForm();
-    await restored();
-    expect((await screen.findAllByText('The DB instance could not be read')).length).toBeGreaterThan(0);
-    expect(flashes()).toEqual(['Restore requested for copy.']);
+    const router = await openForm();
+    await restored('Entered');
+    await waitFor(() => expect(router.state.location.pathname).toBe(INSTANCES));
+    await waitFor(() => expect(flashes()).toEqual(['Restore requested from DB snapshot Nightly.']));
+    expect(flashes('info')).toEqual(['The emulator did not return the identifier of the new DB instance.']);
+    const slot = () => PAGE.findTable()?.findEmptySlot()?.getElement() as HTMLElement;
+    await waitFor(() => expect(slot()).toHaveTextContent('InternalFailure: broke'));
+    expect(slot()).toHaveTextContent(`${RESTORE} succeeded. Could not refresh DB instances.`);
+
+    handlers.set(
+      'DescribeDBInstances',
+      () =>
+        '<DBInstances><DBInstance><DBInstanceIdentifier>as-held</DBInstanceIdentifier><DBInstanceStatus>available</DBInstanceStatus></DBInstance></DBInstances>',
+    );
+    fireEvent.click(within(slot()).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(text(PAGE.findTable()?.findBodyCell(1, 2)?.getElement())).toBe('as-held'));
+    expect(flashes()).toEqual(['Restore requested from DB snapshot Nightly.']);
+    // The list alone was read: nothing was asked for by the entered name.
+    expect(inputsOf('DescribeDBInstances').filter((input) => 'DBInstanceIdentifier' in input)).toEqual([]);
   });
 
   it('is sent once while it is in flight and says so only when it is accepted', async () => {
@@ -1136,7 +1291,7 @@ describe('the restore', () => {
     submit();
     await waitFor(() => expect(inputsOf(RESTORE)).toHaveLength(1));
     submit();
-    fireEvent.submit(screen.getByRole('textbox', { name: ID }).closest('form') as HTMLFormElement);
+    fireEvent.keyDown(screen.getByRole('textbox', { name: ID }), { key: 'Enter', keyCode: 13 });
     expect(flashes()).toEqual([]);
     expect(router.state.location.pathname).toBe(restorePath('Nightly'));
     await act(async () => write.give('<DBInstance><DBInstanceIdentifier>copy</DBInstanceIdentifier></DBInstance>'));
@@ -1148,7 +1303,9 @@ describe('the restore', () => {
     handlers.set(RESTORE, () => refused('NotImplemented', '', 501));
     await openForm();
     await restored();
-    expect(await screen.findByText(`The emulator answered 501 Not Implemented for ${RESTORE}.`)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(text(refusal()?.findContent().getElement())).toContain(`501 Not Implemented for ${RESTORE}.`),
+    );
     expect(submitButton()).toHaveAttribute('aria-disabled', 'true');
     submit();
     expect(inputsOf(RESTORE)).toHaveLength(1);
@@ -1161,9 +1318,11 @@ describe('the surface', () => {
     const read = later();
     handlers.set('DescribeDBSnapshots', () => read.answer);
     open(restorePath(AUTOMATED));
-    expect(await screen.findByText('These DB snapshots are in your local emulator')).toBeInTheDocument();
-    expect(screen.getByText('Loading DB snapshot')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1, name: TITLE })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(text(PAGE.findAlert()?.findHeader()?.getElement())).toBe('These DB snapshots are in your local emulator'),
+    );
+    expect(text(placeholder())).toBe('Loading DB snapshot');
+    expect(pageHeader().findHeadingText().getElement().closest('h1')).not.toBeNull();
     const crumbs = PAGE.findBreadcrumbGroup()?.findBreadcrumbLinks() ?? [];
     expect(crumbs.map((crumb) => text(crumb.getElement())).slice(-3)).toEqual(['RDS', 'DB snapshots', TITLE]);
     expect(crumbs.at(-2)?.getElement()).toHaveAttribute('href', SNAPSHOTS);
@@ -1182,11 +1341,6 @@ describe('the surface', () => {
       ['The emulator did not answer', 'refused to connect'],
     ],
     [
-      'an unsupported read',
-      refused('NotImplemented', '', 501),
-      ['Not implemented by the emulator', '501 Not Implemented for DescribeDBSnapshots'],
-    ],
-    [
       'the service',
       refused('InternalFailure', 'broke'),
       ['The DB snapshot could not be read', 'InternalFailure: broke'],
@@ -1194,11 +1348,29 @@ describe('the surface', () => {
   ])('a read failure of %s has its own words and a retry', async (_, failure, words) => {
     handlers.set('DescribeDBSnapshots', () => failure);
     open(restorePath('Nightly'));
-    const retry = await screen.findByRole('button', { name: 'Retry' });
-    for (const word of words) expect(retry.closest('main') ?? document.body).toHaveTextContent(word);
+    await expectPlaceholder(...words);
+    const reads = inputsOf('DescribeDBSnapshots').length;
+    fireEvent.click(retry());
+    await waitFor(() => expect(inputsOf('DescribeDBSnapshots').length).toBeGreaterThan(reads));
+    await expectPlaceholder(...words);
     hold({ id: 'Nightly' });
-    fireEvent.click(retry);
+    fireEvent.click(retry());
     expect(await screen.findByRole('textbox', { name: ID })).toBeInTheDocument();
+  });
+
+  it('an unsupported read is named, and its retry stays, unavailable', async () => {
+    handlers.set('DescribeDBSnapshots', () => refused('NotImplemented', '', 501));
+    open(restorePath('Nightly'));
+    await expectPlaceholder('Not implemented by the emulator', '501 Not Implemented for DescribeDBSnapshots');
+    const reads = inputsOf('DescribeDBSnapshots').length;
+    const again = createWrapper(placeholder()).findButton();
+    expect(text(again?.findTextRegion()?.getElement())).toBe('Retry');
+    expect(again?.isDisabled()).toBe(true);
+    expect(retry()).toHaveAccessibleDescription('The emulator does not implement DescribeDBSnapshots.');
+    await act(async () => fireEvent.click(retry()));
+    await expectPlaceholder('Not implemented by the emulator');
+    expect(inputsOf('DescribeDBSnapshots')).toHaveLength(reads);
+    expect(screen.queryByRole('textbox', { name: ID })).toBeNull();
   });
 
   it.each([
@@ -1208,8 +1380,8 @@ describe('the surface', () => {
     connection = state;
     handlers.set('DescribeDBSnapshots', () => Promise.reject(new TypeError('Failed to fetch')));
     open(restorePath('Nightly'));
-    await screen.findByRole('button', { name: 'Retry' });
-    expect(document.body).toHaveTextContent(words);
+    await expectPlaceholder(words);
+    expect(createWrapper(placeholder()).findButton()?.isDisabled()).toBe(false);
   });
 });
 
@@ -1234,7 +1406,7 @@ describe('Cancel', () => {
     await edit();
     cancel();
     await waitFor(() => expect(router.state.location.pathname).toBe(SNAPSHOTS));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(PAGE.findModal()).toBeNull();
   });
 
   it('asks before it discards, and sends nothing', async () => {
@@ -1242,13 +1414,18 @@ describe('Cancel', () => {
     await choose(PARAMETERS, 'app-params');
     const dialog = async () => {
       cancel();
-      return within(await screen.findByRole('dialog', { name: 'Discard what you entered?' }));
+      const modal = await waitFor(() => {
+        const found = PAGE.findModal();
+        expect(text(found?.findHeader().getElement())).toBe('Discard what you entered?');
+        return found;
+      });
+      return within(modal?.getElement() as HTMLElement);
     };
     fireEvent.click((await dialog()).getByRole('button', { name: 'Keep editing' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(PAGE.findModal()).toBeNull());
     await dialog();
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape', code: 'Escape', keyCode: 27 });
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(PAGE.findModal()).toBeNull());
     expect(router.state.location.pathname).toBe(restorePath('Nightly'));
     expect(trigger(PARAMETERS)).toHaveTextContent('app-params');
     fireEvent.click((await dialog()).getByRole('button', { name: 'Discard' }));
