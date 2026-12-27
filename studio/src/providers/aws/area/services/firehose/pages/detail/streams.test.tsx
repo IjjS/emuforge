@@ -271,6 +271,17 @@ function shownRows(): string[][] {
     );
 }
 
+/** Wait for the tags `expected`, each a key and a value, in the rows of the tags table. */
+async function tagsShown(expected: [string, string][]) {
+  await waitFor(() => {
+    const tags = table();
+    // The first cell of a row holds its selection control.
+    const cell = (row: number, column: number) =>
+      present(tags.findBodyCell(row, column), 'tag cell').getElement().textContent;
+    expect(tags.findRows().map((_, row) => [cell(row + 1, 2), cell(row + 1, 3)])).toEqual(expected);
+  });
+}
+
 function chooseSource(value: string) {
   const select = createWrapper().findSelect();
   select?.openDropdown();
@@ -1101,28 +1112,51 @@ describe('the states of a stream', () => {
     expect(screen.getByRole('region', { name: 'Tags' })).toBeInTheDocument();
   });
 
+  function expectStream() {
+    expect(screen.getByRole('heading', { level: 2, name: 'Overview' })).toBeVisible();
+    expect(pairsIn(document.body)).toEqual(
+      expect.arrayContaining([
+        ['Delivery stream ARN', 'arn:aws:firehose:us-east-1:000000000000:deliverystream/orders'],
+        ['Version', '1'],
+        ['Destination ID', ID],
+        ['Bucket ARN', BUCKET],
+      ]),
+    );
+  }
+
+  function expectMissing() {
+    const said = 'Delivery stream orders was not found.';
+    expect(screen.getByText((_, element) => element?.role === 'status' && element.textContent === said)).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Overview' })).not.toBeInTheDocument();
+  }
+
   it.each([
-    ['a stream', description('orders'), 200],
-    ['a missing stream', MISSING, 400],
-  ])('shows that %s is being read again until the same answer is back', async (_, answer, status) => {
+    ['a stream', description('orders'), 200, expectStream],
+    ['a missing stream', MISSING, 400, expectMissing],
+  ])('shows that %s is being read again until the same answer is back', async (_, answer, status, expectShown) => {
     open(streamPath('orders'));
     const first = await describeOf('orders');
     expect(refreshing()).toBe(true);
     await first.answer(answer, status);
     await waitFor(() => expect(refreshing()).toBe(false));
-    const shown = document.body.textContent;
+    expectShown();
+    expect(screen.getByLabelText('Action')).toHaveTextContent(/^0$/);
 
     press('Refresh');
     const again = await describeOf('orders', 2);
     await waitFor(() => expect(refreshing()).toBe(true));
+    expectShown();
     expect(screen.queryByText('Loading delivery stream…')).not.toBeInTheDocument();
     press('Refresh');
     expect(requests(DESCRIBE)).toHaveLength(2);
+    expectShown();
 
     await again.answer(answer, status);
     await waitFor(() => expect(refreshing()).toBe(false));
-    // The count beside the actions is the one thing that a single Refresh changes.
-    expect(document.body.textContent).toBe(shown.replace(' 0', ' 1'));
+    expectShown();
+    expect(requests(DESCRIBE)).toHaveLength(2);
+    // The press while the read was pending did not count as another Refresh.
+    expect(screen.getByLabelText('Action')).toHaveTextContent(/^1$/);
     press('Refresh');
     await (await describeOf('orders', 3)).answer(refusal('InternalFailure', 'broken'), 400);
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load delivery stream.');
@@ -1348,7 +1382,7 @@ describe('the page with its own actions and tags', () => {
     await present(requests(DESCRIBE).at(-1), DESCRIBE).answer(description('orders'));
     await waitFor(() => expect(requests(TAGS).some((each) => !each.aborted())).toBe(true));
     await present(requests(TAGS).at(-1), TAGS).answer({ Tags: [{ Key: 'env', Value: 'test' }], HasMoreTags: false });
-    await screen.findByRole('checkbox', { name: 'Select tag env' });
+    await tagsShown([['env', 'test']]);
     return page;
   }
 
@@ -1398,7 +1432,7 @@ describe('the page with its own actions and tags', () => {
     await (await describeOf('orders')).answer(refusal('InternalFailure', 'broken'), 400);
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load delivery stream.');
     await (await request(TAGS)).answer({ Tags: [{ Key: 'env', Value: 'test' }], HasMoreTags: false });
-    expect(await screen.findByRole('checkbox', { name: 'Select tag env' })).toBeInTheDocument();
+    await tagsShown([['env', 'test']]);
     expect(screen.getByRole('button', { name: 'Edit tags' })).toBeEnabled();
   });
 
