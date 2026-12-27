@@ -1037,3 +1037,351 @@ describe('the open list and the page', () => {
     expectPageNotScrolled();
   });
 });
+
+describe('the open list in the part of the page that is seen (issue 891)', () => {
+  // jsdom has no layout: a case states where the field and its list stand, and reads what the page is asked to do.
+  type Edges = [top: number, bottom: number];
+  const WINDOW = 800;
+  let places: Partial<Record<'trigger' | 'filter' | 'list', Edges>>;
+  let movesOfPage: () => (number | undefined)[];
+
+  function placeOf(element: Element): Edges {
+    if (element.matches('button[aria-haspopup][aria-expanded]')) return places.trigger ?? [0, 0];
+    if (element.matches('input[role="combobox"]')) return places.filter ?? [0, 0];
+    if (element.matches('[role="dialog"], [role="listbox"]')) return places.list ?? [0, 0];
+    return [0, 0];
+  }
+
+  beforeEach(() => {
+    places = {};
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(WINDOW);
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const [top, bottom] = placeOf(this);
+      return new DOMRect(0, top, 0, bottom - top);
+    });
+    const moves: (number | undefined)[] = [];
+    vi.spyOn(window, 'scrollBy').mockImplementation((to?: ScrollToOptions | number) => {
+      moves.push(typeof to === 'object' ? to.top : to);
+    });
+    movesOfPage = () => moves;
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const isOpen = () => select().findDropdown().findOpenDropdown() !== null;
+  const press = () => select().openDropdown();
+  const enter = () => select().findTrigger().keydown(13);
+  /** What holds the focus while the list is open: the filter, or the list of a field without one. */
+  const holder = (filtering: ChoiceFiltering) => {
+    const found =
+      filtering === 'none'
+        ? select().findDropdown().findOptionsContainer()?.getElement()
+        : select().findFilteringInput()?.findNativeInput().getElement();
+    if (found === undefined) throw new Error('nothing in the list takes focus');
+    return found;
+  };
+  const pageAt = (top: number) => {
+    vi.spyOn(window, 'scrollY', 'get').mockReturnValue(top);
+    fireEvent.scroll(window);
+  };
+
+  describe('opening', () => {
+    it.each([
+      ['a press', 'sent', press],
+      ['a press', 'none', press],
+      ['the keyboard', 'sent', enter],
+      ['the keyboard', 'none', enter],
+    ] as const)('by %s, filter "%s": each opening is told once, reads afresh and has the focus', async (...given) => {
+      const [, filtering, opens] = given;
+      read.mockResolvedValueOnce({ items: [thing('a')] }).mockResolvedValueOnce({ items: [thing('b')] });
+      const onOpen = vi.fn();
+      open({ filtering, readAgainOnOpen: true, onOpen });
+      opens();
+      await waitFor(() => expectOptions({ a: 'a' }));
+      expect(onOpen).toHaveBeenCalledTimes(1);
+      expect(holder(filtering)).toHaveFocus();
+      select().closeDropdown();
+      opens();
+      await waitFor(() => expectOptions({ b: 'b' }));
+      expect(onOpen).toHaveBeenCalledTimes(2);
+      expect(holder(filtering)).toHaveFocus();
+    });
+
+    it.each([
+      ['a press', press],
+      ['the keyboard', enter],
+    ])('by %s low in the window → the page is moved until the list has its room below the field', async (_, opens) => {
+      read.mockResolvedValue({ items: [thing('a')] });
+      places = { trigger: [740, 780] };
+      open();
+      opens();
+      await waitFor(() => expectOptions({ a: 'a' }));
+      // The field's middle comes to the window's, from where Cloudscape opens the list downward.
+      expect(movesOfPage()).toEqual([360]);
+    });
+
+    it('with the room below the field already there → the page stays', async () => {
+      read.mockResolvedValue({ items: [thing('a')] });
+      places = { trigger: [200, 240] };
+      open();
+      press();
+      await waitFor(() => expectOptions({ a: 'a' }));
+      expect(movesOfPage()).toEqual([]);
+    });
+
+    it('the release of the press that moved the page chooses nothing; the next press on a choice does', async () => {
+      read.mockResolvedValue({ items: [thing('a')] });
+      places = { trigger: [740, 780] };
+      open();
+      press();
+      await waitFor(() => expectOptions({ a: 'a' }));
+      const choice = () => {
+        const found = select().findDropdown().findOptionByValue('a')?.getElement();
+        if (found === undefined) throw new Error('no choice');
+        return found;
+      };
+      fireEvent.mouseUp(choice());
+      expect(chosen).toEqual([]);
+      expect(isOpen()).toBe(true);
+      fireEvent.mouseUp(choice());
+      expect(chosen).toEqual([thing('a')]);
+    });
+
+    it('in a window too short for field and list → the fixed choice still says its description', async () => {
+      vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(256);
+      places = { trigger: [150, 210] };
+      read.mockResolvedValue({ items: [thing('a')] });
+      open({ fixed: 'None', fixedDescription: 'Nothing is sent.' });
+      press();
+      fireEvent.mouseUp(select().findTrigger().getElement());
+      await waitFor(() => expect(dropdownText()).toContain('size 1'));
+      expect(text(select().findDropdown().findOptionByValue('')?.getElement())).toContain('None Nothing is sent.');
+      select().selectOptionByValue('a');
+      press();
+      fireEvent.mouseUp(select().findTrigger().getElement());
+      select().selectOptionByValue('');
+      expect(chosen).toEqual([thing('a'), undefined]);
+    });
+
+    it('a prefix nothing has → it stays typed, and the fixed choice stands with the words and can be chosen', async () => {
+      read.mockImplementation((typed) => Promise.resolve({ items: typed === '' ? [thing('a')] : [] }));
+      open({ byPrefix: true, fixed: 'None', fixedDescription: 'Nothing is sent.' });
+      press();
+      await waitFor(() => expect(select().findDropdown().findOptionByValue('a')).not.toBeNull());
+      select().selectOptionByValue('a');
+      press();
+      select().findFilteringInput()?.setInputValue('zz');
+      await waitFor(() => expect(dropdownText()).toContain('No things have a name that starts with "zz"'));
+      expect(holder('sent')).toHaveValue('zz');
+      const none = select().findDropdown().findOptionByValue('');
+      expect(text(none?.findLabel().getElement())).toBe('None');
+      expect(text(none?.findDescription()?.getElement())).toBe('Nothing is sent.');
+      select().selectOptionByValue('');
+      expect(chosen).toEqual([thing('a'), undefined]);
+      expect(triggerText()).toContain('None');
+    });
+
+    it('the page moved while the first choices are read → their arrival does not pull it back', async () => {
+      let answer: (page: TokenPage<Thing>) => void = () => undefined;
+      read.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      open();
+      press();
+      await waitFor(() => expect(statusText()).toBe('Loading things'));
+      pageAt(300);
+      places = { trigger: [-340, -300], filter: [-300, -270], list: [-300, 0] };
+      act(() => answer({ items: [thing('a')] }));
+      await waitFor(() => expectOptions({ a: 'a' }));
+      expect(movesOfPage()).toEqual([]);
+    });
+  });
+
+  describe('a window of another size', () => {
+    const turn = async () => {
+      vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(390);
+      fireEvent(window, new Event('resize'));
+      // Past the two frames in which the field looks at its list again.
+      await act(async () => {
+        for (let frame = 0; frame < 3; frame += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+    };
+    const openOnChoice = async () => {
+      read.mockResolvedValue({ items: [thing('a'), thing('b')] });
+      open();
+      press();
+      await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+      select().selectOptionByValue('a');
+      press();
+      expect(isOpen()).toBe(true);
+    };
+
+    it('the list still wholly in sight → it stays open, and the keyboard goes on in it', async () => {
+      await openOnChoice();
+      places = { trigger: [60, 100], filter: [104, 134], list: [104, 380] };
+      await turn();
+      expect(isOpen()).toBe(true);
+      expect(holder('sent')).toHaveFocus();
+      expect(triggerText()).toContain('a');
+      const input = select().findFilteringInput()?.findNativeInput();
+      input?.keydown(40);
+      input?.keydown(40);
+      input?.keydown(13);
+      expect(chosen).toEqual([thing('a'), thing('b')]);
+    });
+
+    it('the list no longer wholly in sight → it closes to its field, keeps the choice and opens again', async () => {
+      await openOnChoice();
+      places = { trigger: [60, 100], filter: [104, 134], list: [104, 700] };
+      await turn();
+      expect(isOpen()).toBe(false);
+      expect(select().findTrigger().getElement()).toHaveFocus();
+      expect(triggerText()).toContain('a');
+      enter();
+      await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+      expect(holder('sent')).toHaveFocus();
+      expect(chosen).toEqual([thing('a')]);
+    });
+  });
+
+  describe('a further page', () => {
+    /** Opens the field on one choice and presses "Load more"; the next page waits for the case. */
+    const askForMore = async (filtering: ChoiceFiltering) => {
+      let answer: (page: TokenPage<Thing>) => void = () => undefined;
+      let refuse: (error: Error) => void = () => undefined;
+      read.mockResolvedValueOnce({ items: [thing('a')], next: 'tok-1' }).mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            answer = resolve;
+            refuse = reject;
+          }),
+      );
+      open({ filtering });
+      press();
+      await waitFor(() => expectOptions({ a: 'a' }));
+      const footer = select().findDropdownFooter()?.getElement();
+      if (footer === undefined) throw new Error('no footer');
+      createWrapper(footer).findButton()?.click();
+      await waitFor(() => expect(statusText()).toBe('Loading things'));
+      expect(holder(filtering)).toHaveFocus();
+      const scrollIntoView = vi.fn();
+      holder(filtering).scrollIntoView = scrollIntoView;
+      const end = async (outcome: Outcome) => {
+        act(() => {
+          if (outcome === 'answered') answer({ items: [thing('b')] });
+          else refuse(new RequestError({ kind: 'other', operation: 'ListThings', code: 'Broken' }));
+        });
+        await waitFor(() => expect(screen.getByTestId('reads-in-flight')).toHaveTextContent('0'));
+      };
+      return { end, scrollIntoView };
+    };
+    type Outcome = 'answered' | 'failed';
+    const expectOutcome = (outcome: Outcome) => {
+      expect(shown()).toEqual(outcome === 'answered' ? ['a', 'b'] : ['a']);
+      expect(select().findErrorRecoveryButton() !== null).toBe(outcome === 'failed');
+    };
+    /** The filter, or the list, 40 pixels above the part of the page that is seen. */
+    const COVERED = { filter: [-40, -10] as Edges, list: [-40, 300] as Edges };
+    const CASES = (['answered', 'failed'] as const).flatMap((outcome) =>
+      (['sent', 'none'] as const).map((filtering) => [outcome, filtering] as const),
+    );
+
+    it.each(CASES)('%s, filter "%s", the page left alone → what has the focus is in sight again', async (...given) => {
+      const [outcome, filtering] = given;
+      const { end } = await askForMore(filtering);
+      places = COVERED;
+      await end(outcome);
+      expectOutcome(outcome);
+      expect(movesOfPage()).toEqual([-40]);
+      expect(holder(filtering)).toHaveFocus();
+      if (outcome === 'answered') return;
+
+      places = {};
+      read.mockResolvedValueOnce({ items: [thing('b')] });
+      select().findErrorRecoveryButton()?.click();
+      await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+      expect(holder(filtering)).toHaveFocus();
+    });
+
+    it.each(CASES)('%s, filter "%s", the page scrolled meanwhile → it stays where it is', async (...given) => {
+      const [outcome, filtering] = given;
+      const { end, scrollIntoView } = await askForMore(filtering);
+      pageAt(200);
+      places = COVERED;
+      expect(holder(filtering)).toHaveFocus();
+      await end(outcome);
+      expectOutcome(outcome);
+      expect(movesOfPage()).toEqual([]);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      expect(holder(filtering)).toHaveFocus();
+    });
+
+    it.each(['answered', 'failed'] as const)(
+      '%s, only the options scrolled meanwhile → the filter is brought into sight as without it',
+      async (outcome) => {
+        const { end } = await askForMore('sent');
+        const options = select().findDropdown().findOptionsContainer()?.getElement();
+        if (options === undefined) throw new Error('no options');
+        options.scrollTop = 60;
+        fireEvent.scroll(options);
+        places = COVERED;
+        await end(outcome);
+        expectOutcome(outcome);
+        expect(movesOfPage()).toEqual([-40]);
+        expect(holder('sent')).toHaveFocus();
+      },
+    );
+
+    it.each(['answered', 'failed'] as const)('%s, nothing covered → the page is not moved', async (outcome) => {
+      const { end } = await askForMore('sent');
+      places = { filter: [100, 130], list: [100, 400] };
+      await end(outcome);
+      expectOutcome(outcome);
+      expect(movesOfPage()).toEqual([]);
+    });
+
+    it('scrolled away, failed, then "Retry" → the page asked for from the list is followed again', async () => {
+      const { end, scrollIntoView } = await askForMore('sent');
+      pageAt(200);
+      await end('failed');
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      read.mockResolvedValueOnce({ items: [thing('b')] });
+      select().findErrorRecoveryButton()?.click();
+      places = COVERED;
+      await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+      expect(movesOfPage()).toEqual([-40]);
+    });
+
+    it.each(
+      (['answered', 'failed'] as const).flatMap((outcome) =>
+        (['closed', 'closed and opened again', 'left for another control'] as const).map(
+          (left) => [outcome, left] as const,
+        ),
+      ),
+    )('%s after the list was %s → neither the page nor the focus moves', async (outcome, left) => {
+      const { end, scrollIntoView } = await askForMore('sent');
+      let focused: HTMLElement;
+      if (left === 'left for another control') {
+        render(<button type="button">Elsewhere</button>);
+        focused = screen.getByRole('button', { name: 'Elsewhere' });
+        act(() => focused.focus());
+      } else {
+        select().findFilteringInput()?.findNativeInput().keydown(27);
+        // Awaited so that the field's own observer of the trigger has seen the closing before the next opening.
+        await act(() => Promise.resolve());
+        expect(isOpen()).toBe(false);
+        focused = select().findTrigger().getElement();
+        if (left === 'closed and opened again') {
+          press();
+          focused = holder('sent');
+          await act(() => Promise.resolve());
+        }
+      }
+      expect(focused).toHaveFocus();
+      places = COVERED;
+      await end(outcome);
+      expect(focused).toHaveFocus();
+      expect(movesOfPage()).toEqual([]);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+  });
+});

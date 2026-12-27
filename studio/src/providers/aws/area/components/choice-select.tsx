@@ -5,6 +5,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Ref,
 import { flushSync } from 'react-dom';
 
 import type { RequestFailure } from '../../../../lib/aws/request';
+import { clearOfBars, ignoreRelease, listInSight, makeRoomBelow, releasePageEnd } from './choice-placement';
 import type { AreaConnection } from './emulator-line';
 import { readFailureState } from './failure-states';
 import { identityOption, optionMatches } from './name-identity';
@@ -82,6 +83,8 @@ interface FieldParts<T> {
   options: SelectProps.Option[];
   /** The options as the list shows them: `options`, those that name a group gathered under its heading. */
   shown: SelectProps.Options;
+  /** The window is too short for the field and its open list together, so the list says what it can in fewer lines. */
+  tight: boolean;
   props: Pick<
     SelectProps,
     | 'statusType'
@@ -160,10 +163,25 @@ export function useChoiceField<T>(
   const choices = usePagedChoices(source, opened && lockedBy === undefined, text);
 
   const readsOnOpen = source.readAgainOnOpen === true;
-  // What "Load more" gave the focus to, until the choices it asked for are rendered or the list closes.
-  const awaitingChoices = useRef<HTMLElement>(null);
-  const handleExpansion = useEffectEvent((expanded: boolean) => {
+  // What "Load more" gave the focus to and where the page then stood, until the choices it asked for are rendered or the
+  // list closes.
+  const awaitingChoices = useRef<{ target: HTMLElement; pageAt: number }>(null);
+  const pressed = useRef(false);
+  const [tight, setTight] = useState(false);
+  const handleExpansion = useEffectEvent((expanded: boolean, trigger: HTMLElement) => {
+    const field = fieldRef.current;
     if (!expanded) awaitingChoices.current = null;
+    if (field !== null) {
+      if (expanded) {
+        const room = makeRoomBelow(field, trigger);
+        setTight(room.tight);
+        if (room.moved && pressed.current) ignoreRelease(field);
+      } else {
+        releasePageEnd(field);
+        // The room given to the list may have taken the field, which has the focus again, under the bars.
+        if (trigger === trigger.ownerDocument.activeElement) clearOfBars(field, trigger);
+      }
+    }
     if (readsOnOpen) {
       if (expanded) {
         setOpened(true);
@@ -180,8 +198,9 @@ export function useChoiceField<T>(
   });
 
   useEffect(() => {
-    const trigger = fieldRef.current?.querySelector('button[aria-haspopup][aria-expanded]');
-    if (trigger === undefined || trigger === null) return;
+    const field = fieldRef.current;
+    const trigger = field?.querySelector<HTMLElement>('button[aria-haspopup][aria-expanded]');
+    if (field === null || trigger === undefined || trigger === null) return;
 
     // Cloudscape only requests items when the filtering text changes. Its trigger reports every opening.
     const observer = new MutationObserver((records) => {
@@ -189,11 +208,38 @@ export function useChoiceField<T>(
       for (const [index, record] of records.entries()) {
         const next = index + 1 < records.length ? records[index + 1]?.oldValue : finalValue;
         const expanded = next === 'true';
-        if ((record.oldValue === 'true') !== expanded) handleExpansion(expanded);
+        if ((record.oldValue === 'true') !== expanded) handleExpansion(expanded, trigger);
       }
     });
     observer.observe(trigger, { attributes: true, attributeOldValue: true, attributeFilter: ['aria-expanded'] });
-    return () => observer.disconnect();
+
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    trigger.addEventListener('mousedown', () => (pressed.current = true), { signal, capture: true });
+    window.addEventListener('mouseup', () => (pressed.current = false), { signal });
+
+    // Cloudscape does not fit an open list to a window of another size. One that is no longer wholly in sight closes to
+    // its field, to be opened again with the room there is now. It is looked at once the page has its new layout.
+    let frame = 0;
+    const closeOutOfSight = () => {
+      if (trigger.getAttribute('aria-expanded') !== 'true' || listInSight(field)) return;
+      // Cloudscape closes the list as its field takes the focus.
+      trigger.focus({ preventScroll: true });
+    };
+    const handleResize = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        closeOutOfSight();
+        // The frame's own bars follow the window's width in the render after the resize.
+        frame = requestAnimationFrame(closeOutOfSight);
+      });
+    };
+    window.addEventListener('resize', handleResize, { signal });
+    return () => {
+      observer.disconnect();
+      listeners.abort();
+      cancelAnimationFrame(frame);
+    };
   }, []);
 
   // "Load more" leaves the list while its page is read. Focus moves as it is pressed, never when the page arrives, to
@@ -207,22 +253,32 @@ export function useChoiceField<T>(
       field?.querySelector<HTMLElement>('input[role="combobox"]') ??
       field?.querySelector<HTMLElement>('[role="listbox"]');
     target?.focus({ preventScroll: true });
-    scrollToNearest(target);
-    awaitingChoices.current = target ?? null;
+    if (field !== null && target !== null && target !== undefined) {
+      scrollToNearest(target);
+      clearOfBars(field, target);
+      awaitingChoices.current = { target, pageAt: window.scrollY };
+    }
     choices.loadMore();
   };
   const items = choices.choices ?? [];
 
-  // A list above its field grows upward as the further choices are rendered, which can take the filter under Studio's bar
-  // again. It is brought back once, only while the same opening still has the focus there; the focus itself is not moved.
-  // A failed page adds no choices: its "Retry" is waited for.
-  const rendered = !choices.loading && choices.failure === undefined;
+  // The choices or the failure that end the read change the list's height, which can take the filter under the bars. It is
+  // brought back only while the same opening still has the focus there and the page stands where it stood at the request:
+  // a page scrolled since is left where the developer put it. The focus itself is not moved. After a failure the target is
+  // kept for "Retry".
+  const failed = choices.failure !== undefined;
   useEffect(() => {
-    if (!rendered) return;
-    const target = awaitingChoices.current;
-    awaitingChoices.current = null;
-    if (target !== null && target === target.ownerDocument.activeElement) scrollToNearest(target);
-  }, [rendered, items.length]);
+    if (choices.loading) return;
+    const field = fieldRef.current;
+    const awaited = awaitingChoices.current;
+    if (!failed) awaitingChoices.current = null;
+    if (field === null || awaited === null) return;
+    const { target, pageAt } = awaited;
+    if (target !== target.ownerDocument.activeElement || window.scrollY !== pageAt) return;
+    if (!failed) scrollToNearest(target);
+    clearOfBars(field, target);
+    awaited.pageAt = window.scrollY;
+  }, [choices.loading, failed, items.length]);
 
   const suppliedOptions = [...(fixedOption === undefined ? [] : [fixedOption]), ...items.map(source.optionOf)];
   // The local filter sees the original label so it can find a pasted name without displaying it twice.
@@ -260,6 +316,7 @@ export function useChoiceField<T>(
     items,
     options,
     shown,
+    tight,
     props: {
       statusType,
       loadingText: `Loading ${things}`,
@@ -283,6 +340,7 @@ export function useChoiceField<T>(
         if (!readsOnOpen) setOpened(true);
         if (detail.samePage) {
           // "Retry" asks again for the page that failed, the first or a further one.
+          if (awaitingChoices.current !== null) awaitingChoices.current.pageAt = window.scrollY;
           choices.retry();
         }
         if (filtering === 'sent' && (!readsOnOpen || opened)) {
@@ -297,7 +355,7 @@ export function useChoiceField<T>(
           <>
             {syncText && <LocalFilterText text={filterText} onChange={setText} />}
             {more && (
-              <Box padding={{ vertical: 'xs', horizontal: 's' }}>
+              <Box padding={{ vertical: tight ? 'xxs' : 'xs', horizontal: 's' }}>
                 <Button variant="inline-link" formAction="none" onClick={handleLoadMore}>
                   Load more
                 </Button>
@@ -339,7 +397,7 @@ export function FixedChoiceDescription({ children }: { children: string }) {
 /** A field of one choice of `source`, read a page at a time. */
 export function ChoiceSelect<T>(props: ChoiceSelectProps<T>) {
   const { source, value, onChange, placeholder, invalid, ariaLabel, selectRef, triggerVariant, lockedBy, held } = props;
-  const { fieldRef, fixedOption, items, options, shown: listed, props: parts } = useChoiceField(props);
+  const { fieldRef, fixedOption, items, options, shown: listed, tight, props: parts } = useChoiceField(props);
   const shown = value === undefined ? fixedOption : source.optionOf(value);
   const selected = shown === undefined ? null : identityOption(shown);
   const description = value === undefined && lockedBy === undefined ? fixedOption?.description : undefined;
@@ -358,14 +416,28 @@ export function ChoiceSelect<T>(props: ChoiceSelectProps<T>) {
           ariaLabel: description ? [ariaLabel, fixedOption?.label, description].filter(Boolean).join(' ') : ariaLabel,
           triggerVariant: description ? ('option' as const) : triggerVariant,
         })}
-        renderOption={({ item }) =>
-          item.type === 'trigger' && description ? (
-            <Box variant="span" display="block" padding={{ vertical: 'xxxs', left: 's' }} color="inherit">
-              {item.option.label}
-              <FixedChoiceDescription>{description}</FixedChoiceDescription>
-            </Box>
-          ) : null
-        }
+        renderOption={({ item }) => {
+          if (item.type === 'trigger' && description) {
+            return (
+              <Box variant="span" display="block" padding={{ vertical: 'xxxs', left: 's' }} color="inherit">
+                {item.option.label}
+                <FixedChoiceDescription>{description}</FixedChoiceDescription>
+              </Box>
+            );
+          }
+          // The fixed choice leaves the room to the first choice, or to the words that there is none.
+          if (tight && item.type === 'item' && item.option.value === FIXED && item.option.description !== undefined) {
+            return (
+              <Box variant="span" display="block" padding={{ horizontal: 's' }} color="inherit">
+                {item.option.label}{' '}
+                <Box variant="span" fontSize="body-s" color="text-body-secondary">
+                  {item.option.description}
+                </Box>
+              </Box>
+            );
+          }
+          return null;
+        }}
         dropdownRole="dialog"
         onChange={({ detail }) => {
           const selectedValue = detail.selectedOption.value;
