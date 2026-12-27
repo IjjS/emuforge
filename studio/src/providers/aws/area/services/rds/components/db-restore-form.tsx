@@ -352,7 +352,7 @@ export function DbRestoreForm({
                 <RestoreChoiceField
                   connection={connection}
                   label="Master user secret KMS key"
-                  description="Leave the key unset to let the emulator choose it."
+                  description={`A key can be chosen only while ${MANAGE_PASSWORD} is On. Leave the key unset to let the emulator choose it.`}
                   things="KMS keys"
                   lockedBy={form.managePassword === true ? undefined : `On for ${MANAGE_PASSWORD}`}
                   source={restoreKeyChoices(engineOrigin)}
