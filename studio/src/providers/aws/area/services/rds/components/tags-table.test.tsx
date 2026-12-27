@@ -1,5 +1,5 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { render, screen } from '@testing-library/react';
+import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ResourceTag } from '../resource-tag-api';
@@ -56,7 +56,6 @@ describe('"Tags"', () => {
   });
 
   it('none → "No tags found."', () => {
-    show([]);
-    expect(screen.getByText('No tags found.')).toBeInTheDocument();
+    expect(text(show([]).table?.findEmptySlot()?.getElement())).toBe('No tags found.');
   });
 });

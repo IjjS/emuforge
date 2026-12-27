@@ -1,11 +1,10 @@
 import Box from '@cloudscape-design/components/box';
-import { useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useCallback, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 
 import type { RequestFailure } from '../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../components/emulator-line';
 import {
   actionFailureItem,
-  ReadFailure,
   readFailureState,
   useAnnouncer,
   type ReadFailureState,
@@ -15,9 +14,11 @@ import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import { refreshGuidance } from '../db-snapshot-accepted';
+import { unsupportedReason } from '../db-snapshot-unsupported';
 import { RESOURCE_TAG_OPERATIONS, type ResourceTag } from '../resource-tag-api';
 import { useResourceTagActions, useResourceTags } from '../resource-tag-queries';
 import { TAGGED_WORDS, type SnapshotTags, type TaggedResource } from '../resource-tag-target';
+import { RdsReadFailure } from './db-snapshot-read-failure';
 import { RemoveTagDialog, SaveTagDialog } from './resource-tag-dialogs';
 import { TagsTable } from './tags-table';
 
@@ -41,6 +42,8 @@ interface SectionProps {
   /** The writes the emulator answered 501, whichever resource they were asked for. */
   unsupported: ReadonlySet<TagWrite>;
   onUnsupported: (write: TagWrite) => void;
+  /** Receives what removes the result just shown, for a page that stays while its resource changes. */
+  onResult?: ((retire: () => void) => void) | undefined;
   ref?: Ref<ResourceTagsRef> | undefined;
 }
 
@@ -50,7 +53,7 @@ function tagsFailure(failure: RequestFailure, connection: AreaConnection): ReadF
 }
 
 /** Mounted afresh for each resource, so no read, selection, dialog or result of one reaches another. */
-function TagsSection({ resource, connection, unsupported, onUnsupported, ref }: SectionProps) {
+function TagsSection({ resource, connection, unsupported, onUnsupported, onResult, ref }: SectionProps) {
   const { kind, id, arn } = resource;
   const { engineOrigin } = connection;
   const { value: tags, failure, loading, refresh } = useResourceTags(engineOrigin, resource);
@@ -65,9 +68,20 @@ function TagsSection({ resource, connection, unsupported, onUnsupported, ref }: 
   /** The write accepted since the tags were last read, and what they were. */
   const [accepted, setAccepted] = useState<{ operation: string; before: readonly ResourceTag[] | undefined }>();
   const inFlight = useRef(false);
-  useImperativeHandle(ref, () => ({ refresh }), [refresh]);
+  const readUnsupported = useRef(false);
+  useLayoutEffect(() => {
+    readUnsupported.current = failure?.kind === 'not-implemented';
+  }, [failure]);
+  /** Reads the tags again, unless the emulator answered that it does not implement the read. */
+  const readAgain = useCallback(() => {
+    if (!readUnsupported.current) refresh();
+  }, [refresh]);
+  useImperativeHandle(ref, () => ({ refresh: readAgain }), [readAgain]);
 
   // Kept from the previous render, as React's own pattern for it, so each change is acted on once.
+  /** The tags as last read, which an open "Add tag" is checked against while they are read again or cannot be. */
+  const [known, setKnown] = useState<readonly ResourceTag[]>([]);
+  if (tags !== undefined && tags !== known) setKnown(tags);
   if (accepted !== undefined && tags !== undefined && tags !== accepted.before) setAccepted(undefined);
   const failureState = failure === undefined ? undefined : tagsFailure(failure, connection);
   const failureLine = failureState?.firstText;
@@ -98,7 +112,7 @@ function TagsSection({ resource, connection, unsupported, onUnsupported, ref }: 
   const handleDismiss = () => {
     setDialog(undefined);
     // A write without an answer may still have been made.
-    if (refusal !== undefined) refresh();
+    if (refusal !== undefined) readAgain();
   };
 
   const handleWrite = async (
@@ -118,8 +132,8 @@ function TagsSection({ resource, connection, unsupported, onUnsupported, ref }: 
       setDialog(undefined);
       setSelectedKey(write === 'save' ? key : undefined);
       setAccepted({ operation, before: tags });
-      refresh();
-      flash.show([{ type: 'success', content: result }]);
+      readAgain();
+      flash.show([{ type: 'success', content: result }], onResult);
     } catch (error) {
       if (signal.aborted) return;
       const refused = failureOf(error, operation);
@@ -127,7 +141,7 @@ function TagsSection({ resource, connection, unsupported, onUnsupported, ref }: 
       if (refused.kind === 'not-implemented') {
         onUnsupported(write);
         setDialog(undefined);
-        flash.show([item]);
+        flash.show([item], onResult);
       } else {
         setRefusal(item);
       }
@@ -162,7 +176,10 @@ function TagsSection({ resource, connection, unsupported, onUnsupported, ref }: 
   if (arn === undefined) {
     unread = NO_ARN;
   } else if (tags === undefined) {
-    unread = failure === undefined ? 'Wait for the tags to load.' : 'Read the tags before changing them.';
+    unread =
+      failure === undefined
+        ? 'Wait for the tags to load.'
+        : (unsupportedReason(failure) ?? 'Read the tags before changing them.');
   }
   const reasonFor = (write: TagWrite) =>
     unsupported.has(write) ? `The emulator does not implement ${RESOURCE_TAG_OPERATIONS[write]}.` : unread;
@@ -175,9 +192,14 @@ function TagsSection({ resource, connection, unsupported, onUnsupported, ref }: 
         {NO_ARN}
       </Box>
     );
-  } else if (failureState !== undefined) {
+  } else if (failure !== undefined && failureState !== undefined) {
     problem = (
-      <ReadFailure state={failureState} guidance={refreshGuidance(accepted?.operation, 'tags')} onRetry={refresh} />
+      <RdsReadFailure
+        failure={failure}
+        state={failureState}
+        guidance={refreshGuidance(accepted?.operation, 'tags')}
+        onRetry={readAgain}
+      />
     );
   }
 
@@ -191,7 +213,8 @@ function TagsSection({ resource, connection, unsupported, onUnsupported, ref }: 
         problem={problem}
         selectedKey={selectedKey}
         onSelect={setSelectedKey}
-        onRefresh={arn === undefined ? undefined : refresh}
+        failure={failure}
+        onRefresh={arn === undefined ? undefined : readAgain}
         add={{ reason: reasonFor('save'), onPress: () => open({ kind: 'add' }) }}
         edit={{
           reason: reasonFor('save') ?? unselected,
@@ -209,7 +232,7 @@ function TagsSection({ resource, connection, unsupported, onUnsupported, ref }: 
       {(dialog?.kind === 'add' || dialog?.kind === 'edit') && (
         <SaveTagDialog
           {...dialogProps}
-          tags={tags ?? []}
+          tags={known}
           edited={dialog.kind === 'edit' ? dialog.tag : undefined}
           onSave={handleSave}
         />
@@ -226,10 +249,12 @@ function TagsSection({ resource, connection, unsupported, onUnsupported, ref }: 
 export function ResourceTags({
   resource,
   connection,
+  onResult,
   ref,
 }: {
   resource: TaggedResource;
   connection: AreaConnection;
+  onResult?: SectionProps['onResult'];
   ref?: Ref<ResourceTagsRef> | undefined;
 }) {
   const [unsupported, setUnsupported] = useState<ReadonlySet<TagWrite>>(() => new Set());
@@ -240,6 +265,7 @@ export function ResourceTags({
       resource={resource}
       connection={connection}
       unsupported={unsupported}
+      onResult={onResult}
       onUnsupported={(write) => setUnsupported((current) => new Set([...current, write]))}
     />
   );
@@ -247,7 +273,7 @@ export function ResourceTags({
 
 /** The tags of the snapshot they were opened for, below the snapshot list. */
 export function SnapshotTagsRegion({
-  tags: { resource, region },
+  tags: { resource, region, onResult },
   connection,
   ref,
 }: {
@@ -259,7 +285,7 @@ export function SnapshotTagsRegion({
   return (
     <div ref={region} role="region" tabIndex={-1} aria-label={`Tags of ${TAGGED_WORDS[resource.kind]} ${resource.id}`}>
       <Box margin={{ top: 'l' }}>
-        <ResourceTags ref={ref} resource={resource} connection={connection} />
+        <ResourceTags ref={ref} resource={resource} connection={connection} onResult={onResult} />
       </Box>
     </div>
   );

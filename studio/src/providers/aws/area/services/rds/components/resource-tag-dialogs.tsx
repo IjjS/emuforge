@@ -81,7 +81,7 @@ function TagDialogFrame({
 }
 
 interface SaveTagDialogProps extends DialogProps {
-  /** The tags as last read: an added key is not one of them. */
+  /** The tags as last read, kept while they are read again: an added key is not one of them. */
   tags: readonly ResourceTag[];
   /** The tag whose value is edited, as last read; without it a tag is added. */
   edited?: ResourceTag | undefined;
