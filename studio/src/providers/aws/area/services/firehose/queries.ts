@@ -46,13 +46,22 @@ interface Scope {
   target: string | undefined;
 }
 
+/** A time without a gap in which a Firehose hook is mounted. Between two of them, a switch goes unseen. */
+interface Watch {
+  /** Whether an answer of the engine named the target in it. */
+  named: boolean;
+}
+
 /** What the mounted Firehose hooks last saw of the target behind one engine address. */
 interface Sighting {
+  /** The target last named, in this watch or an earlier one. */
   target: string | undefined;
   /** How often another target took the place of the one before. */
   switches: number;
-  /** The hooks mounted now. With none, a switch goes unseen. */
+  /** The hooks mounted now. */
   viewers: number;
+  /** The watch of the hooks mounted now, or the last one. */
+  watch: Watch;
 }
 
 /** By engine address, outside React: a change of target unmounts the page whose write can still wait for a session. */
@@ -61,7 +70,7 @@ const sightings = new Map<string, Sighting>();
 function sightingOf(endpoint: string): Sighting {
   let sighting = sightings.get(endpoint);
   if (sighting === undefined) {
-    sighting = { target: undefined, switches: 0, viewers: 0 };
+    sighting = { target: undefined, switches: 0, viewers: 0, watch: { named: false } };
     sightings.set(endpoint, sighting);
   }
   return sighting;
@@ -69,12 +78,16 @@ function sightingOf(endpoint: string): Sighting {
 
 /**
  * Whether what is sent to `endpoint` still reaches the target of this moment. Not once another target was seen, even
- * if the first one is back, nor while no Firehose page is open to see a change.
+ * if the first one is back, nor while no Firehose page is open to see a change. In a later watch, only once the engine
+ * named the target there too: until then a switch made in between is still unknown.
  */
 function targetCheck(endpoint: string): () => boolean {
   const sighting = sightingOf(endpoint);
-  const { switches } = sighting;
-  return () => sighting.viewers > 0 && sighting.switches === switches;
+  const { switches, watch } = sighting;
+  return () =>
+    sighting.viewers > 0 &&
+    sighting.switches === switches &&
+    (sighting.watch === watch || (watch.named && sighting.watch.named));
 }
 
 /** The connection's target. While the engine names none, the page stays with the one last named. */
@@ -83,17 +96,22 @@ function useScope({ engineOrigin, result }: AreaConnection): Scope {
   const [held, setHeld] = useState(named);
   if (named !== undefined && named !== held) setHeld(named);
   const target = named ?? held;
+  // Apart from the naming below, so a target named or changed while the hook stays mounted does not end the watch.
   useLayoutEffect(() => {
     if (engineOrigin === undefined) return;
     const sighting = sightingOf(engineOrigin);
+    if (sighting.viewers === 0) sighting.watch = { named: false };
     sighting.viewers += 1;
-    if (target !== undefined) {
-      if (!sameTarget(sighting.target, target)) sighting.switches += 1;
-      sighting.target = target;
-    }
     return () => {
       sighting.viewers -= 1;
     };
+  }, [engineOrigin]);
+  useLayoutEffect(() => {
+    if (engineOrigin === undefined || target === undefined) return;
+    const sighting = sightingOf(engineOrigin);
+    if (!sameTarget(sighting.target, target)) sighting.switches += 1;
+    sighting.target = target;
+    sighting.watch.named = true;
   }, [engineOrigin, target]);
   return { endpoint: engineOrigin, target };
 }
