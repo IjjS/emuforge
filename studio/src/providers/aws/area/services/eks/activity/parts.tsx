@@ -104,17 +104,18 @@ export function EmptyList<T>({
   things,
   resource,
   none,
+  onRetry = listing.refresh,
 }: {
   listing: TokenListing<T>;
   connection: AreaConnection;
   things: string;
   resource: string;
   none: string;
+  /** What Retry of a failed read does, where that is more than reading the list again. */
+  onRetry?: () => void;
 }) {
   if (listing.failure !== undefined) {
-    return (
-      <EksReadFailure failure={listing.failure} connection={connection} resource={resource} onRetry={listing.refresh} />
-    );
+    return <EksReadFailure failure={listing.failure} connection={connection} resource={resource} onRetry={onRetry} />;
   }
   return <Box textAlign="center">{listing.pastEnd ? `No ${things} on this page` : none}</Box>;
 }

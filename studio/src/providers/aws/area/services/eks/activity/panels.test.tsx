@@ -1499,6 +1499,150 @@ describe('a failed read', () => {
       expect(inputs(operation)[1]).toEqual(inputs(operation)[0]);
     },
   );
+
+  describe('of an update, in its row and with the list', () => {
+    const IDS = ['u-a', 'u-b'];
+    const silent = (operation: Operation) =>
+      new RequestError({ kind: 'emulator-did-not-answer', operation, message: 'https://127.0.0.1:9 did not answer.' });
+    const broken = (operation: Operation) => refused(operation, { code: 'ServerException', message: 'It broke.' });
+    const answered = async ({ updateId }: Record<string, unknown>) => ({
+      update: { id: updateId, type: 'LoggingUpdate', status: 'Successful' },
+    });
+
+    /** The status cell of a row: the selection, the ID and then the status. */
+    function statusCell(id: string) {
+      const cell = listOf('updates').findBodyCell(rowsOf('Updates').findIndex(([first]) => first === id) + 1, 3);
+      if (cell === null) throw new Error(`No status of ${id}`);
+      return cell;
+    }
+    function listRetry() {
+      const empty = emptyTextOf('updates');
+      if (empty === undefined) throw new Error('No failed list');
+      return retryIn(empty);
+    }
+    /** Presses a button as a keyboard user does, from the focus it has. */
+    function pressFocused(control: HTMLElement) {
+      control.focus();
+      expect(control).toHaveFocus();
+      fireEvent.click(control);
+    }
+
+    beforeEach(() => {
+      requests.ListUpdates.mockResolvedValue({ updateIds: IDS });
+      requests.DescribeUpdate.mockImplementation(answered);
+    });
+
+    it.each<{ failure: RequestFailure; row: string; detail: string[] }>([
+      {
+        failure: { kind: 'emulator-did-not-answer', operation: 'DescribeUpdate', message: 'No answer in 2 s.' },
+        row: 'The emulator did not answer',
+        detail: ['The emulator is not answering. Check the emulator and retry.', 'No answer in 2 s.'],
+      },
+      {
+        failure: { kind: 'engine-did-not-answer', operation: 'DescribeUpdate' },
+        row: 'The engine did not answer',
+        detail: ['The engine is not answering. Start the engine and retry.'],
+      },
+    ])('says only who did not answer in the row, and all of it in the detail: $failure.kind', async (each) => {
+      requests.DescribeUpdate.mockImplementation(async (input) => {
+        if (input.updateId === 'u-a') throw new RequestError(each.failure);
+        return answered(input);
+      });
+      const { connect } = await renderPage('u-a');
+      const expectRow = () => {
+        expect(rowsOf('Updates')[0]).toEqual(['u-a', `${each.row}Retry`]);
+        expect(statusCell('u-a').findStatusIndicator()?.getElement()).toHaveTextContent(each.row);
+      };
+      await waitFor(expectRow);
+      const alert = within(await updateDetail('u-a')).getByRole('alert');
+      for (const text of [...each.detail, 'DescribeUpdate failed.']) expect(alert).toHaveTextContent(text);
+      // The address the connection line names stays out of the row too.
+      connect({ kind: 'engine-unreachable', checkedAt: 0, lastEmulatorPort: undefined });
+      await waitFor(() => expect(createWrapper(alert).findLink()?.getElement()).toHaveTextContent('Connection status'));
+      expectRow();
+    });
+
+    it('keeps the code and message of a refusal in the row, character for character', async () => {
+      const code = 'InvalidParameterException';
+      requests.DescribeUpdate.mockRejectedValue(refused('DescribeUpdate', { code, message: 'Not that one.' }));
+      await renderPage();
+      await waitFor(() =>
+        expect(rowsOf('Updates')[0]).toEqual(['u-a', `DescribeUpdate failed.${code}: Not that one.Retry`]),
+      );
+    });
+
+    it('Retry in a row keeps focus on its status while the update is read and after', async () => {
+      requests.DescribeUpdate.mockRejectedValueOnce(broken('DescribeUpdate'));
+      await renderPage();
+      await waitFor(() => expect(rowsOf('Updates')[0]?.[1]).toContain('It broke.'));
+      const read = hold(requests.DescribeUpdate);
+      const retry = statusCell('u-a').findButton()?.getElement();
+      if (retry === undefined) throw new Error('No Retry in the row');
+      pressFocused(retry);
+      const status = screen.getByRole('group', { name: 'Status of update u-a' });
+      await waitFor(() => expect(status).toHaveTextContent('Loading update'));
+      expect(status).toHaveFocus();
+      await read.answer(await answered({ updateId: 'u-a' }));
+      await waitFor(() => expect(status).toHaveTextContent('Successful'));
+      expect(status).toHaveFocus();
+      expect(statusCell('u-a').getElement()).toContainElement(status);
+      expect(inputs('DescribeUpdate')).toEqual(describing('u-a', 'u-b', 'u-a'));
+    });
+
+    it('Retry of the list reads a failed selected update again, once, and keeps focus on the list', async () => {
+      requests.ListUpdates.mockRejectedValueOnce(silent('ListUpdates'));
+      requests.DescribeUpdate.mockRejectedValueOnce(silent('DescribeUpdate'));
+      await renderPage('u-a');
+      await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2));
+      expect(inputs('DescribeUpdate')).toEqual(describing('u-a'));
+
+      const list = hold(requests.ListUpdates);
+      pressFocused(listRetry());
+      const place = screen.getByRole('group', { name: 'List of updates' });
+      await waitFor(() => expect(listOf('updates').findLoadingText()).not.toBeNull());
+      expect(place).toHaveFocus();
+      await list.answer({ updateIds: IDS });
+      await waitFor(() => expect(rowsOf('Updates').map(([, status]) => status)).toEqual(['Successful', 'Successful']));
+      expect(valueOf('Type', await updateDetail('u-a'))).toHaveTextContent('LoggingUpdate');
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(place).toHaveFocus();
+      expect(place).toContainElement(listOf('updates').getElement());
+      expect(requests.ListUpdates).toHaveBeenCalledTimes(2);
+      expect(inputs('DescribeUpdate')).toEqual(describing('u-a', 'u-a', 'u-b'));
+    });
+
+    it('Retry of the list does not read a selected update again that has its answer', async () => {
+      requests.ListUpdates.mockRejectedValueOnce(broken('ListUpdates'));
+      await renderPage('u-a');
+      await waitFor(() => expect(valueOf('Type')).toHaveTextContent('LoggingUpdate'));
+      await waitFor(() => expect(emptyTextOf('updates')).toHaveTextContent('It broke.'));
+      fireEvent.click(listRetry());
+      await waitFor(() => expect(rowsOf('Updates').map(([, status]) => status)).toEqual(['Successful', 'Successful']));
+      expect(inputs('DescribeUpdate')).toEqual(describing('u-a', 'u-b'));
+    });
+
+    it.each([
+      ['its own 501', 'u-b', 'Not implemented by the emulator'],
+      ['a refusal beside the 501 of another', 'u-a', 'It broke.'],
+    ])('Retry of the list sends no DescribeUpdate after %s', async (_case, chosen, says) => {
+      requests.DescribeUpdate.mockImplementation(async ({ updateId }) => {
+        throw updateId === 'u-a' ? broken('DescribeUpdate') : refused('DescribeUpdate', 'unimplemented');
+      });
+      await renderPage(chosen);
+      const detail = await updateDetail(chosen);
+      await waitFor(() => expect(statusesIn(detail)).not.toEqual(['Loading update']));
+      await waitFor(() => expect(screen.queryByRole('button', { name: /^Retry update/ })).not.toBeInTheDocument());
+      requests.ListUpdates.mockRejectedValueOnce(broken('ListUpdates'));
+      press('Refresh updates');
+      await waitFor(() => expect(emptyTextOf('updates')).toHaveTextContent('ListUpdates failed.'));
+      const sent = requests.DescribeUpdate.mock.calls.length;
+      fireEvent.click(listRetry());
+      await findRow('Update u-a');
+      expect(detail).toHaveTextContent(says);
+      expect(detail).toHaveTextContent('501 Not Implemented for DescribeUpdate');
+      expect(requests.DescribeUpdate).toHaveBeenCalledTimes(sent);
+    });
+  });
 });
 
 describe('a read the emulator does not implement', () => {
