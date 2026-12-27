@@ -459,7 +459,8 @@ describe('the typed endpoints', () => {
       const constraint = fieldOf('Endpoint').findConstraint()?.getElement();
       expect(text(constraint)).toBe(rule);
       expect(constraint).toBeVisible();
-      const input = screen.getByRole('textbox', { name: 'Endpoint' });
+      const input = fieldOf('Endpoint').findControl()?.findInput()?.findNativeInput().getElement() as HTMLInputElement;
+      expect(input).toHaveAccessibleName('Endpoint');
       fireEvent.change(input, { target: { value: address } });
       expect(chosen).toEqual({ protocol, address });
       expect(input).toHaveValue(address);
@@ -918,7 +919,7 @@ describe('a delivery stream and its role', () => {
       expect(chosen).toEqual({ protocol: 'firehose', stream: undefined, role: expect.objectContaining(kept.role) });
     });
 
-    it('an only page with a stream that cannot be described, or an empty one that says more follow → kept', async () => {
+    it('an only page with a stream that cannot be described → kept', async () => {
       await chooseBoth();
       const before = chosen;
       pages.set('', () => streamsPage(['other']));
@@ -930,14 +931,57 @@ describe('a delivery stream and its role', () => {
         expect(dropdownText(STREAM)).toContain('InvalidArgumentException: not now');
       });
       expect(chosen).toBe(before);
-      fieldSelect(STREAM).closeDropdown();
+    });
 
+    /** What the field says of a page that names no stream and says that more follow. */
+    const INCOMPLETE =
+      'The delivery streams could not be loaded: The emulator named no stream and said that more follow';
+
+    it('an empty page that says more follow → a failed read; both choices kept, unverified until "Retry" reads it', async () => {
+      await chooseBoth();
       pages.set('', () => streamsPage([], true));
       fieldSelect(STREAM).openDropdown();
       await waitFor(() => {
-        expect(dropdownText(STREAM)).toContain('No delivery streams found');
+        expect(text(fieldSelect(STREAM).findStatusIndicator()?.getElement())).toContain(INCOMPLETE);
       });
-      expect(chosen).toBe(before);
+      expect(dropdownText(STREAM)).not.toContain('No delivery streams found');
+      expect(chosen).toMatchObject({ ...kept, unverified: true });
+      expect(triggerText(STREAM)).toContain('held');
+      expect(triggerText(ROLE)).toContain('deliver');
+
+      pages.set('', () => streamsPage(['held']));
+      retry(fieldSelect(STREAM));
+      await waitFor(() => {
+        expect(valuesOf(STREAM)).toEqual([streamArn('held')]);
+      });
+      expect(chosen).toMatchObject(kept);
+      expect(chosen).not.toHaveProperty('unverified');
+      expect(requestsOf('ListDeliveryStreams')).toEqual([{}, {}]);
+    });
+
+    it.each([
+      ['named before it → kept as it was', 'held', false],
+      ['not named before it → kept, unverified', 'alpha', true],
+    ])('a further page empty that says more follow, the chosen stream %s', async (_, first, unverified) => {
+      await chooseBoth();
+      pages.set('', () => streamsPage([first], true));
+      pages.set(first, () => streamsPage([], true));
+      await openField(STREAM, [streamArn(first)]);
+      loadMore(fieldSelect(STREAM));
+      await waitFor(() => {
+        expect(text(fieldSelect(STREAM).findStatusIndicator()?.getElement())).toContain(INCOMPLETE);
+      });
+      expect(valuesOf(STREAM)).toEqual([streamArn(first)]);
+      expect(chosen).toMatchObject(kept);
+      expect(chosen !== undefined && 'unverified' in chosen).toBe(unverified);
+
+      pages.set(first, () => streamsPage(first === 'held' ? ['later'] : ['held']));
+      retry(fieldSelect(STREAM));
+      await waitFor(() => {
+        expect(valuesOf(STREAM)).toHaveLength(2);
+      });
+      expect(chosen).toMatchObject(kept);
+      expect(chosen).not.toHaveProperty('unverified');
     });
 
     it('the list closed before its last page answers → kept', async () => {
@@ -1106,10 +1150,13 @@ describe.each(SOURCES)('the states of "$label"', ({ label, protocol, things, ope
     answers.set(operation, () => refusal(operation, 501, 'NotImplemented', ''));
     await show();
     fieldSelect(label).openDropdown();
-    const reason = await screen.findByText(
-      `Not implemented by the emulator. The emulator answered 501 Not Implemented for ${operation}.`,
-    );
-    expect(reason).toBeVisible();
+    const reason = () => fieldOf(label).findControl()?.getElement();
+    await waitFor(() => {
+      expect(text(reason())).toContain(
+        `Not implemented by the emulator. The emulator answered 501 Not Implemented for ${operation}.`,
+      );
+    });
+    expect(reason()).toBeVisible();
     expect(fieldSelect(label).findTrigger().getElement()).toBeDisabled();
     expect(chosen).toBeUndefined();
     expect(requestsOf(operation)).toHaveLength(1);

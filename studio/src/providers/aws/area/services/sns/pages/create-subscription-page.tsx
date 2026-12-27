@@ -151,13 +151,7 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
   const navigate = useNavigate();
   const flash = usePageFlash();
   const pageSignal = usePageSignal();
-  /** The topic whose `GetTopicAttributes` the emulator answered 501 to: it is not read again, by "Retry" or by itself. */
-  const [unreadable, setUnreadable] = useState<string>();
-  const topicOf = JSON.stringify([engineOrigin, arn]);
-  const topic = useTopic(engineOrigin, arn, unreadable !== topicOf);
-  if (unreadable !== topicOf && topic.failure?.kind === 'not-implemented') {
-    setUnreadable(topicOf);
-  }
+  const topic = useTopic(engineOrigin, arn);
   const subscribe = useSubscribe(engineOrigin);
   const allowDelivery = useAllowDelivery(engineOrigin);
 
@@ -318,11 +312,9 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
   // The topic's type, read with the form's own `GetTopicAttributes`; the choices are held until it is.
   const topicFifo = read?.found === true ? read.topic.fifo : undefined;
   const deliveryProtocol = deliveryProtocolOf(form.protocol);
-  const topicRefusal: RequestFailure | undefined =
-    unreadable === topicOf ? { kind: 'not-implemented', operation: OPERATIONS.getTopicAttributes } : topic.failure;
-  const topicFailure = topicRefusal === undefined ? undefined : readFailureState(topicRefusal, connection, 'topic');
+  const topicFailure = topic.failure === undefined ? undefined : readFailureState(topic.failure, connection, 'topic');
   let content: ReactNode;
-  if (topicFailure !== undefined && topicRefusal?.kind === 'not-implemented') {
+  if (topicFailure !== undefined && topic.failure?.kind === 'not-implemented') {
     // `ReadFailure`'s layout, its "Retry" unavailable: asking again cannot succeed.
     content = (
       <Container>
@@ -334,7 +326,7 @@ export function CreateSubscriptionPage({ connection, params }: ScreenPageProps) 
             </Box>
           </SpaceBetween>
           <Box margin={{ top: 's' }}>
-            <Button disabled disabledReason={notImplementedReason(topicRefusal.operation)}>
+            <Button disabled disabledReason={notImplementedReason(topic.failure.operation)}>
               Retry
             </Button>
           </Box>

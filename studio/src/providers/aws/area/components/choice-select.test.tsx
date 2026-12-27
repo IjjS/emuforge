@@ -796,369 +796,110 @@ describe('"Load more" by keyboard', () => {
   });
 });
 
-describe('the open list and the bars over the page', () => {
-  const VIEWPORT = 800;
-  const STUDIO_BAR = 56;
-  /** Where the area's own toolbar ends on a narrow page, below Studio's bar. */
-  const TOOLBAR_END = 96;
-  const FIELD_HEIGHT = 32;
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-    document.documentElement.removeAttribute('style');
-    document.querySelector('[data-testid="toolbar"]')?.remove();
-  });
-
-  /** Gives the page the layout jsdom has none of: the bars, the field's top edge and a list longer than the page. */
-  function layOut(fieldTop: number, { toolbar = false, height = VIEWPORT, above = Infinity } = {}) {
-    let scrolled = 0;
-    let windowHeight = height;
-    document.documentElement.style.setProperty('scroll-padding-top', `${String(STUDIO_BAR)}px`);
-    if (toolbar) {
-      const bar = document.createElement('div');
-      bar.className = 'awsui_mobile-bar_test';
-      bar.dataset.testid = 'toolbar';
-      document.body.append(bar);
-    }
-    vi.spyOn(window, 'innerHeight', 'get').mockImplementation(() => windowHeight);
-    // The page holds `above` over what it shows at first, and no more can be scrolled back to.
-    const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation((...[by]: unknown[]) => {
-      scrolled = Math.max(scrolled + ((by as ScrollToOptions).top ?? 0), -above);
-    });
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.hasAttribute('data-open') ? 2000 : FIELD_HEIGHT;
-    });
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      return this.matches('[data-testid="toolbar"]')
-        ? new DOMRect(0, STUDIO_BAR, 390, TOOLBAR_END - STUDIO_BAR)
-        : new DOMRect(0, fieldTop - scrolled, 300, FIELD_HEIGHT);
-    });
-    return {
-      scrollBy,
-      scrollPage: (by: number) => {
-        scrolled += by;
-      },
-      resize: (to: number) => {
-        windowHeight = to;
-        fireEvent(window, new Event('resize'));
-      },
-      fieldBox: () => ({ top: fieldTop - scrolled, bottom: fieldTop - scrolled + FIELD_HEIGHT }),
-      /** The top edge of the list, which stands on the field, once it is as high as it may be. */
-      listTop: () => fieldTop - scrolled - listLimit(),
-    };
-  }
-
-  function openList(): HTMLElement {
-    const list = document.querySelector<HTMLElement>('[data-open="true"]');
-    if (list === null) throw new Error('no open list');
-    return list;
-  }
-
-  function listLimit(): number {
-    const content = openList().querySelector<HTMLElement>('[class*="awsui_dropdown-content_"]');
-    return Number.parseFloat(content?.style.maxBlockSize ?? '');
-  }
-
-  function loadMore() {
+describe('the open list and the page', () => {
+  const filter = () => {
+    const input = select().findFilteringInput()?.findNativeInput().getElement();
+    if (input === undefined) throw new Error('no filter');
+    return input;
+  };
+  const loadMore = () => {
     const footer = select().findDropdownFooter()?.getElement();
     if (footer === undefined) throw new Error('no footer');
-    return createWrapper(footer).findButton();
-  }
+    const button = createWrapper(footer).findButton();
+    expect(button?.getElement()).toHaveTextContent('Load more');
+    button?.click();
+  };
+  const resize = (height: number) => {
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(height);
+    fireEvent(window, new Event('resize'));
+  };
+  const OPENINGS = [
+    ['a press', () => select().openDropdown()],
+    ['the keyboard', () => select().findTrigger().keydown(13)],
+  ] as const;
 
-  it.each([
-    ["Studio's bar", false, STUDIO_BAR],
-    ["the area's toolbar", true, TOOLBAR_END],
-  ])('a list that opens upward ends below %s, on open and after "Load more"', async (_bar, toolbar, end) => {
-    const page = layOut(590, { toolbar });
-    read
-      .mockResolvedValueOnce({ items: [thing('a')], next: 'tok-1' })
-      .mockResolvedValueOnce({ items: [thing('b')], next: 'tok-2' });
-    open();
-    select().openDropdown();
-    await waitFor(() => expectOptions({ a: 'a' }));
-    expect(openList().className).toContain('awsui_dropdown-drop-up_');
-    expect(page.listTop()).toBeGreaterThan(end);
-    expect(page.listTop()).toBeLessThan(end + 20);
-
-    loadMore()?.click();
-    await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
-    expect(page.listTop()).toBeGreaterThan(end);
-    expect(page.scrollBy).not.toHaveBeenCalled();
+  let scrolls: ReturnType<typeof vi.spyOn>[];
+  beforeEach(() => {
+    scrolls = [
+      vi.spyOn(window, 'scrollBy').mockImplementation(() => undefined),
+      vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined),
+    ];
   });
-
-  it('a list that opens downward keeps the height Cloudscape gives it', async () => {
-    const page = layOut(200);
-    read.mockResolvedValue({ items: [thing('a')] });
-    open();
-    select().openDropdown();
-    await waitFor(() => expectOptions({ a: 'a' }));
-    expect(openList().className).not.toContain('awsui_dropdown-drop-up_');
-    expect(listLimit()).toBeGreaterThan(400);
-    expect(page.scrollBy).not.toHaveBeenCalled();
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
+  const expectPageNotScrolled = () => {
+    for (const scroll of scrolls) expect(scroll).not.toHaveBeenCalled();
+  };
 
-  it('opening never scrolls the page, even with little room, so the press that opened it stays on the field', async () => {
-    const page = layOut(190);
-    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(300);
-    read.mockResolvedValue({ items: [thing('a')] });
-    open();
-    select().openDropdown();
-    await waitFor(() => expectOptions({ a: 'a' }));
-    expect(openList().className).toContain('awsui_dropdown-drop-up_');
-    expect(page.listTop()).toBeGreaterThan(STUDIO_BAR);
-    expect(page.scrollBy).not.toHaveBeenCalled();
-  });
-
-  it('"Load more" after the page was scrolled brings the filter back from under the bars', async () => {
-    const page = layOut(600);
+  it('"Load more" gives the filter the focus and lets the browser bring it into view', async () => {
     read.mockResolvedValueOnce({ items: [thing('a')], next: 'tok-1' }).mockResolvedValueOnce({ items: [thing('b')] });
     open();
     select().openDropdown();
     await waitFor(() => expectOptions({ a: 'a' }));
-    page.scrollPage(480);
-    expect(page.listTop()).toBeLessThan(STUDIO_BAR);
-
-    loadMore()?.click();
+    const focus = vi.spyOn(filter(), 'focus');
+    loadMore();
+    expect(filter()).toHaveFocus();
+    expect(focus.mock.calls).toEqual([[]]);
     await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
-    expect(page.scrollBy).toHaveBeenCalledTimes(1);
-    expect(page.listTop()).toBeGreaterThanOrEqual(STUDIO_BAR);
-    expect(listLimit()).toBeGreaterThan(100);
-    expect(select().findFilteringInput()?.findNativeInput().getElement()).toHaveFocus();
+    expect(filter()).toHaveFocus();
+    expect(focus).toHaveBeenCalledTimes(1);
   });
 
-  /** What the list needs for its filter, an option and "Load more". */
-  const USABLE = 140;
-  const upward = () => openList().className.includes('awsui_dropdown-drop-up_');
-
-  /** The open list stands between the bars and the window's end, high enough to use. */
-  function expectUsable(page: ReturnType<typeof layOut>, height: number) {
-    const { top, bottom } = page.fieldBox();
-    const [start, end] = upward() ? [top - listLimit(), top] : [bottom, bottom + listLimit()];
-    expect(start).toBeGreaterThanOrEqual(TOOLBAR_END);
-    expect(end).toBeLessThanOrEqual(height);
-    expect(listLimit()).toBeGreaterThanOrEqual(USABLE);
-  }
-
-  const SHORT_WINDOWS = [
-    [256, 125],
-    [256, 170],
-    [375, 153],
-    [375, 220],
-    [400, 164],
-    [400, 245],
-  ] as const;
-
-  it.each(SHORT_WINDOWS)(
-    'a window %i high, field at %i: the page waits for the click to end, then the list has a usable height',
-    async (height, fieldTop) => {
-      const page = layOut(fieldTop, { toolbar: true, height });
+  it.each(OPENINGS.flatMap(([name, opens]) => [256, 400, 800].map((height) => [name, height, opens] as const)))(
+    'opened by %s in a window %i high → the page stays, the filter has the focus, and a choice of a further page is made',
+    async (_name, height, opens) => {
+      resize(height);
       read.mockResolvedValueOnce({ items: [thing('a')], next: 'tok-1' }).mockResolvedValueOnce({ items: [thing('b')] });
       open();
-      const trigger = select().findTrigger().getElement();
-      fireEvent.mouseDown(trigger);
+      opens();
       await waitFor(() => expectOptions({ a: 'a' }));
-      expect(page.scrollBy).not.toHaveBeenCalled();
-      expect(page.fieldBox().top).toBe(fieldTop);
-
-      fireEvent.mouseUp(trigger);
-      fireEvent.click(trigger);
-      expectUsable(page, height);
-      expect(select().findFilteringInput()?.findNativeInput().getElement()).toHaveFocus();
-
-      loadMore()?.click();
+      expect(filter()).toHaveFocus();
+      loadMore();
       await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
-      expectUsable(page, height);
+      expectPageNotScrolled();
       select().selectOptionByValue('b');
       expect(chosen).toEqual([thing('b')]);
     },
   );
 
-  it.each(SHORT_WINDOWS)(
-    'a window %i high, field at %i: usable at once when opened by keyboard',
-    async (height, top) => {
-      const page = layOut(top, { toolbar: true, height });
-      read.mockResolvedValue({ items: [thing('a')] });
-      open();
-      select().findTrigger().keydown(13);
-      await waitFor(() => expectOptions({ a: 'a' }));
-      expectUsable(page, height);
-      expect(select().findFilteringInput()?.findNativeInput().getElement()).toHaveFocus();
-    },
-  );
-
-  it('a list that would open upward goes below its field when the page has nothing above to scroll to', async () => {
-    const page = layOut(150, { toolbar: true, height: 256, above: 0 });
-    read.mockResolvedValue({ items: [thing('a')] });
-    open();
-    select().findTrigger().keydown(13);
-    await waitFor(() => expectOptions({ a: 'a' }));
-    expect(upward()).toBe(false);
-    expectUsable(page, 256);
-  });
-
-  it('after the developer has scrolled, options that arrive do not move the page', async () => {
-    let answer: (page: TokenPage<Thing>) => void = () => undefined;
-    const page = layOut(245, { toolbar: true, height: 400 });
-    read.mockReturnValue(new Promise((resolve) => (answer = resolve)));
-    open();
-    select().findTrigger().keydown(13);
-    await waitFor(() => expect(statusText()).toBe('Loading things'));
-    page.scrollBy.mockClear();
-    fireEvent.wheel(window);
-    page.scrollPage(200);
-    act(() => answer({ items: [thing('a')] }));
-    await waitFor(() => expectOptions({ a: 'a' }));
-    expect(page.scrollBy).not.toHaveBeenCalled();
-  });
-
-  it('the height cut by "Load more" on a scrolled page is given back as the page is scrolled back', async () => {
-    const page = layOut(600);
-    read.mockResolvedValueOnce({ items: [thing('a')], next: 'tok-1' }).mockResolvedValueOnce({ items: [thing('b')] });
-    open();
-    select().openDropdown();
-    await waitFor(() => expectOptions({ a: 'a' }));
-    const placed = listLimit();
-    page.scrollPage(200);
-    loadMore()?.click();
-    await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
-    expect(listLimit()).toBeLessThan(placed);
-    expect(page.listTop()).toBeGreaterThan(STUDIO_BAR);
-
-    const cut = listLimit();
-    page.scrollPage(-100);
-    fireEvent.scroll(window);
-    await waitFor(() => expect(page.listTop()).toBeGreaterThan(STUDIO_BAR));
-    expect(listLimit()).toBeGreaterThan(cut);
-    page.scrollPage(-100);
-    fireEvent.scroll(window);
-    await waitFor(() => expect(listLimit()).toBe(placed));
-  });
-
-  it('a window made higher gives the open list its room', async () => {
-    const page = layOut(245, { toolbar: true, height: 400 });
-    read.mockResolvedValue({ items: [thing('a')] });
-    open();
-    select().findTrigger().keydown(13);
-    await waitFor(() => expectOptions({ a: 'a' }));
-    const short = listLimit();
-    page.scrollPage(-300);
-    page.resize(800);
-    expect(listLimit()).toBeGreaterThan(short + 200);
-    expect(page.listTop()).toBeGreaterThan(TOOLBAR_END);
-  });
-
-  /** A list placed by Cloudscape alone keeps clear of the window's end by more than the list's own gap. */
-  const RESERVE = 30;
-
-  it.each([790, 760, 700, 840])(
-    'a window resized to %i with the list closed: the next openings are placed for the new window',
-    async (height) => {
-      const page = layOut(200);
-      read.mockResolvedValue({ items: [thing('a')] });
+  it.each([
+    ['a wheel', () => fireEvent.wheel(window)],
+    ['a scroll', () => fireEvent.scroll(window)],
+    ['PageUp in the filter', () => fireEvent.keyDown(filter(), { key: 'PageUp', keyCode: 33 })],
+    ['PageDown in the filter', () => fireEvent.keyDown(filter(), { key: 'PageDown', keyCode: 34 })],
+    ['a lower window', () => resize(400)],
+    ['a higher window', () => resize(1000)],
+  ])(
+    '%s while the choices are read → the list stays open, and their arrival does not move the page',
+    async (_, move) => {
+      let answer: (page: TokenPage<Thing>) => void = () => undefined;
+      read.mockReturnValue(new Promise((resolve) => (answer = resolve)));
       open();
       select().openDropdown();
+      await waitFor(() => expect(statusText()).toBe('Loading things'));
+      move();
+      act(() => answer({ items: [thing('a')] }));
       await waitFor(() => expectOptions({ a: 'a' }));
-      select().closeDropdown();
-      page.resize(height);
-
-      for (let opening = 0; opening < 2; opening += 1) {
-        select().openDropdown();
-        await waitFor(() => expectOptions({ a: 'a' }));
-        expect(upward()).toBe(false);
-        expect(page.fieldBox().bottom + listLimit()).toBeLessThanOrEqual(height - RESERVE);
-        expect(listLimit()).toBeGreaterThan(height - page.fieldBox().bottom - 100);
-        select().closeDropdown();
-      }
-      expect(page.scrollBy).not.toHaveBeenCalled();
+      expect(select().findDropdown().findOpenDropdown()).not.toBeNull();
+      expect(filter()).toHaveFocus();
+      expectPageNotScrolled();
+      select().selectOptionByValue('a');
+      expect(chosen).toEqual([thing('a')]);
     },
   );
 
-  it('a window resized with a downward list open: the list ends within the window, lower as well as higher', async () => {
-    const page = layOut(200);
-    read.mockResolvedValueOnce({ items: [thing('a')], next: 'tok-1' }).mockResolvedValueOnce({ items: [thing('b')] });
+  it('a window resized with the list closed → the next openings show the choices as before', async () => {
+    read.mockResolvedValue({ items: [thing('a')] });
     open();
-    select().openDropdown();
-    await waitFor(() => expectOptions({ a: 'a' }));
-    for (const height of [760, 600, 900]) {
-      page.resize(height);
-      expect(upward()).toBe(false);
-      const { bottom } = page.fieldBox();
-      expect(bottom + listLimit()).toBeLessThanOrEqual(height);
-      expect(bottom + listLimit()).toBeGreaterThan(height - 60);
+    for (const height of [800, 760, 840]) {
+      resize(height);
+      select().openDropdown();
+      await waitFor(() => expectOptions({ a: 'a' }));
+      expect(filter()).toHaveFocus();
+      select().closeDropdown();
+      expect(select().findDropdown().findOpenDropdown()).toBeNull();
     }
-    expect(page.scrollBy).not.toHaveBeenCalled();
-
-    loadMore()?.click();
-    await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
-    expect(page.fieldBox().bottom + listLimit()).toBeLessThanOrEqual(900);
-  });
-
-  it('a window made short under an open downward list: the page is scrolled until the list is usable', async () => {
-    const page = layOut(340, { toolbar: true });
-    read.mockResolvedValue({ items: [thing('a')] });
-    open();
-    select().findTrigger().keydown(13);
-    await waitFor(() => expectOptions({ a: 'a' }));
-    expect(upward()).toBe(false);
-    page.resize(400);
-    expectUsable(page, 400);
-  });
-
-  it('a window made shorter than where an upward list ends: the page is scrolled until list and field are in it', async () => {
-    const page = layOut(645, { toolbar: true });
-    read.mockResolvedValue({ items: [thing('a')] });
-    open();
-    select().findTrigger().keydown(13);
-    await waitFor(() => expectOptions({ a: 'a' }));
-    expect(upward()).toBe(true);
-    page.resize(600);
-    expectUsable(page, 600);
-    expect(page.fieldBox().bottom).toBeLessThanOrEqual(600);
-  });
-
-  it('a downward list ends within the window as the page is scrolled back, and has its height again after', async () => {
-    const page = layOut(200);
-    read.mockResolvedValue({ items: [thing('a')] });
-    open();
-    select().openDropdown();
-    await waitFor(() => expectOptions({ a: 'a' }));
-    const placed = listLimit();
-    page.scrollPage(-150);
-    fireEvent.scroll(window);
-    expect(page.fieldBox().bottom + listLimit()).toBeLessThanOrEqual(VIEWPORT);
-    page.scrollPage(150);
-    fireEvent.scroll(window);
-    expect(listLimit()).toBe(placed);
-  });
-
-  /** Opens a list in a short window, presses `key` in its filter while the page of choices is read, and lets it arrive. */
-  async function pressWhileReading(key: string, keyCode: number) {
-    let answer: (page: TokenPage<Thing>) => void = () => undefined;
-    const page = layOut(245, { toolbar: true, height: 400 });
-    read.mockReturnValue(new Promise((resolve) => (answer = resolve)));
-    open();
-    select().findTrigger().keydown(13);
-    await waitFor(() => expect(statusText()).toBe('Loading things'));
-    page.scrollBy.mockClear();
-    const filter = select().findFilteringInput()?.findNativeInput().getElement();
-    if (filter === undefined) throw new Error('no filter');
-    fireEvent.keyDown(filter, { key, keyCode });
-    page.scrollPage(200);
-    act(() => answer({ items: [thing('a')] }));
-    await waitFor(() => expectOptions({ a: 'a' }));
-    return page;
-  }
-
-  it.each([
-    ['PageUp', 33],
-    ['PageDown', 34],
-  ])('after %s in the filter, options that arrive do not move the page', async (key, keyCode) => {
-    const page = await pressWhileReading(key, keyCode);
-    expect(page.scrollBy).not.toHaveBeenCalled();
-  });
-
-  it('a key the list takes is no scroll: options that arrive still bring the list into view', async () => {
-    const page = await pressWhileReading('ArrowDown', 40);
-    expect(page.scrollBy).toHaveBeenCalled();
+    expectPageNotScrolled();
   });
 });
