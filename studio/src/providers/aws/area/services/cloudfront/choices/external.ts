@@ -1,25 +1,15 @@
-import { ACMClient, ListCertificatesCommand } from '@aws-sdk/client-acm';
 import { IAMClient, ListServerCertificatesCommand } from '@aws-sdk/client-iam';
 
 import { createAwsClient } from '../../../../../../lib/aws/client-factory';
 import { sendRequest } from '../../../../../../lib/aws/request';
 import { LIST_BUCKETS, listBuckets } from '../../../components/bucket-list';
+import { LIST_CERTIFICATES, listCertificates } from '../../../components/certificate-list';
 import { creationDateText } from '../../../components/format-date';
 import { lambdaFunctionChoices as sharedLambdaFunctionChoices } from '../../../components/lambda-function-choices';
 import { LIST_VERSIONS, listFunctionVersionPage } from '../../../components/lambda-version-list';
 import { heldSource, option, PAGE_SIZE, pageOf } from './source';
 
-const acmClients = new Map<string, ACMClient>();
 const iamClients = new Map<string, IAMClient>();
-
-function acmClient(endpoint: string): ACMClient {
-  let client = acmClients.get(endpoint);
-  if (client === undefined) {
-    client = createAwsClient(ACMClient, { endpoint }, { maxAttempts: 1 });
-    acmClients.set(endpoint, client);
-  }
-  return client;
-}
 
 function iamClient(endpoint: string): IAMClient {
   let client = iamClients.get(endpoint);
@@ -50,18 +40,12 @@ export function bucketChoices(endpoint: string | undefined, pageSize = PAGE_SIZE
 }
 
 export function certificateChoices(endpoint: string | undefined, pageSize = PAGE_SIZE) {
-  const operation = 'ListCertificates';
   return heldSource(
     endpoint,
-    operation,
+    LIST_CERTIFICATES,
     'ACM certificates',
     async (at, _text, token, signal) => {
-      const command = new ListCertificatesCommand({ MaxItems: pageSize, NextToken: token });
-      const answer = await sendRequest(
-        operation,
-        (abortSignal) => acmClient(at).send(command, { abortSignal }),
-        signal,
-      );
+      const answer = await listCertificates(at, { MaxItems: pageSize, NextToken: token }, signal);
       return pageOf(answer.CertificateSummaryList, answer.NextToken, ({ CertificateArn, DomainName }) =>
         option(CertificateArn, CertificateArn, DomainName),
       );

@@ -12,16 +12,21 @@ import Table from '@cloudscape-design/components/table';
 import { useEffect, useRef, useState } from 'react';
 
 import { CopyValue } from '../../../components/copy-value';
-import { actionFailureItem, readFailureState, ReadFailure, useAnnouncer } from '../../../components/failure-states';
+import { actionFailureItem, readFailureState, useAnnouncer } from '../../../components/failure-states';
 import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { Ec2ReadFailure } from '../components/ec2-read-action';
+import { unavailableRead, unavailableReason } from '../components/ec2-read-unavailable';
 import { VolumeAttachDialog } from '../components/volume-attach-dialog';
 import { VolumeDeleteDialog } from '../components/volume-delete-dialog';
 import { VolumeDetachDialog } from '../components/volume-detach-dialog';
+import { volumeOutage } from '../components/volume-outage';
+import { VolumeOutage } from '../components/volume-read-failure';
+import { VolumeTags } from '../components/volume-tags';
 import { instanceHref, NONE } from '../format';
 import {
   attachVolume,
@@ -56,18 +61,51 @@ const actions = {
   delete: { operation: VOLUME_OPERATIONS.deleteVolume, label: 'Delete volume' },
 };
 
+/** Yes and No as returned; an answer without the field says neither. */
+function encryptedText(encrypted: boolean | undefined): string | undefined {
+  if (encrypted === undefined) return undefined;
+  return encrypted ? 'Yes' : 'No';
+}
+
+/** Why a volume in `state` cannot be attached. */
+function attachReason(state: string | undefined): string {
+  const rule = 'Only an available volume can be attached.';
+  return state === undefined ? rule : `${rule} The state of this volume is ${state}.`;
+}
+
 function Details({ volume }: { volume: Volume }) {
   return (
     <Container header={<Header variant="h2">Volume details</Header>}>
       <KeyValuePairs
         ariaLabel="Volume details"
         columns={3}
+        // Room for a whole volume ID and its copy control: at 390 wide the pairs stand one above the other.
+        minColumnWidth={220}
         items={[
           { label: 'Volume ID', value: <CopyValue label="Volume ID" kind="name" value={volume.id} /> },
           { label: 'Size', value: <ValueText kind="fixed" value={volumeSizeText(volume.size)} none={NONE} /> },
           { label: 'Type', value: <ValueText kind="fixed" value={volume.type} none={NONE} /> },
           { label: 'Availability Zone', value: <ValueText kind="fixed" value={volume.zone} none={NONE} /> },
           { label: 'State', value: <ValueText kind="fixed" value={volume.state} none={NONE} /> },
+          {
+            label: 'Encrypted',
+            value: <ValueText kind="fixed" value={encryptedText(volume.encrypted)} none={NONE} />,
+          },
+          {
+            label: 'KMS key',
+            value: (
+              <CopyValue
+                label="KMS key"
+                kind={volume.kmsKeyId?.startsWith('arn:') ? 'address' : 'name'}
+                value={volume.kmsKeyId}
+                none={NONE}
+              />
+            ),
+          },
+          {
+            label: 'Source snapshot',
+            value: <CopyValue label="Source snapshot" kind="name" value={volume.snapshotId} none={NONE} />,
+          },
         ]}
       />
     </Container>
@@ -181,6 +219,8 @@ function VolumeVisit({
   }, [tracking]);
   const volume = read?.found === true ? read.volume : undefined;
   const failureState = readFailure === undefined ? undefined : readFailureState(readFailure, connection, 'volume');
+  const outage = volumeOutage(connection, 'volume');
+  const unavailableDetail = unavailableRead(readFailure);
   const [seenFailure, setSeenFailure] = useState<string>();
   const [announcedTimeout, setAnnouncedTimeout] = useState<AttachmentChange>();
   const expiredChange = settlement?.expired === true ? settlement.change : undefined;
@@ -256,12 +296,19 @@ function VolumeVisit({
     },
   };
   const settling = tracking !== undefined;
+  const attachBlocked = settling || unavailable.includes('attach');
 
   let content;
-  if (failureState !== undefined) {
+  if (outage !== undefined) {
     content = (
       <Container>
-        <ReadFailure state={failureState} onRetry={refresh} />
+        <VolumeOutage state={outage} />
+      </Container>
+    );
+  } else if (readFailure !== undefined && failureState !== undefined) {
+    content = (
+      <Container>
+        <Ec2ReadFailure failure={readFailure} state={failureState} onRetry={refresh} />
       </Container>
     );
   } else if (read === undefined) {
@@ -290,6 +337,7 @@ function VolumeVisit({
             open({ action: 'detach', target });
           }}
         />
+        <VolumeTags tags={volume.tags ?? []} />
       </SpaceBetween>
     );
   }
@@ -305,28 +353,30 @@ function VolumeVisit({
                 <Button
                   iconName="refresh"
                   ariaLabel="Refresh"
-                  disabled={endpoint === undefined || pending}
+                  disabled={endpoint === undefined || pending || unavailableDetail !== undefined}
+                  {...(unavailableDetail !== undefined && { disabledReason: unavailableReason(unavailableDetail) })}
                   onClick={refresh}
                 />
                 {volume !== undefined && (
-                  <>
-                    <Button
-                      disabled={settling || volume.state !== 'available' || unavailable.includes('attach')}
-                      onClick={() => {
-                        open({ action: 'attach' });
-                      }}
-                    >
-                      Attach volume
-                    </Button>
-                    <Button
-                      disabled={settling || unavailable.includes('delete')}
-                      onClick={() => {
-                        open({ action: 'delete' });
-                      }}
-                    >
-                      Delete volume
-                    </Button>
-                  </>
+                  <Button
+                    disabled={attachBlocked || volume.state !== 'available'}
+                    {...(!attachBlocked && { disabledReason: attachReason(volume.state) })}
+                    onClick={() => {
+                      open({ action: 'attach' });
+                    }}
+                  >
+                    Attach volume
+                  </Button>
+                )}
+                {volume !== undefined && (
+                  <Button
+                    disabled={settling || unavailable.includes('delete')}
+                    onClick={() => {
+                      open({ action: 'delete' });
+                    }}
+                  >
+                    Delete volume
+                  </Button>
                 )}
               </SpaceBetween>
             }
@@ -375,8 +425,7 @@ function VolumeVisit({
 export function VolumePage({ connection, params }: ScreenPageProps) {
   useShowsResources(VOLUMES_WORD);
   const id = params['id'] ?? '';
-  const down = connection.result !== undefined && connection.result.kind !== 'connected';
-  const endpoint = down ? undefined : connection.engineOrigin;
+  const endpoint = volumeOutage(connection, 'volume') === undefined ? connection.engineOrigin : undefined;
   // Losing the connection ends the visit's reads and mutations, even when the engine origin stays the same.
   return <VolumeVisit key={JSON.stringify([id, endpoint])} connection={connection} id={id} endpoint={endpoint} />;
 }

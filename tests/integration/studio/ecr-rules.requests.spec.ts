@@ -77,9 +77,18 @@ for (const shape of [
     };
     const created = await api.createRule(studio.endpoint, input, studio.signal);
     expect(created.ecrRepositoryPrefix).toBe(g.prefix);
-    expect(created.upstreamRegistry).toBe(input.upstreamRegistry);
-    const { ecrRepositoryPrefix, upstreamRegistryUrl, upstreamRepositoryPrefix, credentialArn, customRoleArn } =
-      await g.read(g.prefix);
+    const stored = await g.read(g.prefix);
+    if (input.upstreamRegistry) {
+      const controlPrefix = `${g.prefix}-control`;
+      expect(await g.lookup(controlPrefix)).toBeUndefined();
+      const control = await g.ecr.createPullThroughCacheRule({ ...input, ecrRepositoryPrefix: g.own(controlPrefix) });
+      expect(created.upstreamRegistry).toBe(control.upstreamRegistry);
+      const storedControl = await g.read(controlPrefix);
+      expect(stored.upstreamRegistry).toBe(storedControl.upstreamRegistry);
+    } else {
+      expect(created.upstreamRegistry).toBe(input.upstreamRegistry);
+    }
+    const { ecrRepositoryPrefix, upstreamRegistryUrl, upstreamRepositoryPrefix, credentialArn, customRoleArn } = stored;
     expect({
       ecrRepositoryPrefix,
       upstreamRegistryUrl,

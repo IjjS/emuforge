@@ -5,7 +5,7 @@ import FormField from '@cloudscape-design/components/form-field';
 import Input from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
 import { DialogRefusal } from '../../../components/dialog-refusal';
@@ -14,7 +14,7 @@ import type { AreaConnection } from '../../../components/emulator-line';
 import type { FlashItem } from '../../../components/page-flash';
 import { usePageFlash } from '../../../components/page-flash';
 import { ValueText } from '../../../components/value-text';
-import { documentErrorText, documentTextForDisplay, POLICY_SKELETON } from '../document-text';
+import { documentTextForDisplay, isOneJsonValue, POLICY_SKELETON } from '../document-text';
 import { failureOf, useInlinePolicyDocument, usePutRolePolicy } from '../queries';
 import { DocumentEditor } from './document-editor';
 import { actionFailureItem, readFailureState } from './failures';
@@ -64,11 +64,6 @@ export interface InlinePolicyDialogProps {
   onClose: () => void;
 }
 
-interface Errors {
-  name?: string | undefined;
-  document?: string | undefined;
-}
-
 /** The refusal shown above the buttons. */
 function FailureAlert({ item }: { item: FlashItem }) {
   return (
@@ -84,11 +79,20 @@ export function InlinePolicyDialog({ role, mode, connection, roleMissing = false
   const editing = mode.kind === 'edit' ? mode.name : undefined;
   const [name, setName] = useState('');
   const [text, setText] = useState(editing === undefined ? POLICY_SKELETON : '');
-  const [errors, setErrors] = useState<Errors>({});
+  // Once a save was tried, each field's error follows what is typed.
+  const [submits, setSubmits] = useState(0);
   const [failure, setFailure] = useState<FlashItem>();
   const flash = usePageFlash();
   const put = usePutRolePolicy(engineOrigin);
   const pending = put.isPending;
+  const enteredNameError = mode.kind === 'add' ? inlineNameErrorText(name, role, mode.held) : undefined;
+  // The role is read again before the dialog closes: the name being saved, or saved, is then among those held.
+  const nameError = submits > 0 && !pending && !put.isSuccess ? enteredNameError : undefined;
+  // The name is corrected first: each save it stops brings its error into view, which a scrolled dialog hides above.
+  const nameErrorRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    nameErrorRef.current?.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  }, [submits]);
 
   const document = useInlinePolicyDocument({
     endpoint: engineOrigin,
@@ -116,12 +120,8 @@ export function InlinePolicyDialog({ role, mode, connection, roleMissing = false
       return;
     }
     const policy = editing ?? name;
-    const found: Errors = {
-      ...(mode.kind === 'add' && { name: inlineNameErrorText(name, role, mode.held) }),
-      document: documentErrorText(text),
-    };
-    setErrors(found);
-    if (found.name !== undefined || found.document !== undefined) {
+    setSubmits((count) => count + 1);
+    if (enteredNameError !== undefined || !isOneJsonValue(text)) {
       return;
     }
     setFailure(undefined);
@@ -159,7 +159,8 @@ export function InlinePolicyDialog({ role, mode, connection, roleMissing = false
       <DocumentEditor
         ref={documentRef}
         label="Policy document"
-        errorText={errors.document}
+        submits={submits}
+        precededByError={nameError !== undefined}
         value={text}
         disabled={pending}
         onChange={(next) => {
@@ -228,11 +229,15 @@ export function InlinePolicyDialog({ role, mode, connection, roleMissing = false
       >
         <SpaceBetween size="m">
           {editing === undefined ? (
-            <FormField label="Policy name" constraintText={NAME_RULE} errorText={errors.name}>
+            <FormField
+              label="Policy name"
+              constraintText={NAME_RULE}
+              errorText={nameError && <span ref={nameErrorRef}>{nameError}</span>}
+            >
               <Input
                 value={name}
                 disabled={pending}
-                invalid={errors.name !== undefined}
+                invalid={nameError !== undefined}
                 onChange={({ detail }) => {
                   setName(detail.value);
                 }}

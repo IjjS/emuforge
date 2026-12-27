@@ -1,0 +1,7 @@
+/* The endpoint's ARN in a creation's receipt (issue 88, final critique r1). The link's own underline is not painted
+   through the boxes that hold an address's parts, and in a flash the link has the sentence's colour, so each part
+   draws the underline itself. The area's own elements inside Cloudscape's link; where the value breaks stays the
+   area's (`components/value-text.css`). */
+.acm-acme-endpoint-receipt .aws-area-value-part {
+  text-decoration: underline;
+}

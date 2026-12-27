@@ -181,6 +181,18 @@ function mount({ context = 'default', starting, paths, pathValidation, choices =
   return { saved, setTargets: (current: BehaviorTargets) => view.rerender(tree(current)) };
 }
 
+/**
+ * Answers a query for a lone class from the document's class index, with the element `querySelector` would find.
+ * Cloudscape asks the document for its theme class on each render of a Select, and jsdom walks every node when no
+ * element has it, so the cost of many rows grows with the square of their number.
+ */
+function indexClassQueries() {
+  const query = document.querySelector.bind(document);
+  vi.spyOn(document, 'querySelector').mockImplementation((selector: string) =>
+    /^\.[\w-]+$/.test(selector) ? document.getElementsByClassName(selector.slice(1)).item(0) : query(selector),
+  );
+}
+
 function click(name: string) {
   fireEvent.click(screen.getByRole('button', { name }));
 }
@@ -746,6 +758,7 @@ describe('path precedence and targets', () => {
       counted([...rows, { ...CONFIG, PathPattern: '/extra' }]),
     );
     expect(validatePathBehaviors(tooMany, targets).list).toBe('Use at most 74 path behaviors.');
+    indexClassQueries();
     mount({ context: 'path', paths: counted(rows) });
     expect(screen.getByRole('button', { name: 'Add path behavior' })).toBeDisabled();
   });

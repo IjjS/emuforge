@@ -2,7 +2,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../../../lib/aws/client-factory';
 import type { CheckResult } from '../../../../../../lib/engine/engine-client';
@@ -39,6 +39,7 @@ function connectedResult(): CheckResult {
 
 let nextPort = 9350;
 let connection: AreaConnection;
+let client: QueryClient;
 
 function Area() {
   const { pathname } = useLocation();
@@ -93,7 +94,7 @@ function open() {
   const router = createMemoryRouter([{ path: '/aws/*', element: <Area /> }], {
     initialEntries: ['/aws/iam/policies/create'],
   });
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />
@@ -146,8 +147,95 @@ function submit() {
   fireEvent.click(screen.getByRole('button', { name: 'Create policy' }));
 }
 
+/** What of the form's alert takes the focus. */
+function refusal(): Element | null | undefined {
+  return createWrapper(document.body)
+    .findForm()
+    ?.findContent()
+    ?.findAlert()
+    ?.getElement()
+    .querySelector('[tabindex="-1"]');
+}
+
 function cancel() {
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+}
+
+/** The draft of issue 885, whose fault is its last sign, and the whole error a submit gives it. */
+const TRAILING_COMMA = '{"Statement": [],}';
+const TRAILING_COMMA_ERROR = 'Enter the policy as one JSON value. Line 1, column 18.';
+
+/** The two submits of a case: each with the document's error already shown before it. */
+const ATTEMPTS = [
+  ['first', undefined],
+  ['again, the error out of view and nothing edited', TRAILING_COMMA_ERROR],
+] as const;
+
+/**
+ * Models the scroll around `field` from here on, for jsdom lays nothing out: a view of 400 px, at the top of what it
+ * scrolls, where the error the field names as its own stands from 900 to 920 px and everything else at the top. What
+ * is brought into view is moved to the view's middle and noted: whether it is that error, its text at that moment,
+ * where it is asked to be put, and what has the focus.
+ */
+function modelScroll(field: HTMLElement) {
+  const [viewHeight, errorTop, errorHeight] = [400, 900, 20];
+  const reveals: { ownError: boolean; text: string | null; block: unknown; focused: Element | null }[] = [];
+  let scrolled = 0;
+  const ownError = () => {
+    const described = (field.getAttribute('aria-describedby') ?? '').split(' ');
+    return createWrapper(document.body)
+      .findAllFormFields()
+      .flatMap((formField) => formField.findError()?.getElement() ?? [])
+      .find((error) => described.some((id) => document.getElementById(id)?.contains(error)));
+  };
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return ownError()?.contains(this) ? new DOMRect(0, errorTop - scrolled, 300, errorHeight) : new DOMRect();
+  });
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    value(this: HTMLElement, options?: ScrollIntoViewOptions) {
+      const isOwnError = ownError()?.contains(this) === true;
+      scrolled = isOwnError ? errorTop + errorHeight / 2 - viewHeight / 2 : 0;
+      reveals.push({
+        ownError: isOwnError,
+        text: this.textContent,
+        block: options?.block,
+        focused: document.activeElement,
+      });
+    },
+  });
+  onTestFinished(() => {
+    if (original === undefined) {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    } else {
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+    }
+  });
+  return {
+    /** What was brought into view since the last call. */
+    take: () => reveals.splice(0),
+    /** Scrolls back to the top, away from the error. */
+    leaveError: () => {
+      scrolled = 0;
+    },
+    /** The field's own error: its text, and whether the whole of it is in the view. */
+    error: () => {
+      const error = ownError();
+      const box = error?.getBoundingClientRect();
+      return {
+        text: error?.textContent,
+        inView: box !== undefined && box.top >= 0 && box.bottom <= viewHeight,
+      };
+    },
+  };
+}
+
+/** Waits for the end of every save begun, which counts as begun from the click on: what was sent is known then. */
+async function savesEnded() {
+  await waitFor(() => {
+    expect(client.isMutating()).toBe(0);
+  });
 }
 
 describe('"Create policy"', () => {
@@ -215,6 +303,151 @@ describe('"Create policy"', () => {
     expect(createPolicy).not.toHaveBeenCalled();
   });
 
+  // Test criteria, "Unit s3 — …/create-policy-page.test.tsx" (issue 852).
+  describe('the JSON error', () => {
+    const MALFORMED = '{\n  "Statement": [],\n  }';
+    const SHIFTED = '{\n  "Statement": [],\n }';
+    const CORRECTED = '{\n  "Statement": []\n  }';
+    const SENTENCE = 'Enter the policy as one JSON value.';
+
+    const errors = () =>
+      createWrapper(document.body)
+        .findAllFormFields()
+        .flatMap((field) => field.findError()?.getElement().textContent ?? []);
+
+    function expectError(message: string) {
+      expect(errors()).toEqual([message]);
+      expect(documentField()).toHaveAttribute('aria-invalid', 'true');
+    }
+
+    function expectNoError() {
+      expect(errors()).toEqual([]);
+      expect(documentField()).not.toHaveAttribute('aria-invalid', 'true');
+    }
+
+    it('says where on "Create policy", with the focus on the document, and "Format JSON" alone, and follows the text between', async () => {
+      open();
+      await opened();
+      type(nameField(), 'p-new');
+      type(documentField(), MALFORMED);
+      expectNoError();
+      nameField().focus();
+      submit();
+      expectError(`${SENTENCE} Line 3, column 3.`);
+      expect(documentField()).toHaveFocus();
+      expect(documentField()).toHaveValue(MALFORMED);
+
+      type(documentField(), SHIFTED);
+      expectError(SENTENCE);
+      type(documentField(), MALFORMED);
+      expectError(SENTENCE);
+
+      type(documentField(), SHIFTED);
+      fireEvent.click(screen.getByRole('button', { name: 'Format JSON' }));
+      expect(documentField()).toHaveValue(SHIFTED);
+      expectError(`${SENTENCE} Line 3, column 2.`);
+      type(documentField(), MALFORMED);
+      expectError(SENTENCE);
+      nameField().focus();
+      submit();
+      expectError(`${SENTENCE} Line 3, column 3.`);
+      expect(documentField()).toHaveFocus();
+
+      type(documentField(), CORRECTED);
+      expectNoError();
+      fireEvent.click(screen.getByRole('button', { name: 'Format JSON' }));
+      expect(documentField()).toHaveValue('{\n  "Statement": []\n}');
+      expectNoError();
+      type(documentField(), MALFORMED);
+      expectError(SENTENCE);
+      expect(createPolicy).not.toHaveBeenCalled();
+    });
+
+    it('follows the text after a first submit the service refused, before another submit', async () => {
+      createPolicy.mockRejectedValue(
+        new api.IamError({
+          kind: 'other',
+          operation: 'CreatePolicy',
+          code: 'MalformedPolicyDocument',
+          message: 'Syntax errors in policy.',
+        }),
+      );
+      open();
+      await opened();
+      type(nameField(), 'p-new');
+      type(documentField(), DOC_A);
+      submit();
+      expect(await screen.findByText(/Syntax errors in policy\./)).toBeInTheDocument();
+      expectNoError();
+
+      type(documentField(), MALFORMED);
+      expectError(SENTENCE);
+      expect(createPolicy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // Test criteria, "Unit s3 — pages/create-policy-page.test.tsx" (issue 881, R4).
+  it('brings the document’s whole error into view on each submit it stops, the same text again too', async () => {
+    const router = open();
+    await opened();
+    type(nameField(), 'p-new');
+    type(documentField(), TRAILING_COMMA);
+    const view = modelScroll(documentField());
+    const { location } = router.state;
+
+    for (const [attempt, shown] of ATTEMPTS) {
+      view.leaveError();
+      nameField().focus();
+      expect(view.error(), attempt).toEqual({ text: shown, inView: false });
+      expect(view.take(), attempt).toEqual([]);
+
+      submit();
+      expect(view.take(), attempt).toEqual([
+        { ownError: true, text: TRAILING_COMMA_ERROR, block: 'center', focused: documentField() },
+      ]);
+      expect(view.error(), attempt).toEqual({ text: TRAILING_COMMA_ERROR, inView: true });
+      await savesEnded();
+      expect(createPolicy, attempt).not.toHaveBeenCalled();
+      expect(documentField(), attempt).toHaveFocus();
+      expect(documentField(), attempt).toHaveValue(TRAILING_COMMA);
+      expect(nameField(), attempt).toHaveValue('p-new');
+      expect(router.state.location, attempt).toEqual(location);
+      expect(router.state.location.pathname, attempt).toBe('/aws/iam/policies/create');
+    }
+  });
+
+  it('focuses the first field to correct: name, path, description, document, tag; the document’s error comes into view in its turn alone', async () => {
+    open();
+    await opened();
+    type(pathField(), 'team/');
+    type(descriptionField(), 'd'.repeat(1001));
+    type(documentField(), TRAILING_COMMA);
+    addTag('aws:team', '');
+    const view = modelScroll(documentField());
+
+    submit();
+    expect(nameField()).toHaveFocus();
+    type(nameField(), 'p-new');
+    submit();
+    expect(pathField()).toHaveFocus();
+    type(pathField(), '/team/');
+    submit();
+    expect(descriptionField()).toHaveFocus();
+    type(descriptionField(), 'made in studio');
+    expect(view.take()).toEqual([]);
+
+    submit();
+    expect(documentField()).toHaveFocus();
+    expect(view.take().map(({ ownError, text }) => [ownError, text])).toEqual([[true, TRAILING_COMMA_ERROR]]);
+    type(documentField(), DOC_A);
+    submit();
+    expect(
+      tagEditor().findRow(1)?.findField(1)?.findControl()?.findInput()?.findNativeInput().getElement(),
+    ).toHaveFocus();
+    expect(view.take()).toEqual([]);
+    expect(createPolicy).not.toHaveBeenCalled();
+  });
+
   it('shows each field its message when several are wrong at once', async () => {
     open();
     await opened();
@@ -224,7 +457,7 @@ describe('"Create policy"', () => {
 
     expect(await screen.findByText('Enter a policy name.')).toBeTruthy();
     expect(screen.getByText('The description can have up to 1000 characters.')).toBeTruthy();
-    expect(screen.getByText('Enter the policy as one JSON value.')).toBeTruthy();
+    expect(screen.getByText('Enter the policy as one JSON value. Line 1, column 2.')).toBeTruthy();
     expect(createPolicy).not.toHaveBeenCalled();
   });
 
@@ -411,6 +644,9 @@ describe('"Create policy"', () => {
     await waitFor(() => {
       expect(screen.getByRole('main').textContent).toContain(words);
     });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(refusal());
+    });
     expect(router.state.location.pathname).toBe('/aws/iam/policies/create');
     expect(nameField().value).toBe('p-new');
     expect(documentField().value).toBe(DOC_A);
@@ -438,6 +674,7 @@ describe('"Create policy"', () => {
         createWrapper(document.body).findForm()?.findContent()?.findAlert()?.findContent().getElement().textContent,
       ).toContain('MalformedPolicyDocument: Syntax errors in policy.');
     });
+    expect(document.activeElement).toBe(refusal());
     expect(router.state.location.pathname).toBe('/aws/iam/policies/create');
     expect(screen.getByRole('heading', { level: 1, name: 'Create policy' })).toBeInTheDocument();
     expect(nameField().value).toBe('p-refused');

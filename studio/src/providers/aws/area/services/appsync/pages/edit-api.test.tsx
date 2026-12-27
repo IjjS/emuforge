@@ -448,7 +448,7 @@ it('replaces modes, provider order and held choices while clearing optional sett
   await pickHeld('Lambda authorizer', FUNCTION, provider(2));
   enter('Authorizer result TTL', '0', provider(2));
   await pickHeld('Merged API execution role', NEW_ROLE);
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Configure logging' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Configure logging' }));
   enter('Owner contact', '');
   pick('Introspection', '');
   enter('Resolver count limit', '');

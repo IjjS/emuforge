@@ -1,0 +1,7 @@
+/* The certificate's ID in a request or import receipt (issue 88, final critique r2). The link's own underline is not
+   painted through the box that holds a name, and in a flash the link has the sentence's colour, so the name draws the
+   underline itself. The area's own element inside Cloudscape's link; where the value breaks stays the area's
+   (`components/value-text.css`). */
+.acm-certificate-receipt .aws-area-value-name {
+  text-decoration: underline;
+}

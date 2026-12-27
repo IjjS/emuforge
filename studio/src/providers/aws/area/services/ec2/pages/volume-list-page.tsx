@@ -7,15 +7,21 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table from '@cloudscape-design/components/table';
 import { useState } from 'react';
 
-import { ReadFailure, readFailureState } from '../../../components/failure-states';
+import { readFailureState } from '../../../components/failure-states';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { Ec2ReadFailure } from '../components/ec2-read-action';
+import { unavailableRead, unavailableReason } from '../components/ec2-read-unavailable';
+import { volumeOutage } from '../components/volume-outage';
+import { VolumeOutage } from '../components/volume-read-failure';
 import { NONE } from '../format';
 import type { Volume } from '../volume-api';
 import { CREATE_VOLUME_PATH, VOLUMES_WORD, volumeHref, volumeSizeText } from '../volume-format';
 import { useVolumeListing } from '../volume-queries';
+
+const LIST = 'volume list';
 
 function VolumeListing({
   connection,
@@ -24,7 +30,29 @@ function VolumeListing({
   const handleFollow = useFollow();
   const [generation, setGeneration] = useState(0);
   const listing = useVolumeListing(endpoint, generation);
-  const failure = listing.failure && readFailureState(listing.failure, connection, 'volume list');
+  const outage = volumeOutage(connection, LIST);
+  const unavailable = unavailableRead(listing.failure);
+  // Without an endpoint the listing waits for one. During an outage none is coming, so nothing is loading.
+  const loading = listing.loading && outage === undefined;
+
+  let empty;
+  if (outage !== undefined) {
+    empty = <VolumeOutage state={outage} />;
+  } else if (listing.failure !== undefined) {
+    empty = (
+      <Ec2ReadFailure
+        failure={listing.failure}
+        state={readFailureState(listing.failure, connection, LIST)}
+        onRetry={listing.refresh}
+      />
+    );
+  } else {
+    empty = (
+      <Box textAlign="center" variant="strong">
+        {listing.pastEnd ? 'No more volumes' : 'No volumes'}
+      </Box>
+    );
+  }
 
   return (
     <Table<Volume>
@@ -57,17 +85,9 @@ function VolumeListing({
           cell: ({ zone }) => <ValueText kind="fixed" value={zone} none={NONE} />,
         },
       ]}
-      loading={listing.loading}
+      loading={loading}
       loadingText="Loading volumes"
-      empty={
-        failure === undefined ? (
-          <Box textAlign="center" variant="strong">
-            {listing.pastEnd ? 'No more volumes' : 'No volumes'}
-          </Box>
-        ) : (
-          <ReadFailure state={failure} onRetry={listing.refresh} />
-        )
-      }
+      empty={empty}
       header={
         <Header
           variant="awsui-h1-sticky"
@@ -77,7 +97,9 @@ function VolumeListing({
               <Button
                 iconName="refresh"
                 ariaLabel="Refresh"
-                loading={listing.loading}
+                loading={loading}
+                disabled={outage !== undefined || unavailable !== undefined}
+                {...(unavailable !== undefined && { disabledReason: unavailableReason(unavailable) })}
                 onClick={() => setGeneration((current) => current + 1)}
               />
               <Button variant="primary" href={CREATE_VOLUME_PATH} onFollow={handleFollow}>
@@ -94,7 +116,7 @@ function VolumeListing({
           currentPageIndex={listing.currentPage}
           pagesCount={listing.pagesCount}
           openEnd={listing.openEnd}
-          disabled={listing.loading}
+          disabled={loading || outage !== undefined || unavailable !== undefined}
           ariaLabels={{
             nextPageLabel: 'Next page',
             previousPageLabel: 'Previous page',
@@ -109,7 +131,7 @@ function VolumeListing({
 
 export function VolumeListPage({ connection }: ScreenPageProps) {
   useShowsResources(VOLUMES_WORD);
-  const down = connection.result !== undefined && connection.result.kind !== 'connected';
-  const endpoint = down ? undefined : connection.engineOrigin;
+  // Losing the connection ends the listing with its page and tokens, even when the engine origin stays the same.
+  const endpoint = volumeOutage(connection, LIST) === undefined ? connection.engineOrigin : undefined;
   return <VolumeListing key={endpoint} connection={connection} endpoint={endpoint} />;
 }
