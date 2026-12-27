@@ -388,11 +388,35 @@ describe('a DB cluster', () => {
       expect(screen.queryByRole('button', { name: `Copy ${COMPOSE}` })).toBeNull();
     }
 
-    /** Presses "Copy {label}" and expects `status` beside it, with `value` the one thing written. */
+    /** The section headed "Connection". */
+    function connectionSection() {
+      const section = PAGE.findAllContainers().find((item) =>
+        text(item.findHeader()?.getElement() as Element).startsWith('Connection'),
+      );
+      if (section === undefined) throw new Error('Missing the section "Connection".');
+      return createWrapper(section.getElement());
+    }
+
+    /** The one copy control of the section whose button is named "Copy {label}". */
+    function copyControl(label: string) {
+      const button = screen.getByRole('button', { name: `Copy ${label}` });
+      const copy = connectionSection()
+        .findAllCopyToClipboards()
+        .find((item) => item.findCopyButton().getElement() === button);
+      if (copy === undefined) throw new Error(`Missing the copy control "Copy ${label}".`);
+      return copy;
+    }
+
+    /** Presses "Copy {label}" beside `value` and expects `status` of it, with `value` the one thing written. */
     async function expectCopy(label: string, value: string, status = `${label} copied`) {
       writeText.mockClear();
-      fireEvent.click(screen.getByRole('button', { name: `Copy ${label}` }));
-      expect(await screen.findByText(status)).toBeInTheDocument();
+      const copy = copyControl(label);
+      expect(text(copy.findDisplayedText()?.getElement() as Element)).toBe(value);
+      fireEvent.click(copy.findCopyButton().getElement());
+      await waitFor(() => {
+        const shown = copyControl(label).findStatusText({ popoverRenderWithPortal: false });
+        expect(shown?.getElement().textContent).toBe(status);
+      });
       expect(writeText).toHaveBeenCalledExactlyOnceWith(value);
     }
 
@@ -414,10 +438,13 @@ describe('a DB cluster', () => {
       open(PATH);
       await loaded();
 
-      const copy = screen.getByRole('button', { name: `Copy ${COMPOSE}` });
-      const section = screen.getByText(COMPOSE).parentElement?.parentElement as HTMLElement;
-      expect(section).toContainElement(copy);
-      expect([...section.querySelectorAll('.aws-area-value-address')].map(text)).toEqual(['127.0.0.1:28703']);
+      const section = connectionSection();
+      expect(section.getElement()).toContainElement(screen.getByText(COMPOSE));
+      expect(screen.getByText(COMPOSE)).toBeVisible();
+      // The Compose address once, then the reported values: no other address of the section is offered.
+      expect(
+        section.findAllCopyToClipboards().map((copy) => text(copy.findDisplayedText()?.getElement() as Element)),
+      ).toEqual(['127.0.0.1:28703', '127.0.0.1:28703', '127.0.0.1:28707', String(port), 'admin1', 'aurdb']);
       expect(screen.queryByText(UNAVAILABLE)).toBeNull();
       await expectCopy(COMPOSE, '127.0.0.1:28703');
       await expectReported('Writer endpoint', '127.0.0.1:28703');
@@ -472,6 +499,8 @@ describe('a DB cluster', () => {
       'db.local/path:28703',
       'db.local:',
       'db.local:0',
+      'db.local:00000',
+      'db.local:065536',
       'db.local:65536',
       'db.local:-1',
       'db.local:3.5',
@@ -506,6 +535,20 @@ describe('a DB cluster', () => {
         expect(pairsOf('Connection')['Writer endpoint']).toBe(`${host}:28703`);
       },
     );
+
+    it.each([
+      { endpoint: 'db.local:028703', address: '127.0.0.1:28703' },
+      { endpoint: 'db.local:00001', address: '127.0.0.1:1' },
+    ])('is $address for the writer endpoint "$endpoint", which stays as reported', async ({ endpoint, address }) => {
+      answer(found({ endpoint }));
+      open(PATH);
+      await loaded();
+
+      expect(composeAddresses()).toEqual([address]);
+      expect(screen.queryByText(UNAVAILABLE)).toBeNull();
+      await expectCopy(COMPOSE, address);
+      await expectReported('Writer endpoint', endpoint);
+    });
 
     it('follows the writer endpoint of a later answer, and goes when it has no port', async () => {
       answer(found({ endpoint: 'db.local:28703' }));
@@ -564,8 +607,7 @@ describe('a DB cluster', () => {
         open(PATH);
         await loaded();
 
-        const section = screen.getByText(COMPOSE).parentElement?.parentElement as HTMLElement;
-        expect(section).toContainElement(screen.getByText(portField(28703)));
+        expect(connectionSection().getElement()).toContainElement(screen.getByText(portField(28703)));
         expect(screen.getByText(portField(28703))).toBeVisible();
         expect(screen.getByText(GUIDANCE)).toBeVisible();
         expect(pairsOf('Connection')['Port']).toBe(String(port));
