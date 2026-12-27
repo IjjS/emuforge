@@ -369,18 +369,25 @@ function useTopicRequest(endpoint: string | undefined, arn: string) {
   return { request, notImplemented: unavailable.includes(operation) };
 }
 
-/** What a reader of the topic shows once `GetTopicAttributes` answered 501, here or elsewhere. */
-const TOPIC_NOT_IMPLEMENTED: SnsRead<TopicRead> = {
-  value: undefined,
-  failure: { kind: 'not-implemented', operation: OPERATIONS.getTopicAttributes },
-  loading: false,
-  refresh: () => undefined,
-};
+/**
+ * What a reader of the topic shows once `GetTopicAttributes` answered 501, here or elsewhere: `value`, what it had read
+ * before, beside the failure. A read of its own still in flight then is waited for, and decides.
+ */
+function topicNotImplemented(value: TopicRead | undefined, reading: boolean): SnsRead<TopicRead> {
+  const waits = reading && value !== undefined;
+  return {
+    value,
+    failure: waits ? undefined : { kind: 'not-implemented', operation: OPERATIONS.getTopicAttributes },
+    loading: waits,
+    refresh: () => undefined,
+  };
+}
 
 /**
  * The topic's attributes, or "not found"; not asked again once `GetTopicAttributes` answered 501, on this page or
- * another. With `keeps`, a found topic stays the value while "Refresh" reads that same topic again; after a failed
- * read, "not found" or a change of topic there is nothing to keep.
+ * another. A 501 to another reader leaves the value this one has read, beside the failure; a 501 to this one leaves
+ * none. With `keeps`, a found topic stays the value while "Refresh" reads that same topic again; after a failed read,
+ * "not found" or a change of topic there is nothing to keep.
  */
 export function useTopic(endpoint: string | undefined, arn: string, enabled = true, keeps = false): SnsRead<TopicRead> {
   const [mount] = useState(() => (mounts += 1));
@@ -413,7 +420,7 @@ export function useTopic(endpoint: string | undefined, arn: string, enabled = tr
     }
   }, [enabled, canKeep]);
   if (notImplemented) {
-    return TOPIC_NOT_IMPLEMENTED;
+    return topicNotImplemented(query.isError ? undefined : query.data, query.isFetching);
   }
   return {
     value: query.data,
@@ -429,7 +436,8 @@ function topicTypeKey(endpoint: string | undefined, arn: string) {
 
 /**
  * The topic as a subscription's settings need it, for its type: a read of their own beside the page's, not asked again
- * once `GetTopicAttributes` answered 501 to either.
+ * once `GetTopicAttributes` answered 501 to either. The value of an earlier answer stays beside that failure, as beside
+ * any other.
  */
 export function useTopicType(endpoint: string | undefined, arn: string): SnsRead<TopicRead> {
   const { request, notImplemented } = useTopicRequest(endpoint, arn);
@@ -447,7 +455,7 @@ export function useTopicType(endpoint: string | undefined, arn: string): SnsRead
     void refetch();
   }, [refetch]);
   if (notImplemented) {
-    return TOPIC_NOT_IMPLEMENTED;
+    return topicNotImplemented(query.data, query.isFetching);
   }
   return {
     value: query.data,

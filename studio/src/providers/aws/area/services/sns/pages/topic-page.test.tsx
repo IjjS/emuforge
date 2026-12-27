@@ -39,6 +39,7 @@ vi.mock('../api', async (importOriginal) => {
     setSubscriptionSetting: vi.fn(),
     confirmSubscription: vi.fn(),
     listSubscriptions: vi.fn(),
+    getSubscriptionSettings: vi.fn(),
     publish: vi.fn(),
     publishBatch: vi.fn(),
     readDelivery: vi.fn(),
@@ -1563,6 +1564,14 @@ describe('GetTopicAttributes answered 501, across the topic page and "Create sub
     retry()?.click();
     expect(PAGE.findForm()).toBeNull();
   };
+  /** The page's "Refresh" is shown, unavailable with the reason; pressing it changes nothing. */
+  const expectRefreshUnavailable = () => {
+    const refresh = pageActions()?.findButton();
+    expect(refresh?.getElement()).toHaveAccessibleName('Refresh');
+    expect(refresh?.isDisabled()).toBe(true);
+    expect(refresh?.getElement()).toHaveAccessibleDescription(REASON);
+    refresh?.click();
+  };
   /** The topic page names the operation; its "Refresh" is shown, unavailable, and sends nothing. */
   const expectPageUnavailable = async (name: string) => {
     await waitFor(() => {
@@ -1571,10 +1580,7 @@ describe('GetTopicAttributes answered 501, across the topic page and "Create sub
         'The emulator answered 501 Not Implemented for GetTopicAttributes.',
       );
     });
-    const refresh = pageActions()?.findButton();
-    expect(refresh?.getElement()).toHaveAccessibleName('Refresh');
-    expect(refresh?.isDisabled()).toBe(true);
-    refresh?.click();
+    expectRefreshUnavailable();
     expect(PAGE.findTabs()).toBeNull();
   };
 
@@ -1615,6 +1621,119 @@ describe('GetTopicAttributes answered 501, across the topic page and "Create sub
     followTopicBreadcrumb('orders');
     await expectPageUnavailable('orders');
     expect(reads()).toBe(1);
+  });
+
+  it('to the open settings’ own read → the topic, the tab and a typed draft stay below the named refusal; not sent again here or on another page', async () => {
+    const DRAFT = '{"color":["blue"]}';
+    const typeRead = hold<api.TopicRead>();
+    vi.mocked(api.getTopic)
+      .mockResolvedValueOnce(standard({ pending: 0 }))
+      .mockReturnValueOnce(typeRead.promise)
+      .mockRejectedValue(notImplemented());
+    vi.mocked(api.listSubscriptions).mockResolvedValue({
+      subscriptions: [{ protocol: 'email', endpoint: 'dev@example.com', arn: `${ARN}:1`, pending: false }],
+    });
+    vi.mocked(api.getSubscriptionSettings).mockReset().mockResolvedValue({
+      FilterPolicy: '{"color":["red"]}',
+      FilterPolicyScope: 'MessageAttributes',
+      RawMessageDelivery: 'false',
+    });
+    const router = open(pathOf(ARN));
+    await loaded();
+    const table = () => tabContent()?.findTable();
+    await waitFor(() => {
+      expect(table()?.findRows()).toHaveLength(1);
+    });
+    table()?.findRowSelectionArea(1)?.click();
+    const settings = table()?.findHeaderSlot()?.findHeader()?.findActions()?.findButton();
+    expect(settings?.getElement()).toHaveTextContent('Subscription settings');
+    settings?.click();
+    const policy = () =>
+      tabContent()
+        ?.findContainer('[data-testid="subscription-settings"]')
+        ?.findContent()
+        .findFormField('[data-testid="subscription-filter-policy"]')
+        ?.findControl()
+        ?.findTextarea()
+        ?.findNativeTextarea()
+        .getElement();
+    await waitFor(() => {
+      expect(policy()).toBeEnabled();
+    });
+    const typed = policy() as HTMLTextAreaElement;
+    typed.focus();
+    fireEvent.change(typed, { target: { value: DRAFT } });
+    expect(reads()).toBe(2);
+    expect(pageContent()?.findAlert()).toBeNull();
+
+    await act(async () => {
+      typeRead.reject(notImplemented());
+      await typeRead.promise.catch(() => undefined);
+    });
+    const expectKept = async () => {
+      await waitFor(() => {
+        const alert = pageContent()?.findAlert();
+        expect(text(alert?.findHeader()?.getElement())).toBe('Not implemented by the emulator');
+        expect(text(alert?.findContent().getElement())).toBe(
+          'The emulator answered 501 Not Implemented for GetTopicAttributes.',
+        );
+      });
+      expect(details()['Display name']).toBe('Orders');
+      expect(activeTab()).toBe('Subscriptions');
+      expect(policy()).toBe(typed);
+      expect(typed).toHaveValue(DRAFT);
+      expect(typed).toHaveFocus();
+    };
+    await expectKept();
+    expectRefreshUnavailable();
+    await expectKept();
+
+    // A reconnection reads the open settings again, and the topic for neither reader.
+    connection.set(notStartedResult());
+    connection.set(connectedResult());
+    await waitFor(() => {
+      expect(api.getSubscriptionSettings).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(typed).toBeEnabled();
+    });
+    await expectKept();
+    expect(reads()).toBe(2);
+
+    await act(() => router.navigate(formOf(ARN)));
+    await expectFormUnavailable();
+    followTopicBreadcrumb('orders');
+    await expectPageUnavailable('orders');
+    await act(() => router.navigate(pathOf(OTHER)));
+    await expectPageUnavailable('invoices');
+    expect(reads()).toBe(2);
+  });
+
+  it('to the open settings’ own read, then another topic in the same page → the topic read before is not shown for it, or again on return', async () => {
+    vi.mocked(api.getTopic)
+      .mockResolvedValueOnce(standard({ pending: 0 }))
+      .mockRejectedValue(notImplemented());
+    vi.mocked(api.listSubscriptions).mockResolvedValue({
+      subscriptions: [{ protocol: 'email', endpoint: 'dev@example.com', arn: `${ARN}:1`, pending: false }],
+    });
+    vi.mocked(api.getSubscriptionSettings).mockReset().mockResolvedValue({});
+    const router = open(pathOf(ARN));
+    await loaded();
+    const table = () => tabContent()?.findTable();
+    await waitFor(() => {
+      expect(table()?.findRows()).toHaveLength(1);
+    });
+    table()?.findRowSelectionArea(1)?.click();
+    table()?.findHeaderSlot()?.findHeader()?.findActions()?.findButton()?.click();
+    await waitFor(() => {
+      expect(pageContent()?.findAlert()).not.toBeNull();
+    });
+    expect(PAGE.findTabs()).not.toBeNull();
+    await act(() => router.navigate(pathOf(OTHER)));
+    await expectPageUnavailable('invoices');
+    await act(() => router.navigate(pathOf(ARN)));
+    await expectPageUnavailable('orders');
+    expect(reads()).toBe(2);
   });
 
   it('any other refusal of the form’s read is not remembered → the topic page reads the topic, and so does the form again', async () => {

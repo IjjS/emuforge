@@ -444,6 +444,72 @@ describe('GetTopicAttributes answered 501', () => {
       expect(calls).toHaveLength(2);
     },
   );
+
+  const topicNamed = (displayName: string) => ({
+    found: true as const,
+    topic: { arn: TOPIC, displayName, fifo: false, contentBasedDeduplication: false },
+  });
+  /** The page and the open settings, each with its first answer, then both reading the topic again. */
+  async function bothReadAgain() {
+    const calls = held(api.getTopic);
+    const { result } = renderHook(
+      () => ({
+        page: useTopic(ENDPOINT, TOPIC, true, true),
+        type: useTopicType(ENDPOINT, TOPIC),
+      }),
+      { wrapper },
+    );
+    await nth(calls, 1);
+    act(() => {
+      calls[0]?.resolve(topicNamed('First'));
+      calls[1]?.resolve(topicNamed('First'));
+    });
+    await waitFor(() => {
+      expect([result.current.page.value, result.current.type.value]).toEqual([
+        topicNamed('First'),
+        topicNamed('First'),
+      ]);
+    });
+    act(() => {
+      result.current.page.refresh();
+    });
+    const page = await nth(calls, 2);
+    act(() => {
+      result.current.type.refresh();
+    });
+    const type = await nth(calls, 3);
+    return { calls, result, page, type };
+  }
+
+  it.each(['found', 'refused'] as const)(
+    "to the settings' read while the page's is in flight → both keep their value; the page's own answer, %s, decides",
+    async (answer) => {
+      const { calls, result, page, type } = await bothReadAgain();
+      act(() => {
+        type.reject(new RequestError(notImplemented));
+      });
+      await waitFor(() => expect(result.current.type.failure).toEqual(notImplemented));
+      expect(result.current.type).toMatchObject({ value: topicNamed('First'), loading: false });
+      expect(result.current.page).toMatchObject({ value: topicNamed('First'), failure: undefined, loading: true });
+
+      act(() => {
+        if (answer === 'found') {
+          page.resolve(topicNamed('Second'));
+        } else {
+          page.reject(new RequestError(notImplemented));
+        }
+      });
+      await waitFor(() => expect(result.current.page.failure).toEqual(notImplemented));
+      expect(result.current.page.value).toEqual(answer === 'found' ? topicNamed('Second') : undefined);
+      expect(result.current.page.loading).toBe(false);
+      act(() => {
+        result.current.page.refresh();
+        result.current.type.refresh();
+      });
+      expect(result.current.page.value).toEqual(answer === 'found' ? topicNamed('Second') : undefined);
+      expect(calls).toHaveLength(4);
+    },
+  );
 });
 
 describe('the deliveries', () => {
