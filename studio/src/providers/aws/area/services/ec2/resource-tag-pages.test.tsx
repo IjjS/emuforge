@@ -275,12 +275,16 @@ describe.each([
   }
 
   const section = () => screen.queryByRole('table', { name: 'Tags' });
+  const table = () => PAGE.findAllTables().find((each) => each.getElement().contains(section()));
+  /** The key's and the value's cell of each tag shown. */
+  const cells = () =>
+    (table()?.findRows() ?? []).map((_, row) => [1, 2].map((column) => table()?.findBodyCell(row + 1, column)));
   /** Each tag shown, its key and value exactly as drawn. */
   const shown = () =>
-    [...(section()?.querySelectorAll('tbody tr') ?? [])].map((row) => {
-      const [key, value] = [...row.querySelectorAll('th, td')];
-      return [key?.querySelector('.aws-area-value')?.textContent, value?.textContent];
-    });
+    cells().map(([key, value]) => [
+      key?.find('.aws-area-value')?.getElement().textContent,
+      value?.getElement().textContent,
+    ]);
   const tagsShown = (expected: string[][]) => waitFor(() => expect(shown()).toEqual(expected));
   const button = (label: string) => screen.getByRole('button', { name: label });
   const flash = () => text(PAGE.findFlashbar()?.getElement());
@@ -295,6 +299,13 @@ describe.each([
   const field = (label: string) => inDialog().getByLabelText<HTMLInputElement>(label);
   const type = (label: string, value: string) => fireEvent.change(field(label), { target: { value } });
   const press = (label: string) => fireEvent.click(inDialog().getByRole('button', { name: label }));
+  /** Each error a field of the dialog shows, with the field's label. */
+  const fieldErrors = () =>
+    dialog()
+      .findContent()
+      .findAllFormFields()
+      .filter((each) => each.findError() !== null)
+      .map((each) => [text(each.findLabel()?.getElement()), text(each.findError()?.getElement())]);
   const CONFIRM = "To confirm, type the tag's key.";
 
   function pairs() {
@@ -373,17 +384,18 @@ describe.each([
 
   it('tags made elsewhere → each key and value exactly, an empty value named', async () => {
     await open({ key: 'env', value: 'Dev' }, { key: 'ENV', value: '' }, { key: 'a  b', value: ' x  y ' });
-    const cells = [...(section()?.querySelectorAll('tbody tr') ?? [])].map((row) =>
-      [...row.querySelectorAll('th, td')].map((cell) => cell.querySelector('.aws-area-value')?.textContent),
-    );
-    expect(cells).toEqual([
+    const values = cells().map((row) => row.map((cell) => cell?.find('.aws-area-value')?.getElement().textContent));
+    expect(values).toEqual([
       ['env', 'Dev'],
       ['ENV', undefined],
       ['a  b', ' x  y '],
     ]);
     expect(shown()[1]?.[1]).toBe('Empty value');
-    expect(within(section() as HTMLElement).getByRole('columnheader', { name: 'Key' })).toBeInTheDocument();
-    expect(within(section() as HTMLElement).getByRole('columnheader', { name: 'Value' })).toBeInTheDocument();
+    expect(
+      table()
+        ?.findColumnHeaders()
+        .map((header) => text(header.getElement())),
+    ).toEqual(['Key', 'Value']);
   });
 
   it.each([
@@ -393,7 +405,7 @@ describe.each([
     subject.holds(tags);
     show();
     await subject.choose();
-    expect(await screen.findByText('No tags')).toBeInTheDocument();
+    await waitFor(() => expect(text(table()?.findEmptySlot()?.getElement())).toBe('No tags'));
     expect(isDisabled(button('Add tag'))).toBe(false);
   });
 
@@ -425,17 +437,17 @@ describe.each([
     await start('Add tag');
     expect(pairs()).toEqual({ [subject.idLabel]: id, Name: name });
     expect([field('Key').value, field('Value').value]).toEqual(['', '']);
-    expect(inDialog().queryByText('Enter a key.')).toBeNull();
+    expect(fieldErrors()).toEqual([]);
     press('Save tag');
-    expect(inDialog().getByText('Enter a key.')).toBeInTheDocument();
+    expect(fieldErrors()).toEqual([['Key', 'Enter a key.']]);
     expect(field('Key')).toHaveFocus();
     type('Key', 'env');
-    expect(inDialog().getByText('This key already exists.')).toBeInTheDocument();
+    expect(fieldErrors()).toEqual([['Key', 'This key already exists.']]);
     press('Save tag');
     expect(requests()).toEqual([]);
     // Another case is another key.
     type('Key', 'Env');
-    expect(inDialog().queryByText('This key already exists.')).toBeNull();
+    expect(fieldErrors()).toEqual([]);
   });
 
   it.each([
