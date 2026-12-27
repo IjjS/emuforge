@@ -11,6 +11,7 @@ describe("a rule's words", () => {
   it('the direction: an egress rule "Outbound", another "Inbound"', () => {
     expect(directionText(rule({ egress: true }))).toBe('Outbound');
     expect(directionText(rule({ egress: false }))).toBe('Inbound');
+    expect(directionText({})).toBe('');
   });
 
   it('the protocol: tcp, udp, icmp, -1, and another value as the API gives it', () => {
@@ -37,10 +38,27 @@ describe("a rule's words", () => {
     expect(portRangeText(rule({ protocol: '47', fromPort: -1, toPort: -1 }))).toBe('All');
   });
 
+  it('the port range of a TCP, UDP or ICMP rule without either bound is empty; zeroes are shown', () => {
+    for (const protocol of ['tcp', 'udp', 'icmp']) expect(portRangeText(rule({ protocol }))).toBe('');
+    expect(portRangeText(rule({ fromPort: 0, toPort: 0 }))).toBe('0');
+    expect(portRangeText(rule({ protocol: '50' }))).toBe('All');
+  });
+
   it("the source or destination: an IPv4 range, an IPv6 range, or a referenced group's ID", () => {
     expect(peerText(rule({ peer: { kind: 'ipv4', value: '10.0.0.0/8' } }))).toBe('10.0.0.0/8');
     expect(peerText(rule({ peer: { kind: 'ipv6', value: '::/0' } }))).toBe('::/0');
     expect(peerText(rule({ peer: { kind: 'group', value: 'sg-2' } }))).toBe('sg-2');
+    expect(peerText(rule({ peer: { kind: 'prefix-list', value: 'pl-1' } }))).toBe('pl-1');
+    expect(
+      peerText(
+        rule({
+          ambiguousPeers: [
+            { kind: 'ipv4', value: '10.0.0.0/8' },
+            { kind: 'group', value: 'sg-2' },
+          ],
+        }),
+      ),
+    ).toBe('10.0.0.0/8, sg-2');
   });
 
   it('the sentence that names a rule in its delete dialog, from the same words', () => {

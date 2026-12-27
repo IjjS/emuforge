@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: plan
 Issue-Key: studio|ec2.volumes|disconnected-loading
-Issue-Check-Ids:
+Issue-Check-Ids: studio-unit:src/providers/aws/area/services/ec2/pages/volume-list-page.test.tsx studio-unit:src/providers/aws/area/services/ec2/pages/volume-page.test.tsx studio-unit:src/providers/aws/area/services/ec2/pages/create-volume-page.test.tsx
 Issue-Commit: c928b371482d1562a044fbaa33fc06a9fe7f4c00
 
 # Show connection failures on EC2 volume screens when the emulator is down

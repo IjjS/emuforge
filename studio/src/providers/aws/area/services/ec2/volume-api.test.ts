@@ -90,6 +90,40 @@ describe('volume requests', () => {
     );
   });
 
+  it('maps encryption, key, source snapshot and tags of one volume, and what the answer leaves out', async () => {
+    const one = (fields: string) =>
+      volumes(`<item><volumeId>vol-1</volumeId><status>available</status>${fields}</item>`);
+    answer(
+      'DescribeVolumes',
+      one(
+        '<encrypted>true</encrypted><kmsKeyId>arn:aws:kms:us-east-1:000000000000:key/key-1</kmsKeyId>' +
+          '<snapshotId>snap-1</snapshotId><tagSet><item><key>team</key><value>core  team</value></item>' +
+          '<item><key>note</key><value></value></item></tagSet>',
+      ),
+    );
+    answer('DescribeVolumes', one('<encrypted>false</encrypted>'));
+    answer('DescribeVolumes', one(''));
+    await expect(getVolume(endpoint, 'vol-1', signal)).resolves.toMatchObject({
+      found: true,
+      volume: {
+        encrypted: true,
+        kmsKeyId: 'arn:aws:kms:us-east-1:000000000000:key/key-1',
+        snapshotId: 'snap-1',
+        tags: [
+          { key: 'team', value: 'core  team' },
+          { key: 'note', value: '' },
+        ],
+      },
+    });
+    const bare = { id: 'vol-1', state: 'available', attachments: [] };
+    await expect(getVolume(endpoint, 'vol-1', signal)).resolves.toEqual({
+      found: true,
+      volume: { ...bare, encrypted: false },
+    });
+    await expect(getVolume(endpoint, 'vol-1', signal)).resolves.toEqual({ found: true, volume: bare });
+    expect(sent.map(({ Action }) => Action)).toEqual(Array.from({ length: 3 }, () => 'DescribeVolumes'));
+  });
+
   it('creates with a size and zone, the default volume type, and the SDK idempotency token', async () => {
     answer('CreateVolume', '<volumeId>vol-new</volumeId>');
     await expect(createVolume(endpoint, { zone: 'us-east-1a', size: 8 }, signal)).resolves.toBe('vol-new');

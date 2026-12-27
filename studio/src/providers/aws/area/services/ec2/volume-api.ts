@@ -11,7 +11,7 @@ import {
 } from '@aws-sdk/client-ec2';
 
 import type { TokenPage } from '../../components/use-token-listing';
-import { nameOf, sendEc2, tagsOf, text, withValues } from '../../lib/ec2-client';
+import { nameOf, sendEc2, tagsOf, text, withValues, type Tag } from '../../lib/ec2-client';
 import type { TagRow } from '../../lib/tag-rows';
 import { INSTANCES_PAGE_SIZE, OPERATIONS } from './api';
 import type { VolumeType } from './volume-form';
@@ -45,6 +45,11 @@ export interface Volume {
   zone?: string;
   state?: string;
   attachments: VolumeAttachment[];
+  /** This and the fields below are read for one volume only, each left out when the emulator does not return it. */
+  encrypted?: boolean;
+  kmsKeyId?: string;
+  snapshotId?: string;
+  tags?: Tag[];
 }
 
 export interface NewVolume {
@@ -134,8 +139,18 @@ export async function getVolume(endpoint: string, id: string, signal: AbortSigna
       client.send(new DescribeVolumesCommand({ Filters: [{ Name: 'volume-id', Values: [id] }] }), { abortSignal }),
     signal,
   );
-  const volume = volumesOf(output.Volumes).find((candidate) => candidate.id === id);
-  return volume === undefined ? { found: false } : { found: true, volume };
+  const raw = output.Volumes?.find(({ VolumeId }) => VolumeId === id);
+  const [volume] = volumesOf(raw && [raw]);
+  if (raw === undefined || volume === undefined) return { found: false };
+  return {
+    found: true,
+    volume: withValues<Volume>(volume, {
+      encrypted: raw.Encrypted,
+      kmsKeyId: text(raw.KmsKeyId),
+      snapshotId: text(raw.SnapshotId),
+      tags: raw.Tags && tagsOf(raw.Tags),
+    }),
+  };
 }
 
 export async function listVolumeSnapshots(

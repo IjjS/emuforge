@@ -6,8 +6,9 @@ import type { SecurityGroupRule } from './group-api';
 /** The group the emulator makes in every VPC, which cannot be deleted. */
 export const DEFAULT_GROUP_NAME = 'default';
 
-/** "Inbound" or "Outbound". */
+/** "Inbound" or "Outbound"; empty when the answer did not say. */
 export function directionText(rule: Pick<SecurityGroupRule, 'egress'>): string {
+  if (rule.egress === undefined) return '';
   return rule.egress ? 'Outbound' : 'Inbound';
 }
 
@@ -22,10 +23,13 @@ const ALL = 'All';
 
 /**
  * The port range: for TCP and UDP one port, "first - last", or "All"; for ICMP "All", or "Type {first}, code {last}"
- * with the two values as the API gives them; "All" for any other protocol.
+ * with the two values as the API gives them; "All" for any other protocol. Empty for a TCP, UDP or ICMP rule the
+ * answer gave neither value of.
  */
 export function portRangeText(rule: Pick<SecurityGroupRule, 'protocol' | 'fromPort' | 'toPort'>): string {
   const { protocol, fromPort, toPort } = rule;
+  const ranged = protocol === 'tcp' || protocol === 'udp' || protocol === 'icmp';
+  if (ranged && fromPort === undefined && toPort === undefined) return '';
   if (protocol === 'tcp' || protocol === 'udp') {
     if (fromPort === undefined || fromPort === -1) return ALL;
     if (toPort === undefined || toPort === fromPort) return String(fromPort);
@@ -38,9 +42,12 @@ export function portRangeText(rule: Pick<SecurityGroupRule, 'protocol' | 'fromPo
   return ALL;
 }
 
-/** The source or destination: an IPv4 or IPv6 range, or a referenced group's ID; empty without one. */
-export function peerText(rule: Pick<SecurityGroupRule, 'peer'>): string {
-  return rule.peer?.value ?? '';
+/**
+ * The source or destination: an IPv4 or IPv6 range, or the ID of a referenced group or prefix list; each of them when
+ * the answer gave several, empty without one.
+ */
+export function peerText(rule: Pick<SecurityGroupRule, 'peer' | 'ambiguousPeers'>): string {
+  return rule.peer?.value ?? (rule.ambiguousPeers ?? []).map(({ value }) => value).join(', ');
 }
 
 /** The delete dialog's sentence: "The inbound rule TCP 22 10.0.0.0/8 is removed from web." */
