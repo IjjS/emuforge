@@ -2,10 +2,10 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 import { useHandOverNote, type HandOverNote } from '../../components/page-flash';
 
-// A write the emulator accepted, kept by the list it changed until the list is read again: a read that fails after it
-// says so beside its own failure, and never as the write's.
+// A write the emulator accepted, kept by the page that shows what it changed until that is read again: a read that
+// fails after it says so beside its own failure, and never as the write's.
 
-/** The note that hands the accepted `operation` to the list page it leads to. */
+/** The note that hands the accepted `operation` to the page it leads to. */
 export function acceptedNote(operation: string): HandOverNote {
   return { accepted: operation };
 }
@@ -16,23 +16,21 @@ export function refreshGuidance(operation: string | undefined, resources: string
 }
 
 /**
- * The operation accepted here or on the page that led here, until `items`, the list's answer, is a newer one; and what
+ * The operation accepted here or on the page that led here, until `answer`, the page's read, is a newer one; and what
  * records one accepted here.
  */
-export function useAcceptedOperation(
-  items: readonly unknown[] | undefined,
-): [string | undefined, (operation: string) => void] {
+export function useAcceptedOperation(answer: unknown): [string | undefined, (operation: string) => void] {
   const note = useHandOverNote()?.['accepted'];
   const [handedRead, setHandedRead] = useState(false);
-  const [here, setHere] = useState<{ operation: string; before: readonly unknown[] | undefined }>();
-  const latest = useRef(items);
+  const [here, setHere] = useState<{ operation: string; before: unknown }>();
+  const latest = useRef(answer);
   useLayoutEffect(() => {
-    latest.current = items;
-  }, [items]);
+    latest.current = answer;
+  }, [answer]);
 
-  if (items !== undefined) {
+  if (answer !== undefined) {
     if (!handedRead) setHandedRead(true);
-    if (here !== undefined && here.before !== items) setHere(undefined);
+    if (here !== undefined && here.before !== answer) setHere(undefined);
   }
   const accept = useCallback((operation: string) => {
     setHere({ operation, before: latest.current });

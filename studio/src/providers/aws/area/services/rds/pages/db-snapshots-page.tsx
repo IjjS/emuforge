@@ -12,7 +12,6 @@ import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
 import type { AreaConnection } from '../../../components/emulator-line';
 import {
   actionFailureItem,
-  ReadFailure,
   readFailureState,
   useAnnouncer,
   type ReadFailureState,
@@ -23,12 +22,14 @@ import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
+import { RdsReadFailure } from '../components/db-snapshot-read-failure';
 import { RefusalAlert } from '../components/db-snapshot-refusal';
 import { SnapshotTagsRegion, type ResourceTagsRef } from '../components/resource-tags';
 import { StatusValue } from '../components/status';
 import { refreshGuidance, useAcceptedOperation } from '../db-snapshot-accepted';
 import { DB_SNAPSHOT_OPERATIONS, type DbSnapshot } from '../db-snapshot-api';
 import { useDbSnapshotActions, useDbSnapshotListing } from '../db-snapshot-queries';
+import { unsupportedControl } from '../db-snapshot-unsupported';
 import { DB_SNAPSHOTS_TITLE, engineText, INSTANCES_PATH, NONE, restoreDbSnapshotHref } from '../format';
 import { useSnapshotTags } from '../resource-tag-target';
 
@@ -177,8 +178,13 @@ export function DbSnapshotsPage({ connection }: { connection: AreaConnection }) 
   };
 
   const empty =
-    failureState !== undefined ? (
-      <ReadFailure state={failureState} guidance={refreshGuidance(accepted, DB_SNAPSHOTS_TITLE)} onRetry={refresh} />
+    failure !== undefined && failureState !== undefined ? (
+      <RdsReadFailure
+        failure={failure}
+        state={failureState}
+        guidance={refreshGuidance(accepted, DB_SNAPSHOTS_TITLE)}
+        onRetry={refresh}
+      />
     ) : (
       <Box textAlign="center" color="inherit">
         <SpaceBetween size="xxs">
@@ -238,6 +244,7 @@ export function DbSnapshotsPage({ connection }: { connection: AreaConnection }) 
                   iconName="refresh"
                   ariaLabel="Refresh"
                   loading={loading}
+                  {...unsupportedControl(failure)}
                   onClick={() => {
                     showPage(1);
                     tagsRef.current?.refresh();
@@ -283,7 +290,7 @@ export function DbSnapshotsPage({ connection }: { connection: AreaConnection }) 
             currentPageIndex={currentPage}
             pagesCount={pagesCount}
             openEnd={openEnd}
-            disabled={loading}
+            disabled={loading || failure?.kind === 'not-implemented'}
             ariaLabels={{
               nextPageLabel: 'Next',
               previousPageLabel: 'Previous',
