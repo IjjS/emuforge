@@ -226,6 +226,7 @@ let nextPort = 9450;
 let engine: FakeEngine;
 let connection: Connection;
 let engineOrigin: string;
+let client: QueryClient;
 
 function AreaWithStudioProps() {
   const { pathname } = useLocation();
@@ -286,7 +287,7 @@ function open(path: string) {
     ],
     { initialEntries: [path] },
   );
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const result = render(
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />
@@ -441,22 +442,40 @@ const EC2_TRUST = `{
 const TRAILING_COMMA = '{"Statement": [],}';
 const TRAILING_COMMA_ERROR = 'Enter the policy as one JSON value. Line 1, column 18.';
 
+/** The two submits of a case: each with the document's error already shown before it. */
+const ATTEMPTS = [
+  ['first', undefined],
+  ['again, the error out of view and nothing edited', TRAILING_COMMA_ERROR],
+] as const;
+
 /**
- * Watches what is brought into view from here on. For each time: whether it is the error the field names as its own,
- * the error's text at that moment, where it is put, and what has the focus.
+ * Models the scroll around `field` from here on, for jsdom lays nothing out: a view of 400 px, at the top of what it
+ * scrolls, where the error the field names as its own stands from 900 to 920 px and everything else at the top. What
+ * is brought into view is moved to the view's middle and noted: whether it is that error, its text at that moment,
+ * where it is asked to be put, and what has the focus.
  */
-function watchReveals(field: HTMLElement) {
+function modelScroll(field: HTMLElement) {
+  const [viewHeight, errorTop, errorHeight] = [400, 900, 20];
   const reveals: { ownError: boolean; text: string | null; block: unknown; focused: Element | null }[] = [];
+  let scrolled = 0;
+  const ownError = () => {
+    const described = (field.getAttribute('aria-describedby') ?? '').split(' ');
+    return createWrapper(document.body)
+      .findAllFormFields()
+      .flatMap((formField) => formField.findError()?.getElement() ?? [])
+      .find((error) => described.some((id) => document.getElementById(id)?.contains(error)));
+  };
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return ownError()?.contains(this) ? new DOMRect(0, errorTop - scrolled, 300, errorHeight) : new DOMRect();
+  });
   const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
     configurable: true,
     value(this: HTMLElement, options?: ScrollIntoViewOptions) {
-      const described = (field.getAttribute('aria-describedby') ?? '').split(' ');
-      const error = described
-        .map((id) => document.getElementById(id))
-        .find((element) => element?.contains(this) === true);
+      const isOwnError = ownError()?.contains(this) === true;
+      scrolled = isOwnError ? errorTop + errorHeight / 2 - viewHeight / 2 : 0;
       reveals.push({
-        ownError: error !== undefined,
+        ownError: isOwnError,
         text: this.textContent,
         block: options?.block,
         focused: document.activeElement,
@@ -473,7 +492,27 @@ function watchReveals(field: HTMLElement) {
   return {
     /** What was brought into view since the last call. */
     take: () => reveals.splice(0),
+    /** Scrolls back to the top, away from the error. */
+    leaveError: () => {
+      scrolled = 0;
+    },
+    /** The field's own error: its text, and whether the whole of it is in the view. */
+    error: () => {
+      const error = ownError();
+      const box = error?.getBoundingClientRect();
+      return {
+        text: error?.textContent,
+        inView: box !== undefined && box.top >= 0 && box.bottom <= viewHeight,
+      };
+    },
   };
+}
+
+/** Waits for the end of every save begun, which counts as begun from the click on: what was sent is known then. */
+async function savesEnded() {
+  await waitFor(() => {
+    expect(client.isMutating()).toBe(0);
+  });
 }
 
 /** The focus is on the dialog's refusal, which holds its alert. */
@@ -770,23 +809,31 @@ describe('the JSON error of "Edit trust policy"', () => {
 
   // Test criteria, "Unit s3 — components/edit-trust-policy-dialog.test.tsx" (issue 881, R4).
   it('comes whole into view on each save it stops, the same text again too, and leaves the focus', async () => {
-    const { dialog } = await openDialog(ROLE);
+    const { dialog, router } = await openDialog(ROLE);
     type(dialog, TRAILING_COMMA);
-    const reveals = watchReveals(field(dialog));
+    const view = modelScroll(field(dialog));
+    const { location } = router.state;
 
-    for (const attempt of ['first', 'again, the error out of view and nothing edited']) {
+    for (const [attempt, shown] of ATTEMPTS) {
+      view.leaveError();
       field(dialog).focus();
       saveButton(dialog).focus();
-      expect(reveals.take(), attempt).toEqual([]);
+      expect(view.error(), attempt).toEqual({ text: shown, inView: false });
+      expect(view.take(), attempt).toEqual([]);
+
       save(dialog);
-      expect(reveals.take(), attempt).toEqual([
+      expect(view.take(), attempt).toEqual([
         { ownError: true, text: TRAILING_COMMA_ERROR, block: 'center', focused: saveButton(dialog) },
       ]);
-      expect(saveButton(dialog)).toHaveFocus();
-      expect(field(dialog)).toHaveValue(TRAILING_COMMA);
-      expect(screen.getByRole('dialog', { name: 'Edit trust policy' })).toBe(dialog);
+      expect(view.error(), attempt).toEqual({ text: TRAILING_COMMA_ERROR, inView: true });
+      await savesEnded();
+      expect(updates(), attempt).toEqual([]);
+      expect(screen.getByRole('dialog', { name: 'Edit trust policy' }), attempt).toBe(dialog);
+      expect(saveButton(dialog), attempt).toHaveFocus();
+      expect(field(dialog), attempt).toHaveValue(TRAILING_COMMA);
+      expect(router.state.location, attempt).toEqual(location);
+      expect(`${router.state.location.pathname}${router.state.location.search}`, attempt).toBe(pagePath('team-role'));
     }
-    expect(updates()).toEqual([]);
   });
 
   it('follows the text after a first save the service refused, before another save', async () => {
