@@ -13,14 +13,18 @@ import type { Tag } from '../../../components/tags';
 import { ValueText } from '../../../components/value-text';
 import type { StreamSlotProps } from '../pages/detail/detail-page';
 import { FirehoseReadFailure } from '../pages/list/read-failure';
+import { useOverflowCue } from '../pages/list/use-overflow-cue';
 import { useStreamTags, useTagStream, useUntagStream } from '../queries';
 import { EditTagsDialog, RemoveTagsDialog } from './tag-dialogs';
 import { clearRefusal, unavailableReason } from './unavailable-reason';
 
 const COLUMNS: readonly TableProps.ColumnDefinition<Tag>[] = [
   { id: 'key', header: 'Key', isRowHeader: true, minWidth: '24ch', cell: ({ key }) => <NameText name={key} /> },
-  { id: 'value', header: 'Value', cell: ({ value }) => <ValueText kind="text" value={value} /> },
+  // Room of its own too: on a narrow page the table scrolls inside itself rather than squeezing the value.
+  { id: 'value', header: 'Value', minWidth: '24ch', cell: ({ value }) => <ValueText kind="text" value={value} /> },
 ];
+
+const OVERFLOW_CUE = 'Scroll sideways to see all columns.';
 
 type StreamTagsProps = Pick<StreamSlotProps, 'connection' | 'name' | 'refreshes'>;
 
@@ -57,6 +61,7 @@ function TagsOfStream({ connection, name, refreshes }: StreamTagsProps) {
     latest.current = items;
   }, [items]);
 
+  const { tableSection, overflows } = useOverflowCue(!listing.loading && items !== undefined && items.length > 0);
   const selectedTags = (items ?? []).filter(({ key }) => selected.includes(key));
   const removeReason =
     unavailableReason(removal.failure) ?? (selectedTags.length === 0 ? 'Select the tags to remove.' : undefined);
@@ -98,75 +103,78 @@ function TagsOfStream({ connection, name, refreshes }: StreamTagsProps) {
 
   return (
     <>
-      <Table<Tag>
-        ariaLabels={{
-          tableLabel: 'Tags',
-          selectionGroupLabel: 'Tags to remove',
-          allItemsSelectionLabel: () => 'Select all tags on this page',
-          itemSelectionLabel: (_, { key }) => `Select tag ${nameIdentity(key)}`,
-        }}
-        header={
-          <Header
-            variant="h2"
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                <Button
-                  disabled={removeReason !== undefined}
-                  disabledReason={removeReason}
-                  onClick={() => {
-                    clearRefusal(removal);
-                    setOpen({ kind: 'remove', keys: selectedTags.map(({ key }) => key) });
-                  }}
-                >
-                  Remove tags
-                </Button>
-                <Button
-                  disabled={editReason !== undefined}
-                  disabledReason={editReason}
-                  onClick={() => {
-                    clearRefusal(save);
-                    setOpen({ kind: 'edit', saved: items ?? [] });
-                  }}
-                >
-                  Edit tags
-                </Button>
-              </SpaceBetween>
-            }
-          >
-            Tags
-          </Header>
-        }
-        items={items ?? []}
-        trackBy="key"
-        selectionType="multi"
-        selectedItems={selectedTags}
-        onSelectionChange={({ detail }) => setSelected(detail.selectedItems.map(({ key }) => key))}
-        columnDefinitions={COLUMNS}
-        wrapLines
-        loading={listing.loading}
-        loadingText="Loading tags…"
-        empty={
-          <Box textAlign="center" color="inherit">
-            {empty}
-          </Box>
-        }
-        pagination={
-          (listing.pagesCount > 1 || listing.openEnd) && (
-            <Pagination
-              currentPageIndex={listing.currentPage}
-              pagesCount={listing.pagesCount}
-              openEnd={listing.openEnd}
-              onChange={({ detail }) => handlePage(detail.currentPageIndex)}
-              ariaLabels={{
-                paginationLabel: 'Pages of tags',
-                nextPageLabel: 'Next page',
-                previousPageLabel: 'Previous page',
-                pageLabel: (page) => `Page ${String(page)}`,
-              }}
-            />
-          )
-        }
-      />
+      <div ref={tableSection}>
+        <Table<Tag>
+          ariaLabels={{
+            tableLabel: overflows ? `Tags. ${OVERFLOW_CUE}` : 'Tags',
+            selectionGroupLabel: 'Tags to remove',
+            allItemsSelectionLabel: () => 'Select all tags on this page',
+            itemSelectionLabel: (_, { key }) => `Select tag ${nameIdentity(key)}`,
+          }}
+          header={
+            <Header
+              variant="h2"
+              description={overflows ? OVERFLOW_CUE : undefined}
+              actions={
+                <SpaceBetween direction="horizontal" size="xs">
+                  <Button
+                    disabled={removeReason !== undefined}
+                    disabledReason={removeReason}
+                    onClick={() => {
+                      clearRefusal(removal);
+                      setOpen({ kind: 'remove', keys: selectedTags.map(({ key }) => key) });
+                    }}
+                  >
+                    Remove tags
+                  </Button>
+                  <Button
+                    disabled={editReason !== undefined}
+                    disabledReason={editReason}
+                    onClick={() => {
+                      clearRefusal(save);
+                      setOpen({ kind: 'edit', saved: items ?? [] });
+                    }}
+                  >
+                    Edit tags
+                  </Button>
+                </SpaceBetween>
+              }
+            >
+              Tags
+            </Header>
+          }
+          items={items ?? []}
+          trackBy="key"
+          selectionType="multi"
+          selectedItems={selectedTags}
+          onSelectionChange={({ detail }) => setSelected(detail.selectedItems.map(({ key }) => key))}
+          columnDefinitions={COLUMNS}
+          wrapLines
+          loading={listing.loading}
+          loadingText="Loading tags…"
+          empty={
+            <Box textAlign="center" color="inherit">
+              {empty}
+            </Box>
+          }
+          pagination={
+            (listing.pagesCount > 1 || listing.openEnd) && (
+              <Pagination
+                currentPageIndex={listing.currentPage}
+                pagesCount={listing.pagesCount}
+                openEnd={listing.openEnd}
+                onChange={({ detail }) => handlePage(detail.currentPageIndex)}
+                ariaLabels={{
+                  paginationLabel: 'Pages of tags',
+                  nextPageLabel: 'Next page',
+                  previousPageLabel: 'Previous page',
+                  pageLabel: (page) => `Page ${String(page)}`,
+                }}
+              />
+            )
+          }
+        />
+      </div>
       {open?.kind === 'edit' && (
         <EditTagsDialog
           name={name}
