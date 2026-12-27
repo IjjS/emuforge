@@ -29,6 +29,11 @@ export interface StreamSlotProps {
    * then, so an open dialog and the result it shows are kept, and nothing can be started from an old description.
    */
   stream: StreamDescription | undefined;
+  /**
+   * The current description says that the stream does not exist. The slots stay mounted then too, for the whole visit,
+   * so a write that is still pending can show how it ends. They offer nothing meanwhile.
+   */
+  missing: boolean;
   /** Grows with each Refresh of the page, for a slot with reads of its own. */
   refreshes: number;
   /**
@@ -76,6 +81,7 @@ function StreamVisit({ connection, name, Actions, Tags }: Omit<StreamDetailPageP
     connection,
     name,
     stream,
+    missing,
     refreshes,
     onAccepted: () => setAccepted({ before: latest.current }),
   };
@@ -95,7 +101,7 @@ function StreamVisit({ connection, name, Actions, Tags }: Omit<StreamDetailPageP
                 setRefreshes((count) => count + 1);
               }}
             />
-            {!missing && Actions && <Actions {...slot} />}
+            {Actions && <Actions {...slot} />}
           </SpaceBetween>
         }
       >
@@ -130,7 +136,7 @@ function StreamVisit({ connection, name, Actions, Tags }: Omit<StreamDetailPageP
           )}
         </Container>
       )}
-      {!missing && Tags && <Tags {...slot} />}
+      {Tags && <Tags {...slot} />}
     </SpaceBetween>
   );
 }

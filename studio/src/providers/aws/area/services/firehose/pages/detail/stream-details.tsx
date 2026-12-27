@@ -8,7 +8,7 @@ import type { ReactNode } from 'react';
 import { CopyValue } from '../../../../components/copy-value';
 import { creationDateText } from '../../../../components/format-date';
 import { ValueText } from '../../../../components/value-text';
-import { streamSummary } from '../../requests/readings';
+import { readStreamEncryption, streamSummary } from '../../requests/readings';
 import type { StreamDescription } from '../../requests/streams';
 import { destinationLabel, sourceLabel } from '../list/labels';
 import { StatusText } from '../list/status-text';
@@ -68,7 +68,7 @@ function Encryption({
     <Section title="Stream encryption">
       <KeyValuePairs items={[{ label: 'Encryption status', value: <StatusText status={status} /> }]} />
       {hasKey && <Settings settings={key} level={3} />}
-      {status === 'DISABLED' && hasKey && (
+      {readStreamEncryption(encryption).historicalKey && (
         <Box color="text-body-secondary">Encryption is off. The key settings are the last ones the stream had.</Box>
       )}
     </Section>
