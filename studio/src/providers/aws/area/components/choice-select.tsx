@@ -129,6 +129,15 @@ function offersRetry(field: HTMLElement, words: string): boolean {
   return [...field.querySelectorAll('button, [role="button"]')].some((control) => control.textContent === RETRY);
 }
 
+/** What has the focus in the open list of `field`: its filter, or the list of a field without one. */
+function focusTargetOf(field: HTMLElement | null): HTMLElement | null {
+  return (
+    field?.querySelector<HTMLElement>('input[role="combobox"]') ??
+    field?.querySelector<HTMLElement>('[role="listbox"]') ??
+    null
+  );
+}
+
 /** Apply Cloudscape's current input text before the browser can select from the dropdown. */
 function LocalFilterText({ text, onChange }: { text: string; onChange: (text: string) => void }) {
   useLayoutEffect(() => {
@@ -235,8 +244,8 @@ export function useChoiceField<T>(
   const choices = usePagedChoices(source, opened && lockedBy === undefined, text);
 
   const readsOnOpen = source.readAgainOnOpen === true;
-  // What "Load more" gave the focus to, where the page then stood and whether it has been scrolled from there since, until
-  // the choices it asked for are rendered or the list closes.
+  // What "Load more" or "Retry" gave the focus to, where the page then stood and whether it has been scrolled from there
+  // since, until the choices it asked for are rendered or the list closes.
   const awaitingChoices = useRef<{ target: HTMLElement; pageAt: number; scrolled: boolean }>(null);
   const pressed = useRef(false);
   const [tight, setTight] = useState(false);
@@ -362,11 +371,9 @@ export function useChoiceField<T>(
   // page too far for a key and not at all for a pointer.
   const readOn = (read: () => void) => {
     const field = fieldRef.current;
-    const target =
-      field?.querySelector<HTMLElement>('input[role="combobox"]') ??
-      field?.querySelector<HTMLElement>('[role="listbox"]');
+    const target = focusTargetOf(field);
     target?.focus({ preventScroll: true });
-    if (field !== null && target !== null && target !== undefined) {
+    if (field !== null && target !== null) {
       scrollToNearest(target);
       clearOfBars(field, target);
       awaitingChoices.current = { target, pageAt: window.scrollY, scrolled: false };
@@ -476,11 +483,10 @@ export function useChoiceField<T>(
       onLoadItems: ({ detail }) => {
         if (!readsOnOpen) setOpened(true);
         if (detail.samePage) {
-          // "Retry" asks again for the page that failed, the first or a further one.
-          if (awaitingChoices.current !== null) {
-            awaitingChoices.current.pageAt = window.scrollY;
-            awaitingChoices.current.scrolled = false;
-          }
+          // "Retry" asks again for the page that failed, the first or a further one. A long reason has the page scrolled
+          // down to its "Retry", which can take what gets the focus, and the choices with it, under the bars.
+          const target = awaitingChoices.current?.target ?? focusTargetOf(fieldRef.current);
+          awaitingChoices.current = target === null ? null : { target, pageAt: window.scrollY, scrolled: false };
           choices.retry();
         }
         if (filtering === 'sent' && (!readsOnOpen || opened)) {

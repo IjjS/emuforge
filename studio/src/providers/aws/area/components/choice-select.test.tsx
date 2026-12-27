@@ -1259,6 +1259,121 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
     });
   });
 
+  describe('"Retry" of a refused first read', () => {
+    /** Opens the field on a refused first read and presses "Retry"; what it asks for waits for the case. */
+    const askAgain = async (filtering: ChoiceFiltering) => {
+      let answer: (page: TokenPage<Thing>) => void = () => undefined;
+      let refuse: (error: Error) => void = () => undefined;
+      const broken = new RequestError({ kind: 'other', operation: 'ListThings', code: 'Broken' });
+      read.mockRejectedValueOnce(broken).mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            answer = resolve;
+            refuse = reject;
+          }),
+      );
+      open({ filtering });
+      press();
+      await waitFor(() => expect(select().findErrorRecoveryButton()).not.toBeNull());
+      // The page was scrolled down to "Retry", below a long reason.
+      pageAt(200);
+      places = COVERED;
+      select().findErrorRecoveryButton()?.click();
+      await waitFor(() => expect(statusText()).toBe('Loading things'));
+      expect(holder(filtering)).toHaveFocus();
+      expect(movesOfPage()).toEqual([]);
+      const scrollIntoView = vi.fn();
+      holder(filtering).scrollIntoView = scrollIntoView;
+      const settled = () => waitFor(() => expect(screen.getByTestId('reads-in-flight')).toHaveTextContent('0'));
+      return {
+        scrollIntoView,
+        answer: async () => {
+          act(() => answer({ items: [thing('a')] }));
+          await settled();
+        },
+        refuse: async () => {
+          act(() => refuse(broken));
+          await settled();
+        },
+      };
+    };
+    /** The filter, or the list of a field without one, 40 pixels above the part of the page that is seen. */
+    const COVERED = { filter: [-40, -10] as Edges, list: [-40, 300] as Edges };
+    const FILTERINGS = ['sent', 'none'] as const;
+
+    it.each(FILTERINGS)(
+      'filter "%s", the page left alone → what has the focus is in sight again',
+      async (filtering) => {
+        const { answer } = await askAgain(filtering);
+        await answer();
+        expectOptions({ a: 'a' });
+        expect(movesOfPage()).toEqual([-40]);
+        expect(holder(filtering)).toHaveFocus();
+        expect(read).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it.each(FILTERINGS)('filter "%s", refused again, then answered → in sight again each time', async (filtering) => {
+      const { refuse } = await askAgain(filtering);
+      await refuse();
+      expect(movesOfPage()).toEqual([-40]);
+      read.mockResolvedValueOnce({ items: [thing('a')] });
+      select().findErrorRecoveryButton()?.click();
+      await waitFor(() => expectOptions({ a: 'a' }));
+      expect(movesOfPage()).toEqual([-40, -40]);
+      expect(holder(filtering)).toHaveFocus();
+      expect(read).toHaveBeenCalledTimes(3);
+    });
+
+    it.each(
+      FILTERINGS.flatMap((filtering) => [
+        [filtering, 'scrolled meanwhile', [260]] as const,
+        [filtering, 'scrolled away and back', [260, 200]] as const,
+      ]),
+    )('filter "%s", the page %s → it stays where it is', async (filtering, _, stops) => {
+      const { answer, scrollIntoView } = await askAgain(filtering);
+      for (const stop of stops) pageAt(stop);
+      await answer();
+      expectOptions({ a: 'a' });
+      expect(movesOfPage()).toEqual([]);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      expect(holder(filtering)).toHaveFocus();
+    });
+
+    it.each(
+      FILTERINGS.flatMap((filtering) =>
+        (['closed', 'closed and opened again', 'left for another control'] as const).map(
+          (left) => [filtering, left] as const,
+        ),
+      ),
+    )('filter "%s", the list %s meanwhile → neither the page nor the focus moves', async (filtering, left) => {
+      const { answer, scrollIntoView } = await askAgain(filtering);
+      let focused: HTMLElement;
+      if (left === 'left for another control') {
+        render(<button type="button">Elsewhere</button>);
+        focused = screen.getByRole('button', { name: 'Elsewhere' });
+        act(() => focused.focus());
+      } else {
+        createWrapper(holder(filtering)).keydown(27);
+        // Awaited so that the field's own observer of the trigger has seen the closing before the next opening.
+        await act(() => Promise.resolve());
+        expect(isOpen()).toBe(false);
+        focused = select().findTrigger().getElement();
+        if (left === 'closed and opened again') {
+          press();
+          focused = holder(filtering);
+          await act(() => Promise.resolve());
+        }
+      }
+      expect(focused).toHaveFocus();
+      const moved = movesOfPage().length;
+      await answer();
+      expect(focused).toHaveFocus();
+      expect(movesOfPage()).toHaveLength(moved);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+  });
+
   describe('a window of another size', () => {
     /** Sizes the window as a phone held upright, or on its side; the page's width is the window's. */
     const sizeWindow = (width: number, height: number) => {
