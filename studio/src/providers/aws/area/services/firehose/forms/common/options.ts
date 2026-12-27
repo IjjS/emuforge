@@ -14,6 +14,16 @@ export const NOT_SET: FixedOption<string> = {
   description: 'Leaves this setting out of the request.',
 };
 
+const PRODUCT_NAMES = new Set(['Elasticsearch', 'Glue', 'Kinesis', 'Lambda', 'Parquet', 'Snowflake']);
+
+/** What an empty field says: its label inside a sentence, with acronyms and product names as they are written. */
+export function choosePlaceholder(label: string): string {
+  const noun = label.replace(/ - optional$/, '');
+  const [first = ''] = noun.split(' ');
+  const ordinary = /^[A-Z][a-z]*$/.test(first) && !PRODUCT_NAMES.has(first);
+  return `Choose ${ordinary ? first.toLowerCase() + noun.slice(first.length) : noun}`;
+}
+
 /** The options of an enumeration, each value under its own name. */
 export function fixedOptions<T extends string>(descriptions: Readonly<Record<T, string>>): FixedOption<T>[] {
   return (Object.keys(descriptions) as T[]).map((value) => ({ value, label: value, description: descriptions[value] }));

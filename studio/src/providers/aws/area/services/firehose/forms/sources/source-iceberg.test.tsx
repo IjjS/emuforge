@@ -412,7 +412,7 @@ describe('a database source', () => {
     expect(submit()).toStrictEqual({ DeliveryStreamType: 'DatabaseAsSource', DatabaseSourceConfiguration: least });
 
     await choose('SSL mode - optional', 'Disabled');
-    await choose('Secret access role', roleArn('source'));
+    await choose('Secret access role - optional', roleArn('source'));
     press('Filters and surrogate keys - optional');
     add('database to include', 'app', 'shop');
     add('database to exclude', 'sys');
@@ -679,12 +679,12 @@ describe('an Iceberg destination on create', () => {
     type('Error output prefix of this table - optional', 'orders/');
     press('Delivery buffering, retry and logging - optional');
     const delivery = group('Delivery');
-    type('Buffer size in MB', '9', delivery);
-    type('Buffer interval in seconds', '0', delivery);
-    type('Retry duration in seconds', '400', delivery);
-    await choose('CloudWatch error logging', 'true', delivery);
-    await choose('Log group', '/a', delivery);
-    await choose('Log stream', 'delivery', delivery);
+    type('Buffer size in MB - optional', '9', delivery);
+    type('Buffer interval in seconds - optional', '0', delivery);
+    type('Retry duration in seconds - optional', '400', delivery);
+    await choose('CloudWatch error logging - optional', 'true', delivery);
+    await choose('Log group - optional', '/a', delivery);
+    await choose('Log stream - optional', 'delivery', delivery);
     type('Prefix - optional', 'failed/', group('S3 location'));
     await checked();
     expect(submit()).toStrictEqual({
@@ -735,20 +735,20 @@ describe('an Iceberg destination on edit', () => {
     type('Prefix - optional', 'other/', group('S3 location'));
     expect(submit()).toStrictEqual({ S3Configuration: { ...HELD.S3DestinationDescription, Prefix: 'other/' } });
     type('Prefix - optional', 'in/', group('S3 location'));
-    type('Buffer size in MB', '6', group('Delivery'));
+    type('Buffer size in MB - optional', '6', group('Delivery'));
     expect(submit()).toStrictEqual({ BufferingHints: { SizeInMBs: 6, IntervalInSeconds: 300 } });
-    type('Buffer size in MB', '5', group('Delivery'));
+    type('Buffer size in MB - optional', '5', group('Delivery'));
     expect(submit()).toBeUndefined();
   });
 
   it('keeps both names of the top logging when it is switched off, apart from the logging of S3', async () => {
     const submit = openIceberg(HELD);
-    await choose('CloudWatch error logging', 'false', group('Delivery'));
+    await choose('CloudWatch error logging - optional', 'false', group('Delivery'));
     expect(submit()).toStrictEqual({
       CloudWatchLoggingOptions: { Enabled: false, LogGroupName: '/a', LogStreamName: 'top' },
     });
-    await choose('CloudWatch error logging', 'true', group('Delivery'));
-    await choose('CloudWatch error logging', 'false', group('S3 location'));
+    await choose('CloudWatch error logging - optional', 'true', group('Delivery'));
+    await choose('CloudWatch error logging - optional', 'false', group('S3 location'));
     expect(submit()).toStrictEqual({
       S3Configuration: {
         ...HELD.S3DestinationDescription,

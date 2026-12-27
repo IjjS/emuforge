@@ -31,6 +31,7 @@ import {
   secretsErrors,
   secretsInput,
 } from './groups';
+import { choosePlaceholder } from './options';
 import { processingDraft, processingErrors, processingInput } from './processing';
 import { ProcessingFields } from './processing-fields';
 import { s3Configuration, s3Draft, s3Errors, s3Update, type HeldS3 } from './s3';
@@ -296,14 +297,14 @@ describe('groups on create', () => {
     expect(submit()).toStrictEqual({ RoleARN: roleArn('delivery'), BucketARN: bucketArn('raw') });
 
     type('Prefix - optional', 'in/');
-    type('Buffer size in MB', '128');
-    type('Buffer interval in seconds', '0');
-    await choose('Compression format', 'Snappy');
-    await choose('Object encryption', 'kms');
+    type('Buffer size in MB - optional', '128');
+    type('Buffer interval in seconds - optional', '0');
+    await choose('Compression format - optional', 'Snappy');
+    await choose('Object encryption - optional', 'kms');
     await choose('KMS key', aliasArn('data'));
-    await choose('CloudWatch error logging', 'true');
-    await choose('Log group', '/a');
-    await choose('Log stream', 'other');
+    await choose('CloudWatch error logging - optional', 'true');
+    await choose('Log group - optional', '/a');
+    await choose('Log stream - optional', 'other');
     expect(submit()).toStrictEqual({
       RoleARN: roleArn('delivery'),
       BucketARN: bucketArn('raw'),
@@ -314,7 +315,7 @@ describe('groups on create', () => {
       CloudWatchLoggingOptions: { Enabled: true, LogGroupName: '/a', LogStreamName: 'other' },
     });
 
-    await choose('Object encryption', 'none');
+    await choose('Object encryption - optional', 'none');
     expect(submit()).toMatchObject({ EncryptionConfiguration: { NoEncryptionConfig: 'NoEncryption' } });
   });
 
@@ -334,10 +335,10 @@ describe('groups on create', () => {
       expect(screen.getByText(text)).toBeInTheDocument();
     }
     expect(screen.getByText(/Add an error output prefix when the prefix contains an expression\./)).toBeInTheDocument();
-    expect(shown('Log stream')).toHaveTextContent('Choose a log group first');
-    expect(shown('Log stream')).toBeDisabled();
-    toggle('Compression format');
-    const options = select('Compression format').findDropdown().findOptions();
+    expect(shown('Log stream - optional')).toHaveTextContent('Choose a log group first');
+    expect(shown('Log stream - optional')).toBeDisabled();
+    toggle('Compression format - optional');
+    const options = select('Compression format - optional').findDropdown().findOptions();
     expect(options.map((option) => option.findLabel().getElement().textContent)).toEqual([
       'Not set',
       'UNCOMPRESSED',
@@ -352,6 +353,51 @@ describe('groups on create', () => {
   it('describes a held resource by what the emulator returned', async () => {
     open(SECRETS);
     expect(await offered('Secret', secretArn('token'))).toBe(`token${secretArn('token')}`);
+  });
+});
+
+describe('what a closed field shows', () => {
+  // The area's own way of breaking a value (value-text.test.tsx) is what keeps it whole on a narrow page.
+  const whole = (label: string, scope?: HTMLElement) =>
+    [...shown(label, scope).querySelectorAll('.aws-area-value')].map((value) => value.textContent);
+
+  it('shows a held and a chosen value whole, with all that describes it, and names the field by it', async () => {
+    open(SECRETS, { Enabled: true, SecretARN: secretArn('gone') });
+    expect(whole('Secret')).toEqual([secretArn('gone')]);
+    expect(whole('Secrets Manager')).toEqual(['On', 'Sends the secret and role chosen here as in use.']);
+    await choose('Secret', secretArn('token'));
+    expect(whole('Secret')).toEqual(['token', secretArn('token')]);
+    expect(shown('Secret')).toHaveAccessibleName(`Secret token ${secretArn('token')}`);
+  });
+
+  it('says beside the value how a line break is written as a delimiter', () => {
+    open(PROCESSING, HELD_PROCESSING);
+    const row = screen.getByRole('group', { name: 'Parameter 1 of processor 2' });
+    expect(whole('Parameter', row)[1]).toMatch(/Write a line break as the two characters \\n\.$/);
+    expect(field('Value', row).findConstraint()?.getElement()).toHaveTextContent(
+      'Write a line break as the two characters \\n. 1–5120 characters, not spaces alone.',
+    );
+    const retries = screen.getByRole('group', { name: 'Parameter 2 of processor 1' });
+    expect(field('Value', retries).findConstraint()?.getElement()).toHaveTextContent(
+      /^1–5120 characters, not spaces alone\.$/,
+    );
+  });
+
+  it('keeps acronyms and product names in what an empty field asks for', () => {
+    open(S3);
+    expect(shown('IAM role')).toHaveTextContent('Choose IAM role');
+    expect(shown('Bucket')).toHaveTextContent('Choose bucket');
+    expect(
+      ['MSK cluster', 'KMS key', 'Glue catalog - optional', 'Secret access role - optional', 'Schema Region'].map(
+        choosePlaceholder,
+      ),
+    ).toEqual([
+      'Choose MSK cluster',
+      'Choose KMS key',
+      'Choose Glue catalog',
+      'Choose secret access role',
+      'Choose schema Region',
+    ]);
   });
 });
 
@@ -374,7 +420,7 @@ describe('groups on edit', () => {
     type('Prefix - optional', 'in/');
     expect(submit()).toStrictEqual({ Prefix: 'in/' });
     type('Error output prefix - optional', '');
-    type('Buffer size in MB', '64');
+    type('Buffer size in MB - optional', '64');
     expect(submit()).toStrictEqual({
       Prefix: 'in/',
       ErrorOutputPrefix: '',
@@ -382,12 +428,12 @@ describe('groups on edit', () => {
     });
     type('Prefix - optional', '');
     type('Error output prefix - optional', 'errors/');
-    type('Buffer size in MB', '5');
-    await choose('Compression format', 'ZIP');
-    await choose('Compression format', 'GZIP');
-    await choose('Object encryption', 'none');
+    type('Buffer size in MB - optional', '5');
+    await choose('Compression format - optional', 'ZIP');
+    await choose('Compression format - optional', 'GZIP');
+    await choose('Object encryption - optional', 'none');
     expect(submit()).toStrictEqual({ EncryptionConfiguration: { NoEncryptionConfig: 'NoEncryption' } });
-    await choose('Object encryption', 'kms');
+    await choose('Object encryption - optional', 'kms');
     expect(submit()).toBeUndefined();
   });
 
@@ -405,18 +451,18 @@ describe('groups on edit', () => {
         KMSEncryptionConfig: { AWSKMSKeyARN: keyArn('k1') },
       },
     });
-    expect(shown('Compression format')).toHaveTextContent('ZSTD');
-    expect(shown('Object encryption')).toHaveTextContent('No encryption and a KMS key');
+    expect(shown('Compression format - optional')).toHaveTextContent('ZSTD');
+    expect(shown('Object encryption - optional')).toHaveTextContent('No encryption and a KMS key');
     type('Prefix - optional', 'in/');
     expect(submit()).toStrictEqual({ Prefix: 'in/' });
 
-    toggle('Compression format');
-    expect(select('Compression format').findDropdown().findOptionByValue('ZSTD')).toBeNull();
-    expect(select('Compression format').findDropdown().findOptions()).toHaveLength(5);
-    toggle('Compression format');
-    await choose('Compression format', 'UNCOMPRESSED');
-    await choose('Object encryption', 'kms');
-    expect(select('Object encryption').findDropdown().findOptionByValue('both')).toBeNull();
+    toggle('Compression format - optional');
+    expect(select('Compression format - optional').findDropdown().findOptionByValue('ZSTD')).toBeNull();
+    expect(select('Compression format - optional').findDropdown().findOptions()).toHaveLength(5);
+    toggle('Compression format - optional');
+    await choose('Compression format - optional', 'UNCOMPRESSED');
+    await choose('Object encryption - optional', 'kms');
+    expect(select('Object encryption - optional').findDropdown().findOptionByValue('both')).toBeNull();
     expect(submit()).toStrictEqual({
       Prefix: 'in/',
       CompressionFormat: 'UNCOMPRESSED',
@@ -426,9 +472,9 @@ describe('groups on edit', () => {
 
   it('carries the siblings of a changed member in every group that is replaced', async () => {
     const logging = open(LOGGING, { Enabled: true, LogGroupName: '/a', LogStreamName: 'gone' });
-    await choose('CloudWatch error logging', 'false');
+    await choose('CloudWatch error logging - optional', 'false');
     expect(logging.submit()).toStrictEqual({ Enabled: false, LogGroupName: '/a', LogStreamName: 'gone' });
-    await choose('CloudWatch error logging', 'true');
+    await choose('CloudWatch error logging - optional', 'true');
     expect(logging.submit()).toBeUndefined();
   });
 
@@ -467,29 +513,29 @@ describe('a choice that follows its parent', () => {
     handlers.DescribeLogStreams = ({ nextToken }) =>
       nextToken === undefined ? logStreams(['other'], 'page-2') : logStreams(['first']);
     const { submit } = open(LOGGING, HELD);
-    await choose('Log group', '/b');
+    await choose('Log group - optional', '/b');
     await waitFor(() => expect(submit()).toStrictEqual({ ...HELD, LogGroupName: '/b' }));
     expect(asks('DescribeLogStreams')).toMatchObject([
       { logGroupName: '/b' },
       { logGroupName: '/b', nextToken: 'page-2' },
     ]);
-    expect(errorOf('Log stream')).toBeUndefined();
+    expect(errorOf('Log stream - optional')).toBeUndefined();
   });
 
   it('is cleared with a prompt when the new parent lacks it, and restored with the parent', async () => {
     const { submit } = open(LOGGING, HELD);
-    await choose('Log group', '/b');
+    await choose('Log group - optional', '/b');
     expect(await screen.findByText('Choose a log stream for /b.')).toBeInTheDocument();
-    expect(shown('Log stream')).not.toHaveTextContent('first');
+    expect(shown('Log stream - optional')).not.toHaveTextContent('first');
     expect(submit()).toBe('blocked');
 
-    await choose('Log group', '/a');
-    expect(shown('Log stream')).toHaveTextContent('first');
+    await choose('Log group - optional', '/a');
+    expect(shown('Log stream - optional')).toHaveTextContent('first');
     expect(submit()).toBeUndefined();
 
-    await choose('Log group', '/b');
+    await choose('Log group - optional', '/b');
     await screen.findByText('Choose a log stream for /b.');
-    await choose('Log stream', 'shared');
+    await choose('Log stream - optional', 'shared');
     expect(submit()).toStrictEqual({ ...HELD, LogGroupName: '/b', LogStreamName: 'shared' });
   });
 
@@ -498,11 +544,11 @@ describe('a choice that follows its parent', () => {
     handlers.DescribeLogStreams = ({ logGroupName }) =>
       new Promise<Response>((resolve) => answers.set(logGroupName, resolve));
     const { submit } = open(LOGGING, HELD);
-    await choose('Log group', '/b');
+    await choose('Log group - optional', '/b');
     await waitFor(() => expect(answers.has('/b')).toBe(true));
     expect(screen.getByText('Checking whether /b holds first…')).toBeInTheDocument();
     expect(submit()).toBe('blocked');
-    await choose('Log group', '/c');
+    await choose('Log group - optional', '/c');
     await waitFor(() => expect(answers.has('/c')).toBe(true));
     await act(async () => answers.get('/c')?.(logStreams(['first'])));
     await act(async () => answers.get('/b')?.(logStreams([])));
@@ -512,9 +558,9 @@ describe('a choice that follows its parent', () => {
   it('keeps the value over a failed read and settles on Retry', async () => {
     handlers.DescribeLogStreams = refused;
     const { submit } = open(LOGGING, HELD);
-    await choose('Log group', '/b');
+    await choose('Log group - optional', '/b');
     expect(await screen.findByRole('alert')).toHaveTextContent('Not now.');
-    expect(shown('Log stream')).toHaveTextContent('first');
+    expect(shown('Log stream - optional')).toHaveTextContent('first');
     expect(submit()).toBe('blocked');
     handlers.DescribeLogStreams = () => logStreams(['first']);
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -523,8 +569,8 @@ describe('a choice that follows its parent', () => {
 
   it('is locked without a parent and left out with it', async () => {
     const { submit } = open(LOGGING, HELD);
-    await choose('Log group', 'firehose:not-set');
-    expect(shown('Log stream')).toHaveTextContent('Choose a log group first');
+    await choose('Log group - optional', 'firehose:not-set');
+    expect(shown('Log stream - optional')).toHaveTextContent('Choose a log group first');
     expect(submit()).toStrictEqual({ Enabled: true });
   });
 
@@ -558,7 +604,7 @@ describe('processors', () => {
     ['AppendDelimiterToRecord', 'Delimiter', '\\n'],
   ])('sends %s with the text of %s', async (processorType, name, value) => {
     const { submit } = open(PROCESSING);
-    await choose('Record processing', 'true');
+    await choose('Record processing - optional', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Add processor' }));
     await choose('Processor type', processorType);
     fireEvent.click(screen.getByRole('button', { name: 'Add a parameter to processor 1' }));
@@ -673,7 +719,7 @@ describe('what cannot be submitted', () => {
 
   it('asks for the key of KMS encryption', async () => {
     const { submit } = open(S3, { ...HELD_S3, EncryptionConfiguration: { NoEncryptionConfig: 'NoEncryption' } });
-    await choose('Object encryption', 'kms');
+    await choose('Object encryption - optional', 'kms');
     expect(submit()).toBe('blocked');
     expect(errorOf('KMS key')).toBe('Choose a KMS key.');
   });
@@ -692,11 +738,11 @@ describe('what cannot be submitted', () => {
     ['1.5', 'soon', 'Enter a whole number.', 'Enter a whole number.'],
   ])('refuses %s MB and %s seconds', (size, interval, sizeError, intervalError) => {
     const { submit } = open(BUFFERING);
-    type('Buffer size in MB', size);
-    type('Buffer interval in seconds', interval);
+    type('Buffer size in MB - optional', size);
+    type('Buffer interval in seconds - optional', interval);
     expect(submit()).toBe('blocked');
-    expect(errorOf('Buffer size in MB')).toBe(sizeError);
-    expect(errorOf('Buffer interval in seconds')).toBe(intervalError);
+    expect(errorOf('Buffer size in MB - optional')).toBe(sizeError);
+    expect(errorOf('Buffer interval in seconds - optional')).toBe(intervalError);
   });
 
   it.each([
@@ -705,8 +751,9 @@ describe('what cannot be submitted', () => {
     [PARTITIONED, '64', '', { SizeInMBs: 64 }],
   ])('sends the bounds of a buffer as numbers', (group, size, interval, input) => {
     const { submit } = open(group);
-    type('Buffer size in MB', size);
-    type('Buffer interval in seconds', interval);
+    // A partitioned destination needs its size.
+    type(group === PARTITIONED ? 'Buffer size in MB' : 'Buffer size in MB - optional', size);
+    type('Buffer interval in seconds - optional', interval);
     expect(submit()).toStrictEqual(input);
   });
 
@@ -720,14 +767,14 @@ describe('what cannot be submitted', () => {
 
   it('takes 0 to 7200 seconds of retry and does not empty a held duration', () => {
     const { submit } = open(RETRY, { DurationInSeconds: 300 });
-    type('Retry duration in seconds', '0');
+    type('Retry duration in seconds - optional', '0');
     expect(submit()).toStrictEqual({ DurationInSeconds: 0 });
-    type('Retry duration in seconds', '7200');
+    type('Retry duration in seconds - optional', '7200');
     expect(submit()).toStrictEqual({ DurationInSeconds: 7200 });
     for (const text of ['7201', '']) {
-      type('Retry duration in seconds', text);
+      type('Retry duration in seconds - optional', text);
       expect(submit()).toBe('blocked');
-      expect(errorOf('Retry duration in seconds')).toBe(outside(0, 7200));
+      expect(errorOf('Retry duration in seconds - optional')).toBe(outside(0, 7200));
     }
   });
 });
