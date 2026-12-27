@@ -650,8 +650,9 @@ describe('create volume without a connection', () => {
     expect(alert?.findHeader()?.getElement()).toHaveTextContent(CONNECT);
     expect(alert?.findContent().getElement()).toHaveTextContent(reason);
     expect(alert?.findContent().getElement()).toHaveTextContent(
-      'This page reconnects by itself when the emulator is available again. ' +
-        'Your entries are kept while you stay on this page and discarded if you leave it.',
+      'This page reconnects automatically. While you stay here, the form keeps what you typed. ' +
+        'It checks your Availability Zone, snapshot and KMS key again and clears any choice that is no longer ' +
+        'available. Leaving this page discards the form.',
     );
     expect(alert?.findContent().findLink()?.getElement()).toHaveTextContent('Connection status');
     expect(alert?.findContent().findLink()?.getElement()).toHaveAttribute('href', '/');
@@ -782,6 +783,8 @@ describe('create volume without a connection', () => {
     zone: 'The previous Availability Zone is no longer available. Choose another one.',
     snapshot:
       'The previous snapshot is no longer available. Unless you choose another one, the new volume will be empty.',
+    snapshotWithoutSize:
+      'The previous snapshot is no longer available. Enter a size to create an empty volume, or choose another snapshot.',
     key: 'The previous KMS key is no longer available. Unless you choose another one, no key is sent.',
   };
 
@@ -966,6 +969,33 @@ describe('create volume without a connection', () => {
     await choose('Snapshot', 'snap-new');
     expect(warning('Snapshot')).toBeUndefined();
     expectCleared();
+  });
+
+  it('asks for a size or another snapshot when the cleared snapshot gave the size', async () => {
+    const { connect } = openAt(connection);
+    await chooseZone();
+    await choose('Snapshot', 'snap-3');
+    connect(notStarted);
+    answerAfresh();
+    vi.mocked(listVolumeSnapshots).mockResolvedValue({ items: [] });
+    connect(connection);
+    await waitFor(creationReady);
+    expect(warning('Snapshot')).toBe('The previous snapshot is no longer available.');
+    expectCleared(CLEARED.snapshotWithoutSize);
+    const announced = screen.getByText(CLEARED.snapshotWithoutSize, { selector: '[aria-live] span' });
+    submit();
+    expect(field('size').findError()?.getElement()).toHaveTextContent('Enter a size.');
+    expect(createVolume).not.toHaveBeenCalled();
+
+    fillSize('8');
+    expectCleared(CLEARED.snapshot);
+    // The entry is not interrupted by another announcement.
+    expect(announced).toBeInTheDocument();
+    submit();
+    await waitFor(expectVolumeHeading);
+    const sent = vi.mocked(createVolume).mock.calls[0]?.[1];
+    expect(sent).toMatchObject({ size: 8 });
+    expect(sent).not.toHaveProperty('snapshotId');
   });
 
   it('offers Retry where a check fails, claims no absence and never submits the unchecked choice', async () => {

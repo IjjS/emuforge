@@ -143,15 +143,22 @@ export function CreateVolumePage({ connection }: ScreenPageProps) {
   const cleared: string[] = [];
   if (zoneMissing) cleared.push(`${previousChoiceMissing(ZONE)} Choose another one.`);
   if (snapshotChoice.missing) {
-    cleared.push(`${previousChoiceMissing('snapshot')} Unless you choose another one, the new volume will be empty.`);
+    const next =
+      settings.size.trim() === ''
+        ? 'Enter a size to create an empty volume, or choose another snapshot.'
+        : 'Unless you choose another one, the new volume will be empty.';
+    cleared.push(`${previousChoiceMissing('snapshot')} ${next}`);
   }
   if (kmsKeyChoice.missing) {
     cleared.push(`${previousChoiceMissing('KMS key')} Unless you choose another one, no key is sent.`);
   }
-  const missing = cleared.join(' ');
+  // Announced when a choice is cleared, not each time an entry in the size changes what follows from it.
+  const missing = [zoneMissing && 'zone', snapshotChoice.missing && 'snapshot', kmsKeyChoice.missing && 'key']
+    .filter(Boolean)
+    .join(' ');
   if (missing !== seenMissing) {
     setSeenMissing(missing);
-    if (missing !== '') announce(missing);
+    if (missing !== '') announce(cleared.join(' '));
   }
   let submitReason: string | undefined;
   if (zoneOutage !== undefined) submitReason = CONNECT;
