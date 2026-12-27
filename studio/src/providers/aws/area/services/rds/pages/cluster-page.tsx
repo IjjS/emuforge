@@ -38,6 +38,7 @@ import { TakeSnapshotAction } from '../components/cluster-snapshot-dialogs';
 import { ComposeHostEndpoint } from '../components/compose-host-endpoint';
 import { ProtectionValue } from '../components/protection-value';
 import { ResourceTags, type ResourceTagsRef } from '../components/resource-tags';
+import { SourceEvents, type SourceEventsRef } from '../components/source-event-history';
 import { StatusValue } from '../components/status';
 import { useKeptResource } from '../resource-tag-target';
 import { isAurora } from '../status';
@@ -371,6 +372,7 @@ export function ClusterPage({ connection, params }: ScreenPageProps) {
     round !== undefined,
   );
   const tagsRef = useRef<ResourceTagsRef>(null);
+  const eventsRef = useRef<SourceEventsRef>(null);
 
   // Kept from the previous render, as React's own pattern for it, so each change is acted on once.
   const [seenFailureLine, setSeenFailureLine] = useState<string>();
@@ -528,6 +530,7 @@ export function ClusterPage({ connection, params }: ScreenPageProps) {
                   onClick={() => {
                     refresh();
                     tagsRef.current?.refresh();
+                    eventsRef.current?.refresh();
                   }}
                 />
                 {cluster !== undefined && isAurora(cluster.engine) && (
@@ -559,6 +562,9 @@ export function ClusterPage({ connection, params }: ScreenPageProps) {
           {content}
           {/* Kept while the page reads, so an open tag dialog keeps what was entered. */}
           {tagged !== undefined && <ResourceTags ref={tagsRef} resource={tagged} connection={connection} />}
+          {tagged !== undefined && (
+            <SourceEvents ref={eventsRef} source={{ type: 'db-cluster', id: tagged.id }} connection={connection} />
+          )}
         </SpaceBetween>
       </ContentLayout>
       {announcement}

@@ -18,6 +18,7 @@ import * as security from '../../../components/security-group-choices';
 import type { ClusterAction } from '../cluster-operations';
 import * as snapshots from '../cluster-snapshot-api';
 import { listResourceTags } from '../resource-tag-api';
+import { readSourceEvents } from '../source-event-api';
 
 // S6 rendered inside the area's layout, with the calls of `cluster-api.ts` answered by the case
 // (`cluster-api.test.ts` proves the calls against a fake engine).
@@ -59,6 +60,11 @@ vi.mock('../cluster-snapshot-api', async (importOriginal) => {
 vi.mock('../resource-tag-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../resource-tag-api')>()),
   listResourceTags: vi.fn(),
+}));
+
+vi.mock('../source-event-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../source-event-api')>()),
+  readSourceEvents: vi.fn(),
 }));
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -124,6 +130,7 @@ function matchMedia(query: string): MediaQueryList {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(listResourceTags).mockResolvedValue([{ key: 'env', value: 'dev' }]);
+  vi.mocked(readSourceEvents).mockResolvedValue([]);
   vi.mocked(choices.readOrderableRows).mockResolvedValue([]);
   vi.mocked(choices.findSubnetGroup).mockResolvedValue({ name: 'default', vpcId: 'vpc-1', zones: ['us-east-1a'] });
   vi.mocked(security.readSecurityGroupsById).mockResolvedValue([]);
