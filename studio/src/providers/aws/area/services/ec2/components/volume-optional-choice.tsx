@@ -9,7 +9,7 @@ import { readFailureState } from '../../../components/failure-states';
 import { identityOption } from '../../../components/name-identity';
 import type { ChoiceSource } from '../../../components/use-paged-choices';
 import { Ec2ReadSelect } from './ec2-read-choice';
-import { unavailableRead } from './ec2-read-unavailable';
+import { unavailableRead, type UnavailableRead } from './ec2-read-unavailable';
 import type { VolumeChoice } from './volume-choice-check';
 import { volumeOutage } from './volume-outage';
 import {
@@ -33,11 +33,25 @@ interface VolumeOptionalFieldProps<T> {
   held: string | undefined;
 }
 
-/** The field while its choices can be read: unavailable once a read is answered 501. */
-function ReadChoice<T>({ source, choice, ...props }: Omit<VolumeOptionalFieldProps<T>, 'label' | 'thing'>) {
-  // One page of KMS keys takes three operations, each of them asked before the first page is returned. The field is
-  // held unavailable under the operation the emulator refused.
-  const [operation, setOperation] = useState(source.operation);
+interface ReadChoiceProps<T> extends Omit<VolumeOptionalFieldProps<T>, 'label' | 'thing'> {
+  onRefused: (failure: UnavailableRead) => void;
+}
+
+/** The field while its choices can be read: unavailable once a read is answered 501, with the choices already read. */
+function ReadChoice<T>({ source, choice, onRefused, ...props }: ReadChoiceProps<T>) {
+  type Page = Awaited<ReturnType<ChoiceSource<T>['read']>>;
+  const watch = async (ask: () => Promise<Page>, signal: AbortSignal): Promise<Page> => {
+    try {
+      const page = await ask();
+      const { readNext } = page;
+      if (readNext === undefined) return page;
+      return { ...page, readNext: (nextSignal) => watch(() => readNext(nextSignal), nextSignal) };
+    } catch (error) {
+      const refused = error instanceof RequestError ? unavailableRead(error.failure) : undefined;
+      if (refused !== undefined && !signal.aborted) onRefused(refused);
+      throw error;
+    }
+  };
   return (
     <Ec2ReadSelect
       {...props}
@@ -45,16 +59,9 @@ function ReadChoice<T>({ source, choice, ...props }: Omit<VolumeOptionalFieldPro
       onChange={choice.choose}
       source={{
         ...source,
-        operation,
-        read: async (endpoint, text, token, signal) => {
-          try {
-            return await source.read(endpoint, text, token, signal);
-          } catch (error) {
-            const refused = error instanceof RequestError ? unavailableRead(error.failure) : undefined;
-            if (refused !== undefined && !signal.aborted) setOperation(refused.operation);
-            throw error;
-          }
-        },
+        // One page of KMS keys takes three operations. The field is held unavailable under the one refused.
+        operation: choice.refused?.operation ?? source.operation,
+        read: (endpoint, text, token, signal) => watch(() => source.read(endpoint, text, token, signal), signal),
       }}
     />
   );
@@ -62,13 +69,17 @@ function ReadChoice<T>({ source, choice, ...props }: Omit<VolumeOptionalFieldPro
 
 /**
  * An optional choice of the volume form. It cannot open during a known outage, and once the check of a previous
- * choice is answered 501 it offers its fixed first choice alone. A choice not checked yet stays shown by its name.
+ * choice is answered 501 it offers its fixed first choice alone. A 501 to its own list ends the check as well. A
+ * choice not checked yet stays shown by its name.
  */
 export function VolumeOptionalField<T>(props: VolumeOptionalFieldProps<T>) {
   const { label, thing, ...field } = props;
   const { things, ariaLabel, fixed, fixedDescription, source, connection, choice, held } = field;
+  // The list that was refused stays as it is, with the choices it had read. A later mount of the field has none.
+  const [listRefusal, setListRefusal] = useState<UnavailableRead>();
   const outage = volumeOutage(connection, things);
-  const reason = outage ?? (choice.refused && readFailureState(choice.refused, connection, things));
+  const refused = choice.refused === listRefusal ? undefined : choice.refused;
+  const reason = outage ?? (refused && readFailureState(refused, connection, things));
   const fixedOption = { value: '', label: fixed, description: fixedDescription };
 
   return (
@@ -79,7 +90,13 @@ export function VolumeOptionalField<T>(props: VolumeOptionalFieldProps<T>) {
         warningText={outage === undefined && choice.missing ? previousChoiceMissing(thing) : undefined}
       >
         {reason === undefined ? (
-          <ReadChoice {...field} />
+          <ReadChoice
+            {...field}
+            onRefused={(failure) => {
+              setListRefusal(failure);
+              choice.refuse(failure);
+            }}
+          />
         ) : (
           <Select
             disabled={outage !== undefined || held !== undefined}

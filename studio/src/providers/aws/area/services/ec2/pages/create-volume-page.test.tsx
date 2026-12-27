@@ -1063,13 +1063,141 @@ describe('create volume without a connection', () => {
       expectBlocked();
       act(() => choice(name).openDropdown());
       expect(choice(name).findDropdown().findOptions()).toHaveLength(1);
-      act(() => choice(name).selectOption(1));
+      act(() => choice(name).selectOptionByValue(''));
       expect(choice(name).findTrigger().getElement()).toHaveTextContent(fixed);
       await waitFor(creationReady);
       expect(field(name).findConstraint()?.getElement()).toHaveTextContent(operation);
       expect(read).toHaveBeenCalledTimes(1);
     },
   );
+
+  const refusals = [
+    ['Snapshot', 'snapshots', 'DescribeSnapshots', 'snap-3', 'No snapshot'],
+    ['KMS key', 'KMS keys', 'DescribeKey', 'alias/volume-key', 'Chosen by the emulator'],
+  ] as const;
+
+  /** Both optional choices made, the connection lost, and what the reads of `name` answer from then on. */
+  async function loseChoices(name: string) {
+    const { connect } = openAt(connection);
+    await fillForm();
+    connect(notStarted);
+    answerAfresh();
+    return { connect, read: name === 'Snapshot' ? vi.mocked(listVolumeSnapshots) : readKeys };
+  }
+
+  /** The list of `name` was refused: nothing asks for it again and the unchecked choice can only be cleared. */
+  async function expectListRefused(name: string, things: string, operation: string, shown: string) {
+    const refusal = `501 Not Implemented for ${operation}`;
+    await waitFor(() =>
+      expect(field(name).findControl()?.findStatusIndicator()?.getElement()).toHaveTextContent(
+        'Not implemented by the emulator',
+      ),
+    );
+    expect(field(name).findControl()?.getElement()).toHaveTextContent(refusal);
+    expect(checkFailure(things) === undefined).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+    expect(choice(name).findErrorRecoveryButton()).toBeNull();
+    expect(choice(name).findTrigger().getElement()).toHaveTextContent(shown);
+    expect(warning(name)).toBeUndefined();
+    expectBlocked();
+  }
+
+  it.each(refusals)(
+    'ends the Retry of a failed check of %s once its list is answered 501, until the next connection',
+    async (name, things, operation, shown, fixed) => {
+      const { connect, read } = await loseChoices(name);
+      read
+        .mockRejectedValueOnce(new RequestError({ kind: 'other', operation, code: 'InternalError' }))
+        .mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation }));
+      connect(connection);
+      await waitFor(() => expect(checkFailure(things)?.findButton()?.getElement()).toHaveTextContent('Retry'));
+      act(() => choice(name).openDropdown());
+      await expectListRefused(name, things, operation, shown);
+      act(() => choice(name).closeDropdown());
+      act(() => choice(name).openDropdown());
+      expect(choice(name).findDropdown().findOptions()).toHaveLength(1);
+      act(() => choice(name).selectOptionByValue(''));
+      expect(choice(name).findTrigger().getElement()).toHaveTextContent(fixed);
+      await waitFor(creationReady);
+      expect(field(name).getElement()).toHaveTextContent(`501 Not Implemented for ${operation}`);
+      expect(read).toHaveBeenCalledTimes(2);
+
+      connect(notStarted);
+      connect(connection);
+      await choose(name, name === 'Snapshot' ? 'snap-3' : 'arn:key-1');
+      expect(field(name).getElement()).not.toHaveTextContent('Not implemented');
+      await waitFor(creationReady);
+      expect(read).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it.each(refusals)(
+    'reads no further page for the check of %s once its list is answered 501',
+    async (name, things, operation, shown) => {
+      const { connect, read } = await loseChoices(name);
+      const check = deferred<{ items: never[]; next: string }>();
+      read
+        .mockReturnValueOnce(check.promise)
+        .mockRejectedValueOnce(new RequestError({ kind: 'not-implemented', operation }));
+      connect(connection);
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      act(() => choice(name).openDropdown());
+      await expectListRefused(name, things, operation, shown);
+      await act(async () => check.resolve({ items: [], next: 'page-2' }));
+      await expectListRefused(name, things, operation, shown);
+      expect(checkStatus(name === 'Snapshot' ? 'snapshot' : 'KMS key')).not.toBeInTheDocument();
+      expect(read).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each(refusals)(
+    'closes the list of %s that is being read once the check is answered 501',
+    async (name, _things, operation, shown, fixed) => {
+      const { connect, read } = await loseChoices(name);
+      const check = deferred<never>();
+      const listed = deferred<{ items: never[]; next: string }>();
+      read.mockReturnValueOnce(check.promise).mockReturnValueOnce(listed.promise);
+      connect(connection);
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      act(() => choice(name).openDropdown());
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      await act(async () => check.reject(new RequestError({ kind: 'not-implemented', operation })));
+      await screen.findByText(new RegExp(`501 Not Implemented for ${operation}`));
+      expect(field(name).findConstraint()?.getElement()).toHaveTextContent(`501 Not Implemented for ${operation}`);
+      await act(async () => listed.resolve({ items: [], next: 'page-2' }));
+      expect(choice(name).findTrigger().getElement()).toHaveTextContent(shown);
+      expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+      expectBlocked();
+      act(() => choice(name).openDropdown());
+      expect(choice(name).findDropdown().findOptions()).toHaveLength(1);
+      act(() => choice(name).selectOptionByValue(''));
+      expect(choice(name).findTrigger().getElement()).toHaveTextContent(fixed);
+      await waitFor(creationReady);
+      expect(read).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('keeps the KMS keys unavailable after a 501 on a later page, also when encryption is chosen again', async () => {
+    const readNext = vi
+      .fn<() => Promise<KeyPage>>()
+      .mockRejectedValue(new RequestError({ kind: 'not-implemented', operation: 'DescribeKey' }));
+    readKeys.mockResolvedValue({ items: [volumeKey], next: 'keys-2', readNext });
+    openAt(connection);
+    encrypt();
+    act(() => choice('KMS key').openDropdown());
+    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(field('KMS key').getElement()).toHaveTextContent('501 Not Implemented for DescribeKey'));
+    act(() => choice('KMS key').closeDropdown());
+    act(() => choice('KMS key').openDropdown());
+    await waitFor(() => expect(choice('KMS key').findDropdown().findOptionByValue('arn:key-1')).not.toBeNull());
+    encrypt();
+    encrypt();
+    expect(field('KMS key').findConstraint()?.getElement()).toHaveTextContent('501 Not Implemented for DescribeKey');
+    act(() => choice('KMS key').openDropdown());
+    expect(choice('KMS key').findDropdown().findOptions()).toHaveLength(1);
+    expect(readKeys).toHaveBeenCalledTimes(1);
+    expect(readNext).toHaveBeenCalledTimes(1);
+  });
 
   it('drops a check the next outage interrupts and checks again after it', async () => {
     const { connect } = openAt(connection);
