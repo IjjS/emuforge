@@ -443,7 +443,15 @@ describe('the error of the document editor in view', () => {
     { fit: 'alone, in the middle, where they do not', height: 540, fieldTop: -120, errorBottom: 280 },
     { fit: 'alone, in the middle, in a short view', height: 400, fieldTop: -190, errorBottom: 210 },
     { fit: 'alone, while the dialog is drawn scaled', height: 700, fieldTop: -40, errorBottom: 360, laidOut: 340 },
-  ])('is brought there $fit, on each submit ($height px)', ({ height, fieldTop, errorBottom, laidOut = 330 }) => {
+    // The field's last line, with what is below it, takes 28 px: a field that ends at 124 shows it under the bar.
+    { fit: 'alone, where the field has no focus', height: 300, fieldTop: -240, errorBottom: 160 },
+    { fit: 'with the focused field’s last line', height: 300, fieldTop: -206, errorBottom: 194, focused: true },
+    { fit: 'with that line where both just fit', height: 254, fieldTop: -206, errorBottom: 194, focused: true },
+    { fit: 'without that line where they do not', height: 252, fieldTop: -264, errorBottom: 136, focused: true },
+    { fit: 'in the middle, that line in view there', height: 400, fieldTop: -190, errorBottom: 210, focused: true },
+    { fit: 'with the focused field’s top where both fit', height: 560, fieldTop: 100, errorBottom: 500, focused: true },
+  ])('is brought there $fit, on each submit ($height px)', (layout) => {
+    const { height, fieldTop, errorBottom, laidOut = 330, focused = false } = layout;
     render(
       <>
         <div data-testid="bar" style={{ position: 'sticky' }}>
@@ -481,10 +489,13 @@ describe('the error of the document editor in view', () => {
       Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
     });
 
+    if (focused) field.focus();
+    const focus = document.activeElement;
     for (const attempt of ['first', 'again, the error out of view and nothing edited']) {
       top = 200;
       press('Submit');
       expect({ fieldTop: top, errorBottom: top + 400 }, attempt).toEqual({ fieldTop, errorBottom });
+      expect(document.activeElement, attempt).toBe(focus);
     }
   });
 });

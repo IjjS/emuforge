@@ -27,6 +27,9 @@ interface DocumentEditorProps {
 /** The room kept above the field for its focus ring, in pixels. */
 const FIELD_CLEARANCE = 4;
 
+/** What a line of the text takes at the field's bottom edge, with the padding and the border below it, in pixels. */
+const FIELD_LAST_LINE = 28;
+
 /** The sticky or fixed box drawn over the page or the dialog that holds `content`, at a point of the viewport. */
 function coverAt(content: HTMLElement, x: number, y: number): Element | undefined {
   let element = document.elementFromPoint?.(x, y) ?? null;
@@ -53,7 +56,8 @@ function scrollerOf(content: HTMLElement): Element | Window {
 
 /**
  * Brings a field's error into view, and the top of the field with it where the view has room for both between what
- * sticks to its edges. Where it has not, the error alone is brought to the middle, clear of those edges.
+ * sticks to its edges. Where it has not, the error is brought to the middle, clear of those edges, and a field that has
+ * the focus keeps its last line in view with it where that fits.
  */
 function revealError(error: HTMLElement, field: HTMLElement) {
   error.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'instant' });
@@ -73,19 +77,32 @@ function revealError(error: HTMLElement, field: HTMLElement) {
     return;
   }
   const scroller = scrollerOf(field);
-  scroller.scrollBy({ top: top - clearTop - FIELD_CLEARANCE, behavior: 'instant' });
-  // Read after the move: a dialog's footer sticks to the bottom edge only while there is more of the dialog below.
-  const moved = error.getBoundingClientRect();
-  if (moved.bottom > window.innerHeight || coverAt(error, moved.left + moved.width / 2, moved.bottom - 1)) {
-    scroller.scrollBy({ top: field.getBoundingClientRect().top - top, behavior: 'instant' });
+  /** Scrolls by `distance`, and back where that takes the error out of view. Returns whether the error stayed in it. */
+  const scrollWithError = (distance: number) => {
+    const before = field.getBoundingClientRect().top;
+    scroller.scrollBy({ top: distance, behavior: 'instant' });
+    // Read after the move: a dialog's footer sticks to the bottom edge only while there is more of the dialog below.
+    const moved = error.getBoundingClientRect();
+    if (moved.bottom <= window.innerHeight && !coverAt(error, moved.left + moved.width / 2, moved.bottom - 1)) {
+      return true;
+    }
+    scroller.scrollBy({ top: field.getBoundingClientRect().top - before, behavior: 'instant' });
+    return false;
+  };
+  if (scrollWithError(top - clearTop - FIELD_CLEARANCE)) {
+    return;
+  }
+  const hiddenOfLastLine = clearTop + FIELD_LAST_LINE - field.getBoundingClientRect().bottom;
+  if (hiddenOfLastLine > 0 && field.contains(document.activeElement)) {
+    scrollWithError(-hiddenOfLastLine);
   }
 }
 
 /**
  * A document's field, with its error. "Format JSON" and each submit say where the text goes wrong; from the next edit
  * on the error is its sentence alone, so that a screen reader is not told the whole error again at every key. The error
- * stands below a tall field, so each submit it stops brings it into view, one with the same text again too, with the
- * field's top where both fit; the focus stays where the caller left it.
+ * stands below a tall field, so each submit it stops brings it into view, one with the same text again too, with as much
+ * of the field as `revealError` finds room for; the focus stays where the caller left it.
  */
 export function DocumentEditor({
   label,
