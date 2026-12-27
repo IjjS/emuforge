@@ -727,7 +727,7 @@ it('makes pending choices, toggles and row actions unavailable without changing 
     fireEvent.click(trigger);
     expect(trigger).not.toHaveAttribute('aria-expanded', 'true');
   }
-  const logging = screen.getByRole('checkbox', { name: 'Configure logging' });
+  const logging = screen.getByRole('switch', { name: 'Configure logging' });
   expect(logging).toHaveAttribute('aria-disabled', 'true');
   toggle('Configure logging');
   expect(logging).not.toBeChecked();

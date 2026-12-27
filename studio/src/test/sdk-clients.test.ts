@@ -30,6 +30,7 @@ const CLIENTS = [
   'lambda',
   'secrets-manager',
   'sfn',
+  'firehose',
 ];
 
 interface PackageFile {

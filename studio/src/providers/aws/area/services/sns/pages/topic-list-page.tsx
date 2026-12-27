@@ -6,7 +6,7 @@ import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import type { AreaConnection } from '../../../components/emulator-line';
 import {
@@ -22,8 +22,15 @@ import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import { OPERATIONS } from '../api';
 import { DeleteTopicDialog } from '../components/delete-topic-dialog';
-import { CREATE_TOPIC_PATH, topicHref, topicName, topicType } from '../format';
-import { failureOf, useDeleteTopic, usePageSignal, useTopicListing, type Listing } from '../queries';
+import { CREATE_TOPIC_PATH, notImplementedReason, topicHref, topicName, topicType } from '../format';
+import {
+  failureOf,
+  useDeleteTopic,
+  usePageSignal,
+  useTopicListing,
+  useUnavailableOperations,
+  type Listing,
+} from '../queries';
 
 // SNS's topics, S1 (issue 536, design task 1 step 1 and task 5 step 2): every topic of the emulator, a page of
 // `ListTopics` at a time on its own tokens, in the API's order. `ListTopics` gives each topic's ARN alone, and the
@@ -37,13 +44,17 @@ const SELECT_FIRST = 'Select a topic';
 const READING = 'Reading the topics';
 const REFRESHED = 'Topic list refreshed';
 const ARN_COPIED = 'ARN copied';
-const ARN_NOT_COPIED = 'The ARN could not be copied';
+const ARN_NOT_COPIED = 'ARN could not be copied';
+const RETURNED_TO_FIRST = 'This page is empty. Showing page 1.';
 
-/** How long the result of "Copy ARN" stays beside the button. */
+/** How long the result of "Copy ARN" stays in the table. */
 const COPY_RESULT_MS = 3_000;
 
 /** A topic's name keeps room for 24 characters (`aws-area.md`, entry 4). */
 const NAME_MIN_WIDTH = '28ch';
+
+/** An ARN keeps room for its parts to be read whole; a narrow table scrolls inside itself instead. */
+const ARN_MIN_WIDTH = '28ch';
 
 type BodyState =
   { kind: 'loading' } | { kind: 'rows' } | { kind: 'empty' } | { kind: 'failure'; failure: ReadFailureState };
@@ -63,9 +74,18 @@ interface Row {
   name: string;
 }
 
-/** The header's counter: the page's rows, with a plus while a next page follows ("(100+)"). */
-function counterText(rows: number, openEnd: boolean): string {
-  return `(${String(rows)}${openEnd ? '+' : ''})`;
+/** The header's counter: every topic when one page holds them all, else what the page holds, for want of a total. */
+function counterText(rows: number, partial: boolean): string {
+  return partial ? `${String(rows)} on this page` : `(${String(rows)})`;
+}
+
+/** What the table says of the last thing that happened to it, said once and shown apart from the actions. */
+interface Note {
+  id: number;
+  type: 'success' | 'error' | 'info';
+  text: string;
+  /** Gone by itself after a moment. */
+  brief: boolean;
 }
 
 /**
@@ -79,23 +99,32 @@ export function TopicListPage({ connection }: { connection: AreaConnection }) {
   const flash = usePageFlash();
   const pageSignal = usePageSignal();
   const removeTopic = useDeleteTopic(connection.engineOrigin);
-  const deleteRef = useRef<ButtonProps.Ref>(null);
+  const { unavailable, remember } = useUnavailableOperations(connection.engineOrigin);
+  const deleteUnavailable = unavailable.includes(OPERATIONS.deleteTopic);
+  const createRef = useRef<ButtonProps.Ref>(null);
   const [selectedArn, setSelectedArn] = useState<string>();
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  /** The topic the open dialog deletes: its own, so a list read meanwhile changes nothing of the dialog. */
+  const [deleteTarget, setDeleteTarget] = useState<Row>();
   const [deleting, setDeleting] = useState(false);
+  const [deletions, setDeletions] = useState(0);
 
   const listing = useTopicListing(connection.engineOrigin);
-  const { items, refresh, currentPage, goToPage } = listing;
+  const { items, refresh, currentPage, goToPage, returnToFirst, returns } = listing;
   const loaded = items !== undefined && !listing.loading;
   const state = bodyState(listing, connection);
+  const listUnavailable = listing.failure?.kind === 'not-implemented';
+
+  const [note, setNote] = useState<Note>();
+  const say = useCallback((said: Omit<Note, 'id'>) => {
+    setNote((current) => ({ ...said, id: (current?.id ?? 0) + 1 }));
+  }, []);
 
   const startListing = useCallback(() => {
-    setSelectedArn(undefined);
+    setNote(undefined);
     refresh();
   }, [refresh]);
 
   const handleRetry = useCallback(() => {
-    setSelectedArn(undefined);
     goToPage(currentPage);
   }, [goToPage, currentPage]);
 
@@ -130,29 +159,47 @@ export function TopicListPage({ connection }: { connection: AreaConnection }) {
     }
   }
 
-  const rows: Row[] = (items ?? []).map((arn) => ({ arn, name: topicName(arn) }));
-  const selected = loaded ? rows.find((row) => row.arn === selectedArn) : undefined;
+  const [seenReturns, setSeenReturns] = useState(returns);
+  if (returns !== seenReturns) {
+    setSeenReturns(returns);
+    setSelectedArn(undefined);
+    say({ type: 'info', text: RETURNED_TO_FIRST, brief: false });
+  }
 
-  // "Copy ARN": the selected topic's ARN as the emulator returned it; calls nothing.
-  const [copyResult, setCopyResult] = useState<{ ok: boolean; id: number }>();
+  // The selection stays through a read of the page and goes once an answer lacks its topic.
+  const rows: Row[] = (items ?? []).map((arn) => ({ arn, name: topicName(arn) }));
+  const selected = rows.find((row) => row.arn === selectedArn);
+  if (loaded && selectedArn !== undefined && selected === undefined) {
+    setSelectedArn(undefined);
+  }
+
   useEffect(() => {
-    if (copyResult === undefined) {
+    if (note?.brief !== true) {
       return;
     }
     const timer = setTimeout(() => {
-      setCopyResult(undefined);
+      setNote((current) => (current === note ? undefined : current));
     }, COPY_RESULT_MS);
     return () => {
       clearTimeout(timer);
     };
-  }, [copyResult]);
+  }, [note]);
+
+  // The closing dialog gives focus back to "Delete", which has nothing selected any more. "Create topic" is the list's
+  // control that is enabled in every state.
+  useLayoutEffect(() => {
+    if (deletions > 0) {
+      createRef.current?.focus();
+    }
+  }, [deletions]);
+
+  // "Copy ARN": the selected topic's ARN as the emulator returned it; calls nothing.
   const handleCopyArn = () => {
     if (selected === undefined) {
       return;
     }
     const report = (ok: boolean) => {
-      setCopyResult((current) => ({ ok, id: (current?.id ?? 0) + 1 }));
-      announce(ok ? ARN_COPIED : ARN_NOT_COPIED);
+      say({ type: ok ? 'success' : 'error', text: ok ? ARN_COPIED : ARN_NOT_COPIED, brief: true });
     };
     // The clipboard is missing outside a secure context.
     const clipboard = navigator.clipboard as Clipboard | undefined;
@@ -177,15 +224,16 @@ export function TopicListPage({ connection }: { connection: AreaConnection }) {
 
   const handlePageChange = ({ detail }: { detail: { currentPageIndex: number } }) => {
     setSelectedArn(undefined);
+    setNote(undefined);
     goToPage(detail.currentPageIndex);
   };
 
   const handleDelete = () => {
-    if (selected === undefined) {
+    if (deleteTarget === undefined) {
       return;
     }
-    const { arn, name } = selected;
-    const lastOnPage = rows.length === 1 && currentPage > 1;
+    const { arn, name } = deleteTarget;
+    const lastOnPage = currentPage > 1 && rows.every((row) => row.arn === arn);
     const signal = pageSignal();
     setDeleting(true);
     removeTopic(arn, signal).then(
@@ -194,24 +242,24 @@ export function TopicListPage({ connection }: { connection: AreaConnection }) {
           return;
         }
         setDeleting(false);
-        setDeleteOpen(false);
+        setDeleteTarget(undefined);
         setSelectedArn(undefined);
+        setDeletions((current) => current + 1);
         // The page shown is then empty: the list goes to its first page and reads it.
         if (lastOnPage) {
-          goToPage(1);
+          returnToFirst();
         }
         flash.show([{ type: 'success', content: `Deleted topic ${name}` }]);
-        deleteRef.current?.focus();
       },
       (error: unknown) => {
         if (signal.aborted) {
           return;
         }
         setDeleting(false);
-        setDeleteOpen(false);
-        flash.show([
-          actionFailureItem(failureOf(error, OPERATIONS.deleteTopic), `Delete topic ${name}`, connection.engineOrigin),
-        ]);
+        setDeleteTarget(undefined);
+        const failure = failureOf(error, OPERATIONS.deleteTopic);
+        remember(failure);
+        flash.show([actionFailureItem(failure, `Delete topic ${name}`, connection.engineOrigin)]);
       },
     );
   };
@@ -229,14 +277,13 @@ export function TopicListPage({ connection }: { connection: AreaConnection }) {
       ),
     },
     { id: 'type', header: 'Type', cell: (row) => <ValueText kind="fixed" value={topicType(row.name)} /> },
-    { id: 'arn', header: 'ARN', cell: (row) => <ValueText kind="address" value={row.arn} /> },
+    {
+      id: 'arn',
+      header: 'ARN',
+      minWidth: ARN_MIN_WIDTH,
+      cell: (row) => <ValueText kind="address" value={row.arn} />,
+    },
   ];
-
-  const createButton = (
-    <Button variant="primary" href={CREATE_TOPIC_PATH} onFollow={handleFollow}>
-      Create topic
-    </Button>
-  );
 
   let empty = null;
   if (state.kind === 'empty') {
@@ -253,6 +300,23 @@ export function TopicListPage({ connection }: { connection: AreaConnection }) {
         <Box margin={{ top: 's' }}>
           <Button href={CREATE_TOPIC_PATH} onFollow={handleFollow}>
             Create topic
+          </Button>
+        </Box>
+      </Box>
+    );
+  } else if (state.kind === 'failure' && listUnavailable) {
+    // `ReadFailure`'s layout, its "Retry" unavailable: asking again cannot succeed.
+    empty = (
+      <Box textAlign="center" color="inherit">
+        <SpaceBetween size="xxs">
+          <StatusIndicator type={state.failure.type}>{state.failure.first}</StatusIndicator>
+          <Box variant="p" color="inherit">
+            {state.failure.detail}
+          </Box>
+        </SpaceBetween>
+        <Box margin={{ top: 's' }}>
+          <Button disabled disabledReason={notImplementedReason(OPERATIONS.listTopics)}>
+            Retry
           </Button>
         </Box>
       </Box>
@@ -284,22 +348,19 @@ export function TopicListPage({ connection }: { connection: AreaConnection }) {
         header={
           <Header
             variant="awsui-h1-sticky"
-            counter={items === undefined ? undefined : counterText(items.length, listing.openEnd)}
+            counter={items === undefined ? undefined : counterText(items.length, listing.openEnd || currentPage > 1)}
             description={DESCRIPTION}
             actions={
               <SpaceBetween direction="horizontal" size="xs" alignItems="center">
                 <Button
                   iconName="refresh"
                   ariaLabel="Refresh"
-                  disabled={listing.loading}
-                  disabledReason={READING}
+                  loading={listing.loading && items !== undefined}
+                  loadingText={READING}
+                  disabled={listUnavailable || (listing.loading && items === undefined)}
+                  disabledReason={listUnavailable ? notImplementedReason(OPERATIONS.listTopics) : READING}
                   onClick={handleRefresh}
                 />
-                {copyResult !== undefined && (
-                  <StatusIndicator type={copyResult.ok ? 'success' : 'error'}>
-                    {copyResult.ok ? ARN_COPIED : ARN_NOT_COPIED}
-                  </StatusIndicator>
-                )}
                 <Button
                   iconName="copy"
                   disabled={selected === undefined}
@@ -309,21 +370,31 @@ export function TopicListPage({ connection }: { connection: AreaConnection }) {
                   Copy ARN
                 </Button>
                 <Button
-                  ref={deleteRef}
-                  disabled={selected === undefined}
-                  disabledReason={SELECT_FIRST}
+                  disabled={deleteUnavailable || selected === undefined}
+                  disabledReason={deleteUnavailable ? notImplementedReason(OPERATIONS.deleteTopic) : SELECT_FIRST}
                   onClick={() => {
-                    setDeleteOpen(true);
+                    setDeleteTarget(selected);
                   }}
                 >
                   Delete
                 </Button>
-                {createButton}
+                <Button ref={createRef} variant="primary" href={CREATE_TOPIC_PATH} onFollow={handleFollow}>
+                  Create topic
+                </Button>
               </SpaceBetween>
             }
           >
             {TOPICS_TITLE}
           </Header>
+        }
+        filter={
+          <div role="status" aria-atomic="true" data-testid="topic-list-note">
+            {note !== undefined && (
+              <StatusIndicator key={note.id} type={note.type}>
+                {note.text}
+              </StatusIndicator>
+            )}
+          </div>
         }
         pagination={
           <Pagination
@@ -340,17 +411,15 @@ export function TopicListPage({ connection }: { connection: AreaConnection }) {
           />
         }
       />
-      {selected !== undefined && (
-        <DeleteTopicDialog
-          visible={deleteOpen}
-          name={selected.name}
-          pending={deleting}
-          onConfirm={handleDelete}
-          onDismiss={() => {
-            setDeleteOpen(false);
-          }}
-        />
-      )}
+      <DeleteTopicDialog
+        visible={deleteTarget !== undefined}
+        name={deleteTarget?.name ?? ''}
+        pending={deleting}
+        onConfirm={handleDelete}
+        onDismiss={() => {
+          setDeleteTarget(undefined);
+        }}
+      />
       {announcement}
     </>
   );

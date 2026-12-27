@@ -98,11 +98,12 @@ function openFrame(path: string) {
   const router = createMemoryRouter([{ element: <Frame />, children: [{ path: '*', element: null }] }], {
     initialEntries: [path],
   });
-  return render(
+  const result = render(
     <LanguageProvider>
       <RouterProvider router={router} />
     </LanguageProvider>,
   );
+  return { ...result, router };
 }
 
 /**
@@ -384,6 +385,31 @@ describe('Studio’s frame', () => {
       expect(link).not.toHaveAttribute('aria-current');
     }
   });
+
+  it.each([
+    ['/', ['page', null, null]],
+    ['/connections', [null, 'page', null]],
+    ['/aws', [null, null, 'page']],
+    ['/aws/iam/policies/create', [null, null, 'true']],
+    ['/does-not-exist', [null, null, null]],
+  ])(
+    'on %s: the skip link, the brand, the three destinations and the language button, in order (issue 884)',
+    (path, current) => {
+      openFrame(path);
+      const { banner, nav, home, connections, aws } = frameLinks();
+      const tabs = [home, connections, aws];
+
+      expect(within(nav).getAllByRole('link')).toEqual(tabs);
+      expect(tabs.map((tab) => tab.getAttribute('aria-current'))).toEqual(current);
+      expect(within(banner).getAllByRole('link')).toEqual([
+        within(banner).getByRole('link', { name: 'Skip to content' }),
+        within(banner).getByRole('link', { name: 'EmuForge Studio' }),
+        ...tabs,
+      ]);
+      const control = within(banner).getByRole('button', { name: 'Language: English' });
+      expect(follows(aws, control)).toBe(true);
+    },
+  );
 
   it.each(['/', '/aws', '/aws/s3', '/aws/does-not-exist', '/does-not-exist', '/s3'])(
     'on %s: no element of the frame has a Cloudscape class',
@@ -928,6 +954,51 @@ describe('the language control (R3)', () => {
     expect(screen.queryByRole('menu')).toBeNull();
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
   });
+});
+
+describe('the AWS tab and the language button, each on its own (issue 884)', () => {
+  afterEach(() => {
+    localStorage.clear();
+    document.documentElement.lang = 'en';
+  });
+
+  /** Activates `element` with a click, or with Enter once it has focus. */
+  async function activate(user: ReturnType<typeof userEvent.setup>, element: HTMLElement, by: string) {
+    if (by === 'pointer') {
+      await user.click(element);
+      return;
+    }
+    act(() => {
+      element.focus();
+    });
+    await user.keyboard('{Enter}');
+  }
+
+  it.each(['pointer', 'keyboard'])('with the menu closed, AWS by %s: the path is /aws, no menu opens', async (by) => {
+    const user = userEvent.setup();
+    const { router } = openFrame('/aws/iam/policies/create');
+
+    await activate(user, frameLinks().aws, by);
+
+    expect(router.state.location.pathname).toBe('/aws');
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it.each(['pointer', 'keyboard'])(
+    'the language button by %s: the menu "Language" with its choices, the path unchanged',
+    async (by) => {
+      const user = userEvent.setup();
+      const { router } = openFrame('/aws/iam/policies/create');
+
+      await activate(user, languageControl(), by);
+
+      expect(screen.getByRole('menu', { name: 'Language' })).toBeInTheDocument();
+      const [browser, ...names] = menuOptions();
+      expect(browser).toHaveAccessibleName('Browser language, English');
+      expect(names.map((item) => item.textContent)).toEqual(OWN_NAMES_IN_ORDER);
+      expect(router.state.location.pathname).toBe('/aws/iam/policies/create');
+    },
+  );
 });
 
 describe('choosing a language (R3.6, R2.4, R2.6)', () => {

@@ -1,8 +1,9 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useIsFetching } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RequestError } from '../../../../lib/aws/request';
 import { ChoiceSelect, type ChoiceSelectProps } from './choice-select';
@@ -63,13 +64,14 @@ interface FieldOptions extends Pick<
 > {
   filtering?: ChoiceFiltering;
   readAgainOnOpen?: boolean;
+  byPrefix?: boolean;
 }
 
-function Field({ filtering = 'sent', readAgainOnOpen, ...options }: FieldOptions) {
+function Field({ filtering = 'sent', readAgainOnOpen, byPrefix, ...options }: FieldOptions) {
   const [value, setValue] = useState<Thing>();
   return (
     <ChoiceSelect<Thing>
-      source={{ ...source(filtering), readAgainOnOpen }}
+      source={{ ...source(filtering), readAgainOnOpen, byPrefix }}
       connection={CONNECTION}
       things="things"
       placeholder="Choose a thing"
@@ -83,10 +85,20 @@ function Field({ filtering = 'sent', readAgainOnOpen, ...options }: FieldOptions
   );
 }
 
+/** How many reads are in flight, for a case that must know a read has ended while the closed field shows nothing of it. */
+function ReadsInFlight() {
+  return <span data-testid="reads-in-flight">{useIsFetching()}</span>;
+}
+
 function open(options: FieldOptions = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(<Field {...options} />, {
-    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>
+        {children}
+        <ReadsInFlight />
+      </QueryClientProvider>
+    ),
   });
   return (changes: Partial<FieldOptions>) => view.rerender(<Field {...options} {...changes} />);
 }
@@ -363,6 +375,34 @@ describe('ChoiceSelect', () => {
       expect(dropdownText()).toContain('No things');
     });
     expect(dropdownText()).not.toContain('match');
+  });
+
+  it('a source that matches the start of a name says so in the filter and when nothing matches, and sends the text as typed', async () => {
+    read.mockResolvedValueOnce({ items: [thing('orders-dlq')] }).mockResolvedValue({ items: [] });
+    open({ byPrefix: true });
+    select().openDropdown();
+    await waitFor(() => expectOptions({ 'orders-dlq': 'orders-dlq' }));
+    const input = select().findFilteringInput()?.findNativeInput().getElement();
+    expect(input).toHaveAttribute('placeholder', 'Find things by name prefix');
+    expect(input).toHaveAccessibleName('Find things by name prefix');
+
+    select().findFilteringInput()?.setInputValue('dlq');
+    await waitFor(() => expect(dropdownText()).toContain('No things have a name that starts with "dlq"'));
+    expect(read.mock.calls).toEqual([
+      ['', undefined],
+      ['dlq', undefined],
+    ]);
+  });
+
+  it('a source that does not match by the start of a name keeps the plain words', async () => {
+    read.mockResolvedValueOnce({ items: [thing('a')] }).mockResolvedValue({ items: [] });
+    open();
+    select().openDropdown();
+    await waitFor(() => expectOptions({ a: 'a' }));
+    expect(select().findFilteringInput()?.findNativeInput().getElement()).toHaveAttribute('placeholder', 'Find things');
+    select().findFilteringInput()?.setInputValue('dlq');
+    await waitFor(() => expect(dropdownText()).toContain('No things match'));
+    expect(dropdownText()).not.toContain('starts with');
   });
 
   it('a failed page → "The {things} could not be loaded" with "Retry", the choices already shown kept', async () => {
@@ -645,5 +685,355 @@ describe('openings', () => {
     select().openDropdown();
     await waitFor(() => expect(onOpen).toHaveBeenCalledTimes(2));
     expect(read).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('"Load more" by keyboard', () => {
+  // Cloudscape reads a key by its code number, which user-event does not send.
+  const ENTER = 13;
+  const ESCAPE = 27;
+
+  function loadMoreButton() {
+    const footer = select().findDropdownFooter()?.getElement();
+    return footer === undefined ? null : createWrapper(footer).findButton();
+  }
+
+  /** What holds the focus while the list is open: the filter, or the list of a field that takes no typed text. */
+  function listFocus(filtering: ChoiceFiltering): HTMLElement {
+    const target =
+      filtering === 'none'
+        ? select().findDropdown().findOptionsContainer()?.getElement()
+        : select().findFilteringInput()?.findNativeInput().getElement();
+    if (target === undefined) throw new Error('nothing in the list takes focus');
+    return target;
+  }
+
+  /** Opens the field on a first page of one choice and presses "Load more" with Enter; the next page waits. */
+  async function pressLoadMore(filtering: ChoiceFiltering) {
+    let answer: (page: TokenPage<Thing>) => void = () => undefined;
+    let refuse: (error: Error) => void = () => undefined;
+    read.mockResolvedValueOnce({ items: [thing('a')], next: 'tok-1' }).mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          answer = resolve;
+          refuse = reject;
+        }),
+    );
+    const user = userEvent.setup();
+    open({ filtering });
+    select().openDropdown();
+    await waitFor(() => expectOptions({ a: 'a' }));
+    expect(listFocus(filtering)).toHaveFocus();
+    await user.tab();
+    expect(loadMoreButton()?.getElement()).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(statusText()).toBe('Loading things'));
+    expect(loadMoreButton()).toBeNull();
+    return {
+      user,
+      answer: (page: TokenPage<Thing>) => act(() => answer(page)),
+      refuse: () => act(() => refuse(new RequestError({ kind: 'other', operation: 'ListThings', code: 'Broken' }))),
+    };
+  }
+
+  it.each<ChoiceFiltering>(['sent', 'local', 'none'])(
+    'filter "%s": focus stays in the open list while the page is read and once it is added',
+    async (filtering) => {
+      const { user, answer } = await pressLoadMore(filtering);
+      expect(listFocus(filtering)).toHaveFocus();
+
+      answer({ items: [thing('b')], next: 'tok-2' });
+      await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+      expect(select().findDropdown().findOpenDropdown()).not.toBeNull();
+      expect(listFocus(filtering)).toHaveFocus();
+      await user.tab();
+      expect(loadMoreButton()?.getElement()).toHaveFocus();
+      expect(read.mock.calls).toEqual([
+        ['', undefined],
+        ['', 'tok-1'],
+      ]);
+    },
+  );
+
+  it.each<ChoiceFiltering>(['sent', 'local', 'none'])(
+    'filter "%s": after a failed page Tab goes on to "Retry", which reads that page again',
+    async (filtering) => {
+      const { user, refuse } = await pressLoadMore(filtering);
+      refuse();
+      await waitFor(() => expect(select().findErrorRecoveryButton()).not.toBeNull());
+      expect(listFocus(filtering)).toHaveFocus();
+      await user.tab();
+      const retry = select().findErrorRecoveryButton();
+      expect(retry?.getElement()).toHaveFocus();
+
+      read.mockResolvedValueOnce({ items: [thing('b')] });
+      retry?.keydown(ENTER);
+      await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+      expect(listFocus(filtering)).toHaveFocus();
+      expect(read).toHaveBeenLastCalledWith('', 'tok-1');
+    },
+  );
+
+  it.each(['answers', 'fails'])('closed while the page is read → focus is not taken back when it %s', async (end) => {
+    const { answer, refuse } = await pressLoadMore('sent');
+    select().findFilteringInput()?.findNativeInput().keydown(ESCAPE);
+    const trigger = select().findTrigger().getElement();
+    expect(select().findDropdown().findOpenDropdown()).toBeNull();
+    expect(trigger).toHaveFocus();
+
+    expect(screen.getByTestId('reads-in-flight')).toHaveTextContent('1');
+    if (end === 'answers') answer({ items: [thing('b')] });
+    else refuse();
+    await waitFor(() => expect(screen.getByTestId('reads-in-flight')).toHaveTextContent('0'));
+    expect(trigger).toHaveFocus();
+    expect(select().findDropdown().findOpenDropdown()).toBeNull();
+    // Read at once, without a wait: the field had already taken the end of the read when the focus was checked.
+    select().openDropdown();
+    expect(shown()).toEqual(end === 'answers' ? ['a', 'b'] : ['a']);
+    expect(text(select().findDropdown().findFooterRegion()?.getElement())).toBe(
+      end === 'answers' ? '' : 'The things could not be loaded: Broken Retry',
+    );
+  });
+});
+
+describe('the open list and the page', () => {
+  const filter = () => {
+    const input = select().findFilteringInput()?.findNativeInput().getElement();
+    if (input === undefined) throw new Error('no filter');
+    return input;
+  };
+  const loadMore = () => {
+    const footer = select().findDropdownFooter()?.getElement();
+    if (footer === undefined) throw new Error('no footer');
+    const button = createWrapper(footer).findButton();
+    expect(button?.getElement()).toHaveTextContent('Load more');
+    button?.click();
+  };
+  /** A first page of one choice, then a further page that waits for the case's answer. */
+  const holdSecondPage = () => {
+    let answer: (page: TokenPage<Thing>) => void = () => undefined;
+    let refuse: (error: Error) => void = () => undefined;
+    read.mockResolvedValueOnce({ items: [thing('a')], next: 'tok-1' }).mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          answer = resolve;
+          refuse = reject;
+        }),
+    );
+    return {
+      answer: (page: TokenPage<Thing>) => act(() => answer(page)),
+      refuse: () => act(() => refuse(new RequestError({ kind: 'other', operation: 'ListThings', code: 'Broken' }))),
+    };
+  };
+  /** The filter's scrolls into view, each with the choices rendered as it ran. jsdom has no `scrollIntoView`. */
+  const watchScrolls = () => {
+    const listed: string[][] = [];
+    const scrollIntoView = vi.fn(() => {
+      listed.push(shown());
+    });
+    filter().scrollIntoView = scrollIntoView;
+    return { scrollIntoView, listed };
+  };
+  const resize = (height: number) => {
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(height);
+    fireEvent(window, new Event('resize'));
+  };
+  const OPENINGS = [
+    ['a press', () => select().openDropdown()],
+    ['the keyboard', () => select().findTrigger().keydown(13)],
+  ] as const;
+
+  let scrolls: ReturnType<typeof vi.spyOn>[];
+  beforeEach(() => {
+    scrolls = [
+      vi.spyOn(window, 'scrollBy').mockImplementation(() => undefined),
+      vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined),
+    ];
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  const expectPageNotScrolled = () => {
+    for (const scroll of scrolls) expect(scroll).not.toHaveBeenCalled();
+  };
+
+  it.each([
+    ['a press', () => loadMore()],
+    [
+      'the keyboard',
+      async () => {
+        const user = userEvent.setup();
+        await user.tab();
+        await user.keyboard('{Enter}');
+      },
+    ],
+  ])(
+    '"Load more" by %s gives the filter the focus once and brings it into view, again once the choices are rendered',
+    async (_, press) => {
+      const { answer } = holdSecondPage();
+      open();
+      select().openDropdown();
+      await waitFor(() => expectOptions({ a: 'a' }));
+      const focus = vi.spyOn(filter(), 'focus');
+      const { scrollIntoView, listed } = watchScrolls();
+      await press();
+      await waitFor(() => expect(statusText()).toBe('Loading things'));
+      expect(filter()).toHaveFocus();
+      expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+      expect(scrollIntoView.mock.calls).toEqual([[{ block: 'nearest' }]]);
+      expect(focus.mock.invocationCallOrder[0]).toBeLessThan(scrollIntoView.mock.invocationCallOrder[0] ?? 0);
+
+      answer({ items: [thing('b')], next: 'tok-2' });
+      await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+      expect(scrollIntoView.mock.calls).toEqual([[{ block: 'nearest' }], [{ block: 'nearest' }]]);
+      expect(listed).toEqual([['a'], ['a', 'b']]);
+      expect(filter()).toHaveFocus();
+      expect(focus).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('a failed further page → the filter is brought into view again only once "Retry" has added the choices', async () => {
+    const { refuse } = holdSecondPage();
+    open();
+    select().openDropdown();
+    await waitFor(() => expectOptions({ a: 'a' }));
+    const { listed } = watchScrolls();
+    loadMore();
+    await waitFor(() => expect(statusText()).toBe('Loading things'));
+    refuse();
+    await waitFor(() => expect(select().findErrorRecoveryButton()).not.toBeNull());
+    expect(listed).toEqual([['a']]);
+
+    read.mockResolvedValueOnce({ items: [thing('b')] });
+    select().findErrorRecoveryButton()?.click();
+    await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+    expect(filter()).toHaveFocus();
+    expect(listed).toEqual([['a'], ['a', 'b']]);
+  });
+
+  it.each([
+    ['closed', false],
+    ['closed and opened again', true],
+  ])('%s while the further page is read → its choices neither scroll the page nor move the focus', async (_, again) => {
+    const { answer } = holdSecondPage();
+    open();
+    select().openDropdown();
+    await waitFor(() => expectOptions({ a: 'a' }));
+    const { scrollIntoView } = watchScrolls();
+    loadMore();
+    await waitFor(() => expect(statusText()).toBe('Loading things'));
+    // Escape, which Cloudscape reads by its code number.
+    select().findFilteringInput()?.findNativeInput().keydown(27);
+    const trigger = select().findTrigger().getElement();
+    // Awaited so that the field's own observer of the trigger has seen the closing before the next opening.
+    await act(() => Promise.resolve());
+    expect(select().findDropdown().findOpenDropdown()).toBeNull();
+    if (again) select().openDropdown();
+    const holder = again ? filter() : trigger;
+    expect(holder).toHaveFocus();
+
+    answer({ items: [thing('b')] });
+    await waitFor(() => expect(screen.getByTestId('reads-in-flight')).toHaveTextContent('0'));
+    expect(holder).toHaveFocus();
+    if (!again) select().openDropdown();
+    expect(shown()).toEqual(['a', 'b']);
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it('the focus moved to another control of the open list while the further page is read → nothing scrolls', async () => {
+    const { answer } = holdSecondPage();
+    open({ filtering: 'local' });
+    select().openDropdown();
+    await waitFor(() => expectOptions({ a: 'a' }));
+    select().findFilteringInput()?.setInputValue('a');
+    const { scrollIntoView } = watchScrolls();
+    loadMore();
+    await waitFor(() => expect(statusText()).toBe('Loading things'));
+    const clear = select().findFilteringInput()?.findClearButton()?.getElement();
+    act(() => clear?.focus());
+    expect(clear).toHaveFocus();
+
+    answer({ items: [thing('ab')] });
+    await waitFor(() => expectOptions({ a: 'a', ab: 'ab' }));
+    expect(select().findDropdown().findOpenDropdown()).not.toBeNull();
+    expect(clear).toHaveFocus();
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it('the focus moved out of the field while the further page is read → it stays there and nothing scrolls', async () => {
+    const { answer } = holdSecondPage();
+    open();
+    render(<button type="button">Elsewhere</button>);
+    select().openDropdown();
+    await waitFor(() => expectOptions({ a: 'a' }));
+    const { scrollIntoView } = watchScrolls();
+    loadMore();
+    await waitFor(() => expect(statusText()).toBe('Loading things'));
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+    act(() => elsewhere.focus());
+
+    answer({ items: [thing('b')] });
+    await waitFor(() => expect(screen.getByTestId('reads-in-flight')).toHaveTextContent('0'));
+    expect(elsewhere).toHaveFocus();
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(OPENINGS.flatMap(([name, opens]) => [256, 400, 800].map((height) => [name, height, opens] as const)))(
+    'opened by %s in a window %i high → the page stays, the filter has the focus, and a choice of a further page is made',
+    async (_name, height, opens) => {
+      resize(height);
+      read.mockResolvedValueOnce({ items: [thing('a')], next: 'tok-1' }).mockResolvedValueOnce({ items: [thing('b')] });
+      open();
+      opens();
+      await waitFor(() => expectOptions({ a: 'a' }));
+      expect(filter()).toHaveFocus();
+      loadMore();
+      await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+      expectPageNotScrolled();
+      select().selectOptionByValue('b');
+      expect(chosen).toEqual([thing('b')]);
+    },
+  );
+
+  it.each([
+    ['a wheel', () => fireEvent.wheel(window)],
+    ['a scroll', () => fireEvent.scroll(window)],
+    ['PageUp in the filter', () => fireEvent.keyDown(filter(), { key: 'PageUp', keyCode: 33 })],
+    ['PageDown in the filter', () => fireEvent.keyDown(filter(), { key: 'PageDown', keyCode: 34 })],
+    ['a lower window', () => resize(400)],
+    ['a higher window', () => resize(1000)],
+  ])(
+    '%s while the choices are read → the list stays open, and their arrival does not move the page',
+    async (_, move) => {
+      let answer: (page: TokenPage<Thing>) => void = () => undefined;
+      read.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      open();
+      select().openDropdown();
+      await waitFor(() => expect(statusText()).toBe('Loading things'));
+      const { scrollIntoView } = watchScrolls();
+      move();
+      act(() => answer({ items: [thing('a')] }));
+      await waitFor(() => expectOptions({ a: 'a' }));
+      expect(select().findDropdown().findOpenDropdown()).not.toBeNull();
+      expect(filter()).toHaveFocus();
+      expectPageNotScrolled();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      select().selectOptionByValue('a');
+      expect(chosen).toEqual([thing('a')]);
+    },
+  );
+
+  it('a window resized with the list closed → the next openings show the choices as before', async () => {
+    read.mockResolvedValue({ items: [thing('a')] });
+    open();
+    for (const height of [800, 760, 840]) {
+      resize(height);
+      select().openDropdown();
+      await waitFor(() => expectOptions({ a: 'a' }));
+      expect(filter()).toHaveFocus();
+      select().closeDropdown();
+      expect(select().findDropdown().findOpenDropdown()).toBeNull();
+    }
+    expectPageNotScrolled();
   });
 });

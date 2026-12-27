@@ -161,7 +161,7 @@ async function choose(label: string, value: string) {
   select(label).selectOptionByValue(value);
 }
 
-const togglePlacement = () => fireEvent.click(screen.getByRole('checkbox', { name: /^Place the control plane/ }));
+const togglePlacement = () => fireEvent.click(screen.getByRole('switch', { name: /^Place the control plane/ }));
 
 describe('placement', () => {
   it('is left out until it is turned on, then needs an Outpost and a control plane type', async () => {

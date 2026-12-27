@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: plan
 Issue-Key: studio|sns.screens|critique-refinements
-Issue-Check-Ids:
+Issue-Check-Ids: studio.sns-request-topic studio.sns-request-delete studio.sns-request-unsubscribe studio.sns-request-topics studio.sns-request-subscriptions studio.sns-request-topics-next studio.sns-request-subscriptions-next studio.sns-request-permission-sqs studio.sns-request-grant-sqs studio.sns-request-subscribe-gone studio.sns-request-publish-standard-plain studio.sns-request-publish-explicit-plain
 Issue-Commit: 4d83a34569047383fcc3eae64d15771490d949b3
 
 # Refine SNS's screens by the findings the critique of issue 536 left

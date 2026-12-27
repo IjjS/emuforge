@@ -5,7 +5,7 @@ import FormField from '@cloudscape-design/components/form-field';
 import Input from '@cloudscape-design/components/input';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import { AreaModal } from '../../../components/area-modal';
 import { DialogRefusal } from '../../../components/dialog-refusal';
@@ -88,6 +88,11 @@ export function InlinePolicyDialog({ role, mode, connection, roleMissing = false
   const enteredNameError = mode.kind === 'add' ? inlineNameErrorText(name, role, mode.held) : undefined;
   // The role is read again before the dialog closes: the name being saved, or saved, is then among those held.
   const nameError = submits > 0 && !pending && !put.isSuccess ? enteredNameError : undefined;
+  // The name is corrected first: each save it stops brings its error into view, which a scrolled dialog hides above.
+  const nameErrorRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    nameErrorRef.current?.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'instant' });
+  }, [submits]);
 
   const document = useInlinePolicyDocument({
     endpoint: engineOrigin,
@@ -155,6 +160,7 @@ export function InlinePolicyDialog({ role, mode, connection, roleMissing = false
         ref={documentRef}
         label="Policy document"
         submits={submits}
+        precededByError={nameError !== undefined}
         value={text}
         disabled={pending}
         onChange={(next) => {
@@ -223,7 +229,11 @@ export function InlinePolicyDialog({ role, mode, connection, roleMissing = false
       >
         <SpaceBetween size="m">
           {editing === undefined ? (
-            <FormField label="Policy name" constraintText={NAME_RULE} errorText={nameError}>
+            <FormField
+              label="Policy name"
+              constraintText={NAME_RULE}
+              errorText={nameError && <span ref={nameErrorRef}>{nameError}</span>}
+            >
               <Input
                 value={name}
                 disabled={pending}

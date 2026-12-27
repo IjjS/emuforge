@@ -108,6 +108,11 @@ function LocalFilterText({ text, onChange }: { text: string; onChange: (text: st
   return null;
 }
 
+/** Brings `element` into view by the shortest way, where the document can scroll (one without a layout cannot). */
+function scrollToNearest(element: Partial<Pick<HTMLElement, 'scrollIntoView'>> | null | undefined): void {
+  element?.scrollIntoView?.({ block: 'nearest' });
+}
+
 /** An option as Cloudscape takes it, without the heading the source named for it. */
 function withoutGroup(option: SelectProps.Option & { group?: string }): SelectProps.Option {
   const rest = { ...option };
@@ -155,7 +160,10 @@ export function useChoiceField<T>(
   const choices = usePagedChoices(source, opened && lockedBy === undefined, text);
 
   const readsOnOpen = source.readAgainOnOpen === true;
+  // What "Load more" gave the focus to, until the choices it asked for are rendered or the list closes.
+  const awaitingChoices = useRef<HTMLElement>(null);
   const handleExpansion = useEffectEvent((expanded: boolean) => {
+    if (!expanded) awaitingChoices.current = null;
     if (readsOnOpen) {
       if (expanded) {
         setOpened(true);
@@ -187,7 +195,35 @@ export function useChoiceField<T>(
     observer.observe(trigger, { attributes: true, attributeOldValue: true, attributeFilter: ['aria-expanded'] });
     return () => observer.disconnect();
   }, []);
+
+  // "Load more" leaves the list while its page is read. Focus moves as it is pressed, never when the page arrives, to
+  // where Cloudscape puts it after "Retry": the filter, or the list of a field without one. Both stand before "Retry".
+  // The page may have been scrolled since the list opened: what takes the focus is brought into view by the shortest way,
+  // clear of Studio's bar by the page's own scroll padding. The browser's own scroll on focus is left out: it moves the
+  // page too far for a key and not at all for a pointer.
+  const handleLoadMore = () => {
+    const field = fieldRef.current;
+    const target =
+      field?.querySelector<HTMLElement>('input[role="combobox"]') ??
+      field?.querySelector<HTMLElement>('[role="listbox"]');
+    target?.focus({ preventScroll: true });
+    scrollToNearest(target);
+    awaitingChoices.current = target ?? null;
+    choices.loadMore();
+  };
   const items = choices.choices ?? [];
+
+  // A list above its field grows upward as the further choices are rendered, which can take the filter under Studio's bar
+  // again. It is brought back once, only while the same opening still has the focus there; the focus itself is not moved.
+  // A failed page adds no choices: its "Retry" is waited for.
+  const rendered = !choices.loading && choices.failure === undefined;
+  useEffect(() => {
+    if (!rendered) return;
+    const target = awaitingChoices.current;
+    awaitingChoices.current = null;
+    if (target !== null && target === target.ownerDocument.activeElement) scrollToNearest(target);
+  }, [rendered, items.length]);
+
   const suppliedOptions = [...(fixedOption === undefined ? [] : [fixedOption]), ...items.map(source.optionOf)];
   // The local filter sees the original label so it can find a pasted name without displaying it twice.
   const available = (
@@ -207,7 +243,12 @@ export function useChoiceField<T>(
   const more = statusType === 'finished' && choices.more;
   // A local filter narrows the choices read here, so its text is the field's own, not the text read for.
   const typed = filtering === 'local' ? text : choices.text;
-  const empty = typed === '' ? (none ?? `No ${things}`) : `No ${things} match`;
+  const findWords = source.byPrefix === true ? `Find ${things} by name prefix` : `Find ${things}`;
+  const noMatch =
+    source.byPrefix === true && typed !== ''
+      ? `No ${things} have a name that starts with "${typed}"`
+      : `No ${things} match`;
+  const empty = typed === '' ? (none ?? `No ${things}`) : noMatch;
   // With a fixed first choice the list is never empty, so the words that it holds nothing stand at its end.
   const finishedText =
     fixedOption !== undefined && choices.choices !== undefined && items.length === 0 ? empty : undefined;
@@ -230,13 +271,13 @@ export function useChoiceField<T>(
       empty,
       disabled: lockedBy !== undefined,
       ...(finishedText === undefined ? {} : { finishedText }),
-      noMatch: `No ${things} match`,
+      noMatch,
       ...(filtering === 'none'
         ? {}
         : {
             filteringType: 'manual' as const,
-            filteringPlaceholder: `Find ${things}`,
-            filteringAriaLabel: `Find ${things}`,
+            filteringPlaceholder: findWords,
+            filteringAriaLabel: findWords,
           }),
       onLoadItems: ({ detail }) => {
         if (!readsOnOpen) setOpened(true);
@@ -257,7 +298,7 @@ export function useChoiceField<T>(
             {syncText && <LocalFilterText text={filterText} onChange={setText} />}
             {more && (
               <Box padding={{ vertical: 'xs', horizontal: 's' }}>
-                <Button variant="inline-link" formAction="none" onClick={choices.loadMore}>
+                <Button variant="inline-link" formAction="none" onClick={handleLoadMore}>
                   Load more
                 </Button>
               </Box>
