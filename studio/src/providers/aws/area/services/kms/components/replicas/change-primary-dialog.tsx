@@ -1,5 +1,6 @@
 import Box from '@cloudscape-design/components/box';
 import FormField from '@cloudscape-design/components/form-field';
+import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useState } from 'react';
 
@@ -7,8 +8,10 @@ import type { RequestFailure } from '../../../../../../../lib/aws/request';
 import { ChoiceSelect } from '../../../../components/choice-select';
 import type { ChoiceSource } from '../../../../components/use-paged-choices';
 import { failureOf } from '../../../../components/use-token-listing';
+import { ValueText } from '../../../../components/value-text';
 import { describeKey, KMS_OPERATIONS } from '../../api';
 import { canBecomePrimary, relatedKeys, REPLICA_OPERATIONS, type RelatedKey } from '../../replica-api';
+import { KeyState } from '../lifecycle/key-state';
 import { ChangeDialog } from './change-dialog';
 import { primaryChange, type RegionalDialogProps } from './regional-change';
 import { useSourceRead } from './use-source-read';
@@ -117,17 +120,26 @@ export function ChangePrimaryDialog({
             things="replicas"
             none="No enabled replicas available."
             placeholder="Choose a replica"
-            triggerVariant="option"
             invalid={lost}
             held={pending ? 'The change is being requested.' : undefined}
             value={value}
             onChange={setChosen}
           />
         </FormField>
-        {destination !== undefined && (
-          <Box variant="p">
-            Make {destination} the primary and {place.home} a replica?
-          </Box>
+        {value !== undefined && destination !== undefined && (
+          <>
+            {/* The closed field has no room for an ARN. */}
+            <KeyValuePairs
+              ariaLabel="New primary"
+              items={[
+                { label: 'ARN', value: <ValueText kind="address" value={value.arn} /> },
+                { label: 'Status', value: <KeyState state={value.state} /> },
+              ]}
+            />
+            <Box variant="p">
+              Make {destination} the primary and {place.home} a replica?
+            </Box>
+          </>
         )}
       </SpaceBetween>
     </ChangeDialog>
