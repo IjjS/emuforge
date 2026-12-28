@@ -5,7 +5,6 @@ import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import StatusIndicator, { type StatusIndicatorProps } from '@cloudscape-design/components/status-indicator';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { useState } from 'react';
 
@@ -22,14 +21,10 @@ import { useWorkGroupListing } from '../queries';
 import { AthenaVisit } from '../shared/athena-visit';
 import { AthenaReadFailure } from '../shared/read-failure';
 import type { ListedWorkGroup } from '../shared/work-groups';
+import { StateText } from './state-text';
 
 const PAGE_SIZE = 25;
 const PAGE_SIZES = [5, 10, PAGE_SIZE, 50];
-
-const STATE_TYPES: ReadonlyMap<string, StatusIndicatorProps.Type> = new Map([
-  ['ENABLED', 'success'],
-  ['DISABLED', 'stopped'],
-]);
 
 function GroupLink({ name }: { name: string }) {
   const follow = useFollow();
@@ -61,14 +56,7 @@ const COLUMNS: TableProps.ColumnDefinition<ListedWorkGroup>[] = [
     id: 'state',
     header: 'State',
     minWidth: '16ch',
-    cell: ({ State }) =>
-      State ? (
-        <StatusIndicator type={STATE_TYPES.get(State) ?? 'info'}>
-          <ValueText kind="fixed" value={State} />
-        </StatusIndicator>
-      ) : (
-        '-'
-      ),
+    cell: ({ State }) => (State ? <StateText state={State} /> : '-'),
   },
   {
     id: 'description',
