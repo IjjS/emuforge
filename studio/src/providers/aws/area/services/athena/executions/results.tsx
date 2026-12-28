@@ -144,10 +144,10 @@ function ShownPage({ page, mode }: { page: ResultPage; mode: ResultMode }) {
   );
 }
 
-export function QueryResults({ id }: { id: string }) {
+export function QueryResults({ id, pending }: { id: string; pending: boolean }) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<ResultMode>('rows');
-  const listing = useQueryResults(id, mode, open);
+  const listing = useQueryResults(id, mode, pending, open);
   const { failure, loading, refresh } = listing;
   const page = listing.items?.[0];
   return (
