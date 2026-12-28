@@ -95,6 +95,7 @@ export function ChangeDialog({
       size={size}
       pending={changes.pending !== undefined}
       disabled={!ready || invalid || blockedReason !== undefined}
+      disconnected={changes.disconnected}
       onDismiss={onDismiss}
       onSubmit={() => onSubmit(() => form.current !== null)}
     >
