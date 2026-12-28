@@ -1,0 +1,74 @@
+import Alert from '@cloudscape-design/components/alert';
+import Box from '@cloudscape-design/components/box';
+import Link from '@cloudscape-design/components/link';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import type { ReactNode } from 'react';
+
+import { refusalMessage, type RequestFailure } from '../../../../../../lib/aws/request';
+import { Code, CodeAndMessage } from '../../../components/failure-states';
+import { useFollow } from '../../../components/use-follow';
+import { listPath, QUERY_EXECUTIONS_PATH } from '../paths';
+import { useAthenaPage } from '../shared/visit';
+
+/** No answer came, so nobody knows whether the query runs. */
+function LostAnswer({ workGroup, children }: { workGroup: string | undefined; children: ReactNode }) {
+  const follow = useFollow();
+  return (
+    <SpaceBetween size="xs">
+      <div>{children}</div>
+      <div>
+        The query may have been accepted. Check the{' '}
+        <Link href={listPath(QUERY_EXECUTIONS_PATH, workGroup)} onFollow={follow}>
+          query executions
+        </Link>{' '}
+        before you run it again.
+      </div>
+      <Link href="/" onFollow={follow}>
+        Connection status
+      </Link>
+    </SpaceBetween>
+  );
+}
+
+function Reason({ failure, workGroup }: RunRefusalProps) {
+  const { engineOrigin = '' } = useAthenaPage().connection;
+  switch (failure.kind) {
+    case 'not-implemented':
+      return `The emulator answered 501 Not Implemented for ${failure.operation}, so Studio cannot run queries.`;
+    case 'access-denied':
+      return `Access denied. ${failure.operation} was refused: ${failure.message}`;
+    case 'emulator-did-not-answer':
+      return <LostAnswer workGroup={workGroup}>The emulator did not answer. {failure.message}</LostAnswer>;
+    case 'engine-did-not-answer':
+      return (
+        <LostAnswer workGroup={workGroup}>
+          The EmuForge engine at <Code>{engineOrigin}</Code> did not answer.
+        </LostAnswer>
+      );
+    case 'other':
+      return <CodeAndMessage code={failure.code} message={refusalMessage(failure)} />;
+  }
+}
+
+interface RunRefusalProps {
+  failure: RequestFailure;
+  workGroup: string | undefined;
+}
+
+/**
+ * Why a run was refused. The reason can repeat the SQL, so it is only here: in no live region, no alert role and no
+ * flash. Cloudscape's `Alert` is a plain group. Keep it out of a form field's error, which is announced.
+ */
+export function RunRefusal({ failure, workGroup }: RunRefusalProps) {
+  const unavailable = failure.kind === 'not-implemented';
+  return (
+    <Alert
+      type={unavailable ? 'info' : 'error'}
+      header={unavailable ? 'Not implemented by the emulator' : 'Run query failed.'}
+    >
+      <Box color="inherit" nativeAttributes={{ style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }}>
+        <Reason failure={failure} workGroup={workGroup} />
+      </Box>
+    </Alert>
+  );
+}
