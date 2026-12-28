@@ -1123,8 +1123,9 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
       open();
       opens();
       await waitFor(() => expectOptions({ a: 'a' }));
-      // The field's middle comes to the window's, from where Cloudscape opens the list downward.
-      expect(movesOfPage()).toEqual([360]);
+      // The field's middle comes a row above the window's, from where Cloudscape opens the list downward and keeps it
+      // there for a small scroll.
+      expect(movesOfPage()).toEqual([404]);
     });
 
     it('with the room below the field already there → the page stays', async () => {
@@ -1373,6 +1374,52 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
         expect(holder(filtering)).toHaveFocus();
       },
     );
+
+    /** The list below its field, filled to its height, with its end a pixel past the window's. */
+    const PIXEL_PAST = { trigger: [346, 378] as Edges, filter: [382, 412] as Edges, list: [382, WINDOW + 1] as Edges };
+
+    it.each(CASES)(
+      'filter "%s", %s, the end of the list a pixel past the window\'s → it stays open and usable',
+      async (filtering, outcome) => {
+        const end = await scrollInRead(filtering);
+        places = PIXEL_PAST;
+        await end(outcome);
+        expect(isOpen()).toBe(true);
+        expect(holder(filtering)).toHaveFocus();
+        if (outcome === 'refused') return;
+        select().selectOptionByValue('b');
+        expect(chosen).toEqual([thing('b')]);
+      },
+    );
+
+    it('while a typed prefix is read → the list stays open and the prefix typed', async () => {
+      const end = await scrollInRead('sent');
+      await end('answered');
+      let answer: (page: TokenPage<Thing>) => void = () => undefined;
+      read.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+      select().findFilteringInput()?.setInputValue('b');
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      fireEvent.wheel(document.body);
+      pageAt(-118);
+      places = PIXEL_PAST;
+      act(() => answer({ items: [thing('b')] }));
+      await waitFor(() => expectOptions({ b: 'b' }));
+      await frames();
+      expect(isOpen()).toBe(true);
+      expect(holder('sent')).toHaveValue('b');
+      expect(holder('sent')).toHaveFocus();
+    });
+
+    it('and the window resized too, the end of the list past it → it closes to its field, as before', async () => {
+      const end = await scrollInRead('sent');
+      fireEvent(window, new Event('resize'));
+      await frames();
+      expect(isOpen()).toBe(true);
+      places = PIXEL_PAST;
+      await end('answered');
+      expect(isOpen()).toBe(false);
+      expect(select().findTrigger().getElement()).toHaveFocus();
+    });
 
     describe('and once they are shown, Cloudscape still measuring as the page scrolls', () => {
       const BELOW_FIELD = { trigger: [406, 438] as Edges, filter: [442, 472] as Edges, list: [442, 780] as Edges };

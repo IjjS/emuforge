@@ -443,8 +443,11 @@ export function useChoiceField<T>(
     const look = () => {
       const first = firstRead.current;
       if (first === null || !(first.resized || first.scrolled) || !isOpen() || !hasFocus()) return;
-      const inReach = isClearOfBars(trigger) || turnedUpUnderBars(field, trigger);
-      if (!first.scrolled || inReach || wordsSpill(field)) closeWhereItStands(first.scrolled);
+      const overPage = turnedUpUnderBars(field, trigger) || wordsSpill(field);
+      // A scroll alone leaves the list as high as it was given room for: its end just past the window's is no reason to
+      // close it, and a further scroll shows it.
+      if (overPage || (first.resized && (!first.scrolled || isClearOfBars(trigger))))
+        closeWhereItStands(first.scrolled);
     };
     lookAfterRead.current = () => {
       cancelAnimationFrame(readFrame);
