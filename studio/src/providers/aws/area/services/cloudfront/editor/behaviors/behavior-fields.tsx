@@ -1,16 +1,23 @@
+import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
+import type { SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useState, type ReactNode } from 'react';
+import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import { useRef, useState, type ReactNode } from 'react';
+
+import type { RequestFailure } from '../../../../../../../lib/aws/request';
 
 import { ChoiceSelect } from '../../../../components/choice-select';
 import type { AreaConnection } from '../../../../components/emulator-line';
+import { readFailureState } from '../../../../components/failure-states';
 import { useHeldChoice } from '../../../../components/held-choice';
 import type { ChoiceOption } from '../../../../components/use-paged-choices';
 import type { HeldChoiceSource } from '../../choices/sources';
 import { FixedField } from '../origins/fields';
 import { newRow, type Row } from './behavior-draft';
 import { settings } from './fixed-options';
+import type { StoredChoice } from './stored-choice';
 
 interface Field {
   label: string;
@@ -42,6 +49,31 @@ export function BooleanField({
   );
 }
 
+function StoredChoiceFailure({
+  failure,
+  connection,
+  things,
+  onRetry,
+}: {
+  failure: RequestFailure;
+  connection: AreaConnection;
+  things: string;
+  onRetry: () => void;
+}) {
+  const { type, first, detail } = readFailureState(failure, connection, things);
+  return (
+    <SpaceBetween size="xxs">
+      <StatusIndicator type={type}>{first}</StatusIndicator>
+      {detail !== undefined && <Box>{detail}</Box>}
+      {failure.kind !== 'not-implemented' && (
+        <Button formAction="none" onClick={onRetry}>
+          Retry
+        </Button>
+      )}
+    </SpaceBetween>
+  );
+}
+
 export function HeldBehaviorField({
   label,
   connection,
@@ -50,6 +82,7 @@ export function HeldBehaviorField({
   error,
   optional,
   lockedBy,
+  stored,
   onChange,
 }: Field & {
   connection: AreaConnection;
@@ -57,11 +90,19 @@ export function HeldBehaviorField({
   value: string | undefined;
   optional?: boolean;
   lockedBy?: string | undefined;
+  /** What the form found of the stored value before the picker opened. */
+  stored?: StoredChoice;
   onChange: (value: string | undefined) => void;
 }) {
   const [chosen, setChosen] = useState<ChoiceOption>();
-  const selected = value === undefined ? undefined : chosen?.value === value ? chosen : { value, label: value };
+  const picker = useRef<SelectProps.Ref>(null);
+  const selected =
+    value === undefined
+      ? undefined
+      : ([chosen, stored?.choice].find((option) => option?.value === value) ?? { value, label: value });
   const tracked = useHeldChoice(source, selected, selected, (a, b) => a.value === b.value);
+  // The picker can have found the value since the form's own lookup failed.
+  const described = selected !== undefined && tracked.optionOf(selected).description !== undefined;
   return (
     <FormField
       label={label}
@@ -69,6 +110,7 @@ export function HeldBehaviorField({
       constraintText={lockedBy === undefined ? undefined : `Choose ${lockedBy} first.`}
     >
       <ChoiceSelect
+        selectRef={picker}
         ariaLabel={label}
         connection={connection}
         source={tracked}
@@ -86,6 +128,18 @@ export function HeldBehaviorField({
           onChange(option?.value);
         }}
       />
+      {stored?.failure !== undefined && !described && (
+        <StoredChoiceFailure
+          failure={stored.failure}
+          connection={connection}
+          things={source.things}
+          onRetry={() => {
+            // "Retry" leaves while the choices are read.
+            picker.current?.focus();
+            stored.retry();
+          }}
+        />
+      )}
     </FormField>
   );
 }

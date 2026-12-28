@@ -37,6 +37,7 @@ import {
 import { BooleanField, HeldBehaviorField } from './behavior-fields';
 import { settings } from './fixed-options';
 import { ForwardingEditor, MethodsEditor } from './forwarding-editor';
+import { useStoredChoice } from './stored-choice';
 import { TrustEditor } from './trust-editor';
 import type { BehaviorErrors, PathBehaviorsErrors } from './validation';
 
@@ -76,6 +77,13 @@ function BehaviorFields<T extends DefaultCacheBehavior>({
     id === undefined || status === 'renamed'
       ? undefined
       : (targets.options.find(({ value }) => value === id) ?? { value: id, label: id, description });
+
+  const cachePolicies = cachePolicyChoices(connection.engineOrigin);
+  const storedPolicyId = draft.starting?.CachePolicyId;
+  const storedPolicy = useStoredChoice(
+    cachePolicies,
+    storedPolicyId && storedPolicyId === behavior.CachePolicyId ? storedPolicyId : undefined,
+  );
 
   function change<K extends keyof DefaultCacheBehavior>(field: K, value: DefaultCacheBehavior[K]) {
     onChange({ ...draft, behavior: withField<DefaultCacheBehavior, K>(behavior, field, value) as T });
@@ -160,8 +168,9 @@ function BehaviorFields<T extends DefaultCacheBehavior>({
         <HeldBehaviorField
           label="Cache policy"
           connection={connection}
-          source={cachePolicyChoices(connection.engineOrigin)}
+          source={cachePolicies}
           value={behavior.CachePolicyId}
+          stored={storedPolicy}
           error={errors.CachePolicyId}
           optional
           onChange={(value) => change('CachePolicyId', value)}

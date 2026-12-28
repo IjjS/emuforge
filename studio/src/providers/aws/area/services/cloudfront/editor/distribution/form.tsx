@@ -6,7 +6,7 @@ import Form from '@cloudscape-design/components/form';
 import Header from '@cloudscape-design/components/header';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useNavigate } from 'react-router';
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 
 import { type RequestFailure } from '../../../../../../../lib/aws/request';
 import { DiscardDialog } from '../../../../components/discard-dialog';
@@ -72,7 +72,12 @@ export function DistributionFormHeader({
   );
 }
 
-function writeFeedback(failure: RequestFailure, endpoint: string | undefined, editing: boolean) {
+function writeFeedback(
+  failure: RequestFailure,
+  endpoint: string | undefined,
+  editing: boolean,
+  onReload: (() => void) | undefined,
+) {
   const item = actionFailureItem(failure, failure.operation, endpoint);
   if (failure.kind === 'not-implemented') return item;
 
@@ -91,6 +96,13 @@ function writeFeedback(failure: RequestFailure, endpoint: string | undefined, ed
         {failure.kind === 'emulator-did-not-answer' && (
           <div>{failure.operation} failed. Start the local emulator and retry.</div>
         )}
+        {onReload !== undefined && (
+          <Box padding={{ top: 'xs' }}>
+            <Button formAction="none" onClick={onReload}>
+              Reload
+            </Button>
+          </Box>
+        )}
       </>
     ),
   };
@@ -106,7 +118,7 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
   const [announcement, announce] = useAnnouncer();
   const [draft, setDraft] = useState(() => createDraft(edit?.config));
   const [openingKey] = useState(() => contentKey(configuration(draft, edit?.config), draft.tags));
-  const [discard, setDiscard] = useState(false);
+  const [discard, setDiscard] = useState<'leave' | 'reload'>();
   const [pending, setPending] = useState(false);
   const [tried, setTried] = useState(false);
   const [invalidAttempt, setInvalidAttempt] = useState(0);
@@ -117,6 +129,7 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
   const fields = useRef<HTMLDivElement>(null);
   const revealedAttempt = useRef(0);
   const retireFailure = useRef<() => void>(undefined);
+  const reload = useRef<() => void>(undefined);
   const submission = useRef<{ content: string; reference: string }>(undefined);
   const config = configuration(draft, edit?.config);
   const dirty = openingKey !== contentKey(config, draft.tags);
@@ -169,10 +182,27 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
     void navigate(edit === undefined ? DISTRIBUTIONS_PATH : distributionPath(edit.id));
   }
 
+  function reloadNow() {
+    retireFailure.current?.();
+    edit?.onReload();
+  }
+
+  function handleReload() {
+    if (dirty) setDiscard('reload');
+    else reloadNow();
+  }
+
+  // The flash keeps the action it was shown with, while the draft can still change.
+  useLayoutEffect(() => {
+    reload.current = handleReload;
+  });
+
   function handleFailure(failure: RequestFailure) {
+    const stale = edit !== undefined && isDistributionVersionConflict(failure);
     if (failure.kind === 'not-implemented') setUnsupported((current) => new Set([...current, operation]));
-    if (edit !== undefined && isDistributionVersionConflict(failure)) setConflict(true);
-    flash.show([writeFeedback(failure, endpoint, edit !== undefined)], (retire) => {
+    if (stale) setConflict(true);
+    const item = writeFeedback(failure, endpoint, edit !== undefined, stale ? () => reload.current?.() : undefined);
+    flash.show([item], (retire) => {
       retireFailure.current = retire;
     });
   }
@@ -265,20 +295,14 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
                   variant="link"
                   disabled={pending}
                   onClick={() => {
-                    if (dirty) setDiscard(true);
+                    if (dirty) setDiscard('leave');
                     else leave();
                   }}
                 >
                   Cancel
                 </Button>
                 {conflict && edit !== undefined && (
-                  <Button
-                    formAction="none"
-                    onClick={() => {
-                      retireFailure.current?.();
-                      edit.onReload();
-                    }}
-                  >
+                  <Button formAction="none" onClick={handleReload}>
                     Reload distribution
                   </Button>
                 )}
@@ -353,10 +377,12 @@ export function DistributionForm({ connection, edit }: { connection: AreaConnect
         </Form>
       </form>
       <DiscardDialog
-        visible={discard}
+        visible={discard !== undefined}
         onAnswer={(answer) => {
-          setDiscard(false);
-          if (answer === 'discard') leave();
+          setDiscard(undefined);
+          if (answer !== 'discard') return;
+          if (discard === 'reload') reloadNow();
+          else leave();
         }}
       />
     </>
