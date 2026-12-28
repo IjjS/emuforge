@@ -101,6 +101,8 @@ afterEach(() => {
 });
 
 const body = () => document.body.textContent;
+/** What a screen reader was last told of the page. */
+const announced = () => present(document.querySelector('.aws-area-announcer'), 'the announcer').textContent;
 const button = (name: string) => screen.getByRole('button', { name });
 const press = (name: string, inside: HTMLElement = document.body) =>
   act(async () => fireEvent.click(within(inside).getByRole('button', { name })));
@@ -309,13 +311,15 @@ describe('a new work group', () => {
       ['Name', '1 to 128 characters: letters, digits, periods, underscores and hyphens.'],
       ['Description - optional', 'Up to 1,024 characters.'],
       ['Expected bucket owner', '12 digits.'],
-      ['Scan limit per query', 'Whole bytes, at least 10,000,000.'],
+      ['Scan limit per query', 'Whole bytes, digits only. At least 10,000,000.'],
       ['Additional configuration', 'Up to 128 characters.'],
     ];
     for (const [label, rule] of rules) {
       expect(field(label).findConstraint()?.getElement().textContent).toBe(rule);
       expect(errorOf(label)).toBeUndefined();
     }
+    expect(field('Description - optional').getElement().querySelector('textarea')).toHaveAttribute('rows', '4');
+    screen.getByText('Needs an encryption mode. The key is sent with any mode, SSE_S3 included.');
     screen.getByText('Use 1 to 128 characters for a key, each key once, and up to 256 for a value.');
 
     await create();
@@ -329,7 +333,7 @@ describe('a new work group', () => {
     await create();
     expect(errorOf('Name')).toBe('Use 1 to 128 letters, digits, periods, underscores and hyphens.');
     expect(errorOf('Description - optional')).toBe('Use up to 1,024 characters.');
-    expect(errorOf('Scan limit per query')).toBe('Enter whole bytes, at least 10,000,000.');
+    expect(errorOf('Scan limit per query')).toBe('Enter whole bytes, digits only. At least 10,000,000.');
     expect(errorOf('Additional configuration')).toBe('Use up to 128 characters.');
     expect(errorOf('Key')).toBe('Enter a key.');
     await type('9007199254740993', 'Scan limit per query');
@@ -487,6 +491,11 @@ describe('an edit of a work group', () => {
       results({ EncryptionConfiguration: { EncryptionOption: 'SSE_KMS', KmsKey: keyArn('two') } }),
     ],
     [
+      'no key of the result encryption, whose mode stays',
+      () => chooseFirst('KMS key', 'Remove'),
+      results({ EncryptionConfiguration: { EncryptionOption: 'SSE_KMS' } }),
+    ],
+    [
       'the mode alone of the result encryption',
       () => choose('Encryption mode', 'CSE_KMS'),
       results({ EncryptionConfiguration: { EncryptionOption: 'CSE_KMS', KmsKey: 'alias/gone' } }),
@@ -568,6 +577,7 @@ describe('an edit of a work group', () => {
       'Output bucket',
       'Object ownership',
       'Encryption mode',
+      'KMS key',
       'Managed storage key',
       'Customer content key',
       'Create user-level prefix',
@@ -583,6 +593,44 @@ describe('an edit of a work group', () => {
       'Enter a configuration. A saved one can be replaced and not cleared.',
     );
     expect(athena.asks(UPDATE)).toEqual([]);
+  });
+
+  it('offers "Not set" for a result key the group does not hold', async () => {
+    await openEdit({ ResultConfiguration: { EncryptionConfiguration: { EncryptionOption: 'SSE_S3' } } });
+    expect(choiceField('KMS key').shown()).toBe('Not setLeave this setting out of the request.');
+    await choose('KMS key', keyArn('one'));
+    await chooseFirst('KMS key', 'Not set');
+    expect(isOff('Save changes')).toBe(true);
+  });
+
+  it('says how a saved text is cleared once it was emptied, and only then', async () => {
+    await openEdit(FULL);
+    await type('', 'Scan limit per query');
+    await type('', 'Expected bucket owner');
+    await save();
+    expect(errorOf('Scan limit per query')).toBe(
+      'Enter whole bytes, digits only. At least 10,000,000. To clear the saved one, check Remove scan limit.',
+    );
+    expect(errorOf('Expected bucket owner')).toBe(
+      'Enter an account number of 12 digits. To clear the saved one, check Remove expected bucket owner.',
+    );
+    await type('10,000,000', 'Scan limit per query');
+    await type('1', 'Expected bucket owner');
+    expect(errorOf('Scan limit per query')).toBe('Enter whole bytes, digits only. At least 10,000,000.');
+    expect(errorOf('Expected bucket owner')).toBe('Enter an account number of 12 digits.');
+    await check('Remove scan limit');
+    await check('Remove expected bucket owner');
+    await save();
+    await updated();
+    expect(athena.asks(UPDATE)).toStrictEqual([
+      {
+        WorkGroup: 'reports',
+        ConfigurationUpdates: {
+          ResultConfigurationUpdates: { RemoveExpectedBucketOwner: true },
+          RemoveBytesScannedCutoffPerQuery: true,
+        },
+      },
+    ]);
   });
 
   it('has nothing to save once every change is taken back', async () => {
@@ -619,7 +667,7 @@ describe('an edit of a work group', () => {
     // A field in trouble is never behind a closed section.
     await type('1', 'Scan limit per query');
     await create();
-    expect(errorOf('Scan limit per query')).toBe('Enter whole bytes, at least 10,000,000.');
+    expect(errorOf('Scan limit per query')).toBe('Enter whole bytes, digits only. At least 10,000,000.');
     expect(open()).toEqual(['Query controls']);
 
     const edit = async (configuration: WorkGroupConfiguration) => {
@@ -644,7 +692,9 @@ describe('an edit of a work group', () => {
     await choose('Keep managed logs', 'Yes');
     await press('Monitoring');
     expect(section().getAttribute('aria-expanded')).toBe('true');
+    screen.getByText('Has changes and stays open. CloudWatch logs, managed logs and S3 logs');
     await chooseFirst('Keep managed logs', 'Not set');
+    expect(body()).not.toContain('Has changes');
     await press('Monitoring');
     expect(section().getAttribute('aria-expanded')).toBe('false');
   });
@@ -843,9 +893,27 @@ describe('the read of an edit', () => {
     expect(body()).not.toContain('Work group not found');
     expect(screen.getByRole('link', { name: 'Work groups' }).getAttribute('href')).toBe(LIST);
     expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    expect(body()).not.toContain('Only what you change is sent.');
+    expect(announced()).toBe('Could not load work group.');
+
+    // The focus stays in the group's place while Retry comes and goes.
+    const again = athena.hold(GET);
+    await act(async () => button('Retry').focus());
+    await press('Retry');
+    await screen.findByText('Loading work group…');
+    expect(document.activeElement).toBe(region('Work group'));
+    expect(announced()).toBe('');
+    await again(0, refused('InvalidRequestException', 'Still not.'));
+    await screen.findByRole('button', { name: 'Retry' });
+    expect(document.activeElement).toBe(region('Work group'));
+    expect(announced()).toBe('Could not load work group.');
+
     athena.handlers[GET] = () => groupOf();
     await press('Retry');
     await screen.findByRole('button', { name: 'Save changes' });
+    expect(document.activeElement).toBe(region('Work group'));
+    expect(announced()).toBe('');
+    screen.getByText('Only what you change is sent.');
     expect(valueOf('Description - optional')).toBe('Daily');
   });
 

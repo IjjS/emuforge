@@ -51,7 +51,7 @@ function OptionalSection({ title, contents, saved, changed, children }: Optional
     <ExpandableSection
       variant="container"
       headerText={title}
-      headerDescription={contents}
+      headerDescription={changed ? `Has changes and stays open. ${contents}` : contents}
       headingTagOverride="h2"
       expanded={open}
       onChange={({ detail }) => setOpen(changed || detail.expanded)}
@@ -100,6 +100,7 @@ function DetailFields({ saved, draft, onChange, errors }: GroupFieldsProps) {
       <TextField
         label="Description - optional"
         constraint={DESCRIPTION_RULE}
+        rows={4}
         error={errors?.description}
         start={saved?.Description ?? ''}
         value={draft.description}

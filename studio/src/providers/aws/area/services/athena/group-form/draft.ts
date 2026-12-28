@@ -22,6 +22,7 @@ import type { FixedOption } from '../results/settings';
 import type { WorkGroupDetail } from '../shared/work-groups';
 import type { NewWorkGroup, WorkGroupChanges } from './requests';
 import {
+  orRemove,
   settingsConfiguration,
   settingsDraft,
   settingsErrors,
@@ -98,11 +99,18 @@ export function groupErrors(draft: GroupDraft, saved?: WorkGroupDetail): GroupEr
   const isDescriptionLong =
     draft.description !== saved?.Description && [...draft.description].length > MOST_DESCRIPTION;
   const { errors, valueErrors } = checkTags(draft.tags);
+  const savedResult = configuration?.ResultConfiguration;
+  const { owner, ...result } = resultErrors(draft.result, savedResult);
   return {
     ...(name !== undefined && { name }),
     ...(isDescriptionLong && { description: `Use up to ${MOST_DESCRIPTION.toLocaleString('en-US')} characters.` }),
     tags: { errors, valueErrors },
-    result: resultErrors(draft.result, configuration?.ResultConfiguration),
+    result: {
+      ...result,
+      ...(owner !== undefined && {
+        owner: orRemove(owner, draft.result.owner, savedResult?.ExpectedBucketOwner, 'expected bucket owner'),
+      }),
+    },
     settings: settingsErrors(draft.settings, configuration),
     advanced: advancedErrors(draft.advanced, configuration),
   };
