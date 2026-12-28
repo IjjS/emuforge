@@ -75,10 +75,11 @@ const COLUMNS: TableProps.ColumnDefinition<HistoryRow>[] = [
     id: 'id',
     header: 'Query execution ID',
     isRowHeader: true,
-    minWidth: '24ch',
+    // A whole ID of 36 characters on one line, beside the padding of the cell.
+    minWidth: 'calc(38ch + 32px)',
     cell: ({ id, workGroup }) => <ExecutionLink id={id} workGroup={workGroup} />,
   },
-  { id: 'state', header: 'State', minWidth: '24ch', cell: ({ summary }) => <StateCell summary={summary} /> },
+  { id: 'state', header: 'State', minWidth: '18ch', cell: ({ summary }) => <StateCell summary={summary} /> },
   {
     id: 'submitted',
     header: 'Submitted',
@@ -100,7 +101,7 @@ const COLUMNS: TableProps.ColumnDefinition<HistoryRow>[] = [
   {
     id: 'group',
     header: 'Work group',
-    minWidth: '24ch',
+    minWidth: '16ch',
     cell: summaryCell(({ workGroup }) => <ValueText kind="name" value={workGroup} none="-" />),
   },
 ];

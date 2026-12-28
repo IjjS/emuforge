@@ -16,74 +16,132 @@ import { identityFrom, listPath, QUERY_EXECUTIONS_PATH, workGroupFrom } from '..
 import { AthenaVisit } from '../shared/athena-visit';
 import { AthenaReadFailure } from '../shared/read-failure';
 import { useAthenaPage } from '../shared/visit';
-import { ExecutionDetails } from './execution-details';
-import { useQueryExecution } from './reads';
+import { Diagnostics, ExecutionStatistics, Overview, ResultSettings, Sql } from './execution-details';
+import { useQueryExecution, useStopQueryExecution } from './reads';
+import { canStopQueryExecution, queryExecutionDraft } from './requests';
 import { QueryResults } from './results';
 import { RuntimeStatistics } from './statistics';
-import { StopExecution } from './stop';
+import { StopButton, StopDialog } from './stop';
+
+/** Back to the history of the group that the address names. */
+function HistoryLink() {
+  const follow = useFollow();
+  const [query] = useSearchParams();
+  return (
+    <Link href={listPath(QUERY_EXECUTIONS_PATH, workGroupFrom(query))} onFollow={follow}>
+      Query executions
+    </Link>
+  );
+}
+
+/** How far the execution was seen to get on this visit. `ended` is the state it was seen to end in, not to be in. */
+interface Progress {
+  step: 'unread' | 'pending' | 'settled';
+  ended?: string | undefined;
+}
 
 function Execution({ id }: { id: string }) {
-  const { value, failure, loading, reading, refresh } = useQueryExecution(id);
+  const { visit } = useAthenaPage();
+  const { value, failure, loading, refreshing, refresh, watchClosely } = useQueryExecution(id);
+  const state = value?.Status?.State;
+  const stoppable = canStopQueryExecution(state);
+  const draft = value && queryExecutionDraft(value);
+
+  // Kept from the last answer, whatever becomes of the reads after it.
+  const [progress, setProgress] = useState<Progress>({ step: 'unread' });
+  const step = stoppable ? 'pending' : 'settled';
+  if (value !== undefined && step !== progress.step) {
+    setProgress({ step, ...(progress.step === 'pending' && { ended: state ?? 'not returned' }) });
+  }
+  const found = progress.step !== 'unread';
+  const pending = progress.step === 'pending';
+
+  const stop = useStopQueryExecution();
+  const [stopping, setStopping] = useState(false);
   const refreshButton = useRef<ButtonProps.Ref>(null);
-  // Once the execution was read, the sections with reads of their own stay, whatever becomes of this one.
-  const [found, setFound] = useState(false);
-  if (value !== undefined && !found) setFound(true);
+  const focusRefresh = () => refreshButton.current?.focus();
 
   return (
-    <SpaceBetween size="l">
-      <Header
-        variant="h1"
-        actions={
-          <SpaceBetween direction="horizontal" size="xs">
-            <Button
-              ref={refreshButton}
-              iconName="refresh"
-              ariaLabel="Refresh"
-              loading={reading && !loading}
-              loadingText="Refreshing query execution"
-              disabled={failure?.kind === 'not-implemented'}
-              onClick={refresh}
-            />
-            <StopExecution id={id} state={value?.Status?.State} onAccepted={() => refreshButton.current?.focus()} />
-          </SpaceBetween>
-        }
-      >
-        <ValueText kind="name" value={id} />
-      </Header>
-      {value === undefined ? (
-        <Container>
-          {loading && (
-            <Box textAlign="center" nativeAttributes={{ role: 'status' }}>
-              <StatusIndicator type="loading">Loading query execution…</StatusIndicator>
-            </Box>
-          )}
-          {failure !== undefined && <AthenaReadFailure failure={failure} things="query execution" onRetry={refresh} />}
-        </Container>
-      ) : (
-        <ExecutionDetails execution={value} />
-      )}
-      {found && (
-        <>
-          <QueryResults id={id} />
-          <RuntimeStatistics id={id} />
-        </>
-      )}
-    </SpaceBetween>
+    <>
+      <SpaceBetween size="l">
+        <Header
+          variant="h1"
+          actions={
+            <SpaceBetween direction="horizontal" size="xs">
+              <Button
+                ref={refreshButton}
+                iconName="refresh"
+                ariaLabel="Refresh"
+                loading={refreshing}
+                loadingText="Refreshing query execution"
+                disabled={failure?.kind === 'not-implemented'}
+                onClick={refresh}
+              />
+              {stoppable && (
+                <StopButton
+                  stop={stop}
+                  onOpen={() => {
+                    stop.clear();
+                    setStopping(true);
+                  }}
+                  onFocusLost={focusRefresh}
+                />
+              )}
+              {draft !== undefined && <Button onClick={() => visit.openInEditor(draft)}>Open in query editor</Button>}
+            </SpaceBetween>
+          }
+        >
+          <ValueText kind="name" value={id} />
+        </Header>
+        {value === undefined ? (
+          <Container>
+            {loading && (
+              <Box textAlign="center" nativeAttributes={{ role: 'status' }}>
+                <StatusIndicator type="loading">Loading query execution…</StatusIndicator>
+              </Box>
+            )}
+            {failure !== undefined && (
+              <SpaceBetween size="s" alignItems="center">
+                <AthenaReadFailure failure={failure} things="query execution" onRetry={refresh} />
+                <HistoryLink />
+              </SpaceBetween>
+            )}
+          </Container>
+        ) : (
+          <Overview execution={value} />
+        )}
+        {value?.Status !== undefined && <Diagnostics status={value.Status} />}
+        {/* The sections with reads of their own stay once the execution was found. */}
+        {found && <QueryResults id={id} pending={pending} />}
+        {value !== undefined && <Sql sql={value.Query} parameters={value.ExecutionParameters} />}
+        {value !== undefined && <ResultSettings execution={value} />}
+        {value !== undefined && <ExecutionStatistics statistics={value.Statistics} />}
+        {found && <RuntimeStatistics id={id} pending={pending} />}
+      </SpaceBetween>
+      <div className="aws-area-announcer" role="status" aria-atomic="true">
+        {progress.ended !== undefined && `Query execution ended. State: ${progress.ended}.`}
+      </div>
+      <StopDialog
+        id={id}
+        state={state}
+        stop={stop}
+        open={stopping}
+        onClose={() => setStopping(false)}
+        onAccepted={watchClosely}
+        onFocusLost={focusRefresh}
+      />
+    </>
   );
 }
 
 function UnreadableAddress() {
-  const follow = useFollow();
-  const [query] = useSearchParams();
   return (
     <SpaceBetween size="l">
       <Header variant="h1">Query execution</Header>
       <Container>
         <SpaceBetween size="xs" alignItems="center">
           <Box>This address names no query execution.</Box>
-          <Link href={listPath(QUERY_EXECUTIONS_PATH, workGroupFrom(query))} onFollow={follow}>
-            Query executions
-          </Link>
+          <HistoryLink />
         </SpaceBetween>
       </Container>
     </SpaceBetween>
