@@ -7,13 +7,12 @@ import {
   dialogOf,
   expectCell,
   expectFlash,
-  expectNoRow,
   expectValueIs,
   field,
   instancePath,
   open,
   restingInstance,
-  rowOf,
+  rowsOf,
   selectRow,
   tableOf,
 } from './services/rds/rds';
@@ -56,8 +55,15 @@ test('studio.rds-recover-db-instance', async ({ ctx, page }) => {
   await button(main, 'Delete').click(ACTION);
   await confirmWith(page, id, 'Delete');
   await expectFlash(page, 'success', 'DB snapshot ' + id + ' deleted.');
-  await rowOf(table, column, external.id);
-  await expectNoRow(table, column, id);
+  await expect
+    .poll(
+      async () => {
+        const ids = (await rowsOf(table)).map((row) => row[column]);
+        return { external: ids.includes(external.id), deleted: ids.includes(id) };
+      },
+      { timeout: 30000 },
+    )
+    .toEqual({ external: true, deleted: false });
   const remaining = await g.snapshots();
   expect(remaining.map((x) => x.id)).not.toContain(id);
   expect(remaining).toContainEqual(external);

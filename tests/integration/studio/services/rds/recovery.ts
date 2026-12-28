@@ -205,8 +205,16 @@ export async function pages<T>(
   let marker: string | undefined;
   do {
     const root = await g.call(action, { ...scope, MaxRecords: String(size), ...(marker ? { Marker: marker } : {}) });
+    const expected = project(first(root, list)?.children ?? []);
+    if (mode === 'next' && !marker) {
+      // Seed the sequence with the independent first page and send only marked requests through Studio.
+      marker = need(first(root, 'Marker')?.text);
+      expect(marker).toBeTruthy();
+      result.push(...(expected as T[]));
+      continue;
+    }
     const page = await read(marker);
-    expect(page.items).toEqual(project(first(root, list)?.children ?? []));
+    expect(page.items).toEqual(expected);
     expect(page.next).toEqual(first(root, 'Marker')?.text || undefined);
     if (mode !== 'all' && !marker) expect(page.next).toBeTruthy();
     if (marker) expect(page.items.length).toBeGreaterThan(0);
@@ -214,4 +222,29 @@ export async function pages<T>(
     marker = page.next;
   } while (marker && mode !== 'first');
   return result;
+}
+
+// Read only the Query members of this write. Forward the original through the fixture's guarded fetch.
+export async function queryWrite<T>(action: string, expected: Record<string, string>, send: () => Promise<T>) {
+  const guarded = globalThis.fetch;
+  const bodies: URLSearchParams[] = [];
+  globalThis.fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    if (request.method === 'POST') {
+      const body = new URLSearchParams(await request.clone().text());
+      if (body.get('Action') === action) bodies.push(body);
+    }
+    return guarded(input, init);
+  };
+  try {
+    const result = await send();
+    expect(bodies).toHaveLength(1);
+    const params = need(bodies[0]);
+    params.delete('Version');
+    params.delete('Action');
+    expect([...params.entries()].sort()).toEqual(Object.entries(expected).sort());
+    return result;
+  } finally {
+    globalThis.fetch = guarded;
+  }
 }

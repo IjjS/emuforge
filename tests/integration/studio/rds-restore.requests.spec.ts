@@ -1,7 +1,18 @@
 import { test, expect, ownEmulatorStudio, type StudioCode } from './support/request-check';
 import { makeKey } from './support/form-choices';
 import { directKms } from './support/aws-clients-general';
-import { Recovery, children, load, need, pairs, refused, value, texts, type snapshot } from './services/rds/recovery';
+import {
+  Recovery,
+  children,
+  load,
+  need,
+  pairs,
+  queryWrite,
+  refused,
+  value,
+  texts,
+  type snapshot,
+} from './services/rds/recovery';
 import { db, makeSubnet, makeGroup, makeOption } from './services/rds/groups';
 import { RdsNetwork, ZONE_B } from './services/rds/choices';
 import { rdsPrefix, restingInstance, instanceDirect, rds } from './services/rds/rds';
@@ -20,10 +31,33 @@ const flags = {
 async function restore(g: Recovery, studio: StudioCode, source: Snapshot, settings: Settings, suffix = 'new') {
   const { restoreDbSnapshot } = await load(studio, 'services/rds/db-restore-api');
   const id = g.prefix + '-' + suffix;
-  const answer = await restoreDbSnapshot(
-    studio.endpoint,
-    { identifier: id.toUpperCase(), snapshotId: source.id, ...settings },
-    studio.signal,
+  const identifier = id.toUpperCase();
+  const expected: Record<string, string> = { DBInstanceIdentifier: identifier, DBSnapshotIdentifier: source.id };
+  const names = {
+    ...flags,
+    customerOwnedIp: 'EnableCustomerOwnedIp',
+    iamAuthentication: 'EnableIAMDatabaseAuthentication',
+    subnetGroupName: 'DBSubnetGroupName',
+    availabilityZone: 'AvailabilityZone',
+    networkType: 'NetworkType',
+    parameterGroupName: 'DBParameterGroupName',
+    optionGroupName: 'OptionGroupName',
+    certificateId: 'CACertificateIdentifier',
+    managePassword: 'ManageMasterUserPassword',
+    secretKeyArn: 'MasterUserSecretKmsKeyId',
+  };
+  for (const key of Object.keys(names) as (keyof typeof names)[]) {
+    if (settings[key] !== undefined) expected[names[key]] = String(settings[key]);
+  }
+  settings.securityGroupIds?.forEach((group, i) => {
+    expected['VpcSecurityGroupIds.VpcSecurityGroupId.' + (i + 1)] = group;
+  });
+  settings.tags?.forEach(({ key, value }, i) => {
+    expected['Tags.Tag.' + (i + 1) + '.Key'] = key;
+    expected['Tags.Tag.' + (i + 1) + '.Value'] = value;
+  });
+  const answer = await queryWrite('RestoreDBInstanceFromDBSnapshot', expected, () =>
+    restoreDbSnapshot(studio.endpoint, { identifier, snapshotId: source.id, ...settings }, studio.signal),
   );
   expect(answer).toBe(id);
   expect(await restingInstance(g.ctx, g.port, id)).toMatchObject({ id, engine: source.engine });

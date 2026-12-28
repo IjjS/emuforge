@@ -5,6 +5,7 @@ import {
   need,
   pages,
   pairs,
+  queryWrite,
   refused,
   snapshot,
   value,
@@ -74,7 +75,9 @@ test('studio.rds-request-db-snapshot-take', async ({ ctx, studio }) => {
     g.ownSnapshot(id);
     const tags = [] as typeof pairs;
     const take = () => api.createDbSnapshot(e, source, id, tags, s);
-    expect(await take()).toBe(id);
+    expect(await queryWrite('CreateDBSnapshot', { DBInstanceIdentifier: source, DBSnapshotIdentifier: id }, take)).toBe(
+      id,
+    );
     const row = await g.ready(id);
     expect(row).toMatchObject({ id, sourceId: source });
     expect(await g.tags(need(row.arn))).toEqual(tags);
@@ -129,7 +132,9 @@ test('studio.rds-request-db-final-snapshot', async ({ ctx, studio }) => {
     expect(await g.ready(taken.id)).toEqual(taken);
     const id = source + '-final';
     g.ownSnapshot(id);
-    await api.actOnInstance(e, 'delete', source, s, id);
+    await queryWrite('DeleteDBInstance', { DBInstanceIdentifier: source, FinalDBSnapshotIdentifier: id }, () =>
+      api.actOnInstance(e, 'delete', source, s, id),
+    );
     expect(await reportsNoInstance(ctx, g.port, source)).toBe(true);
     const row = await g.ready(id);
     expect(row).toMatchObject({ id, sourceId: source, type: taken.type });
@@ -181,8 +186,15 @@ test('studio.rds-request-resource-tags', async ({ ctx, studio }) => {
       'Tags.Tag.3.Key': 'literal',
       'Tags.Tag.3.Value': 'a+b /:=@',
     });
-    await check();
     const keys = await g.tags(arn);
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        { key: 'empty', value: '' },
+        { key: 'missing', value: undefined },
+        { key: 'literal', value: 'a+b /:=@' },
+      ]),
+    );
+    await check();
     await g.call('RemoveTagsFromResource', {
       ResourceName: arn,
       ...Object.fromEntries(keys.map((x, i) => ['TagKeys.member.' + (i + 1), x.key])),
@@ -225,7 +237,10 @@ test('studio.rds-request-remove-resource-tag', async ({ ctx, studio }) => {
       'Tags.Tag.2.Key': 'keep',
       'Tags.Tag.2.Value': 'y',
     });
-    for (const { key } of (await g.tags(arn)).filter((t) => ['chosen', 'rds:seed'].includes(t.key))) {
+    const keys = (await g.tags(arn)).map((t) => t.key);
+    expect(keys).toContain('chosen');
+    if (arn === manual.arn) expect(keys).toContain('rds:seed');
+    for (const key of keys.includes('rds:seed') ? ['chosen', 'rds:seed'] : ['chosen']) {
       const before = await g.tags(arn);
       await api.removeResourceTag(e, arn, key, s);
       expect(await g.tags(arn)).toEqual(before.filter((t) => t.key !== key));

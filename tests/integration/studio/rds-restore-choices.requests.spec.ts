@@ -63,9 +63,25 @@ async function orderable(g: Recovery, studio: StudioCode, mode: PageMode, net: R
       for (const name of new Set(rows.flatMap((x) => x.zones)))
         expect(api.fitsZone({ name }, zones)).toBe(zones.includes(name));
     }
-    expect(api.supportsMultiAz(rows, { storageType })).toBe(
-      rows.some((x) => x.multiAz && (!storageType || x.storageType === storageType)),
-    );
+    const catalogue = await g.all('DescribeOrderableDBInstanceOptions', 'OrderableDBInstanceOptions', {
+      Engine: engine,
+      EngineVersion: version,
+      MaxRecords: '100',
+    });
+    const direct = (i === 0 && mode === 'first' ? catalogue.slice(0, 100) : catalogue).map((x) => ({
+      storageType: value(x, 'StorageType'),
+      multiAz: value(x, 'MultiAZCapable') === 'true',
+    }));
+    const capable = (options: typeof direct) =>
+      options.some((x) => x.multiAz && (!storageType || x.storageType === storageType));
+    expect(api.supportsMultiAz(rows, { storageType })).toBe(capable(direct));
+    if (engine === 'postgres') {
+      const different = direct.filter((x) => x.multiAz && x.storageType !== storageType);
+      expect(different.length).toBeGreaterThan(0);
+      const other = rows.filter((x) => x.multiAz && x.storageType !== storageType);
+      expect(other).toHaveLength(different.length);
+      expect(api.supportsMultiAz(other, { storageType })).toBe(capable(different));
+    }
   }
 }
 async function ec2(g: Recovery, operation: string, list: string, params: Record<string, string> = {}) {
@@ -168,7 +184,21 @@ test('studio.rds-request-db-restore-options', async ({ ctx, studio }) => {
       expect(row).toMatchObject({ engine, major });
       expect(api.fitsMajor(row, engine, major)).toBe(true);
     }
-    if (engine === 'postgres') expect(rows.map((x) => x.name)).toContain(g.prefix + '-match');
+    if (engine === 'postgres') {
+      expect(rows.map((x) => x.name)).toContain(g.prefix + '-match');
+      const catalogue = await g.all('DescribeOptionGroups', 'OptionGroupsList');
+      for (const suffix of ['-old', '-mysql']) {
+        const name = g.prefix + suffix;
+        const raw = need(catalogue.find((x) => value(x, 'OptionGroupName') === name));
+        const incompatible = {
+          name,
+          engine: need(value(raw, 'EngineName')),
+          major: need(value(raw, 'MajorEngineVersion')),
+        };
+        expect(incompatible.engine === engine && incompatible.major === major).toBe(false);
+        expect(api.fitsMajor(incompatible, engine, major)).toBe(false);
+      }
+    }
   }
 });
 test('studio.rds-request-db-restore-certificates', async ({ ctx, studio }) => {
