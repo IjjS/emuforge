@@ -139,6 +139,16 @@ const links = () =>
     .map((row) => row.findAll('a').map((link) => link.getElement().getAttribute('href')));
 const listsIds = (...ids: string[]) => waitFor(() => expect(rows().map(([, id]) => id)).toEqual(ids));
 
+const choosePageSize = async (size: number) => {
+  const preferences = present(createWrapper().findCollectionPreferences(), 'the preferences');
+  await act(async () => preferences.findTriggerButton().click());
+  const modal = present(preferences.findModal(), 'the dialog');
+  const sizes = present(modal.findPageSizePreference(), 'the page sizes').findOptions();
+  const wanted = sizes.map((each) => each.findNativeInput()).find((input) => input.getElement().value === String(size));
+  await act(async () => present(wanted, `the page size ${String(size)}`).click());
+  await act(async () => present(modal.findConfirmButton(), 'Confirm').click());
+};
+
 const formField = (label: string) =>
   present(
     createWrapper()
@@ -217,13 +227,7 @@ describe('the Named queries list', () => {
     await listsIds('q-1');
     await press('Next page');
     await listsIds('q-2');
-    const preferences = present(createWrapper().findCollectionPreferences(), 'the preferences');
-    await act(async () => preferences.findTriggerButton().click());
-    const modal = present(preferences.findModal(), 'the dialog');
-    const sizes = present(modal.findPageSizePreference(), 'the page sizes').findOptions();
-    const fifty = sizes.map((size) => size.findNativeInput()).find((input) => input.getElement().value === '50');
-    await act(async () => present(fifty, 'the page size 50').click());
-    await act(async () => present(modal.findConfirmButton(), 'Confirm').click());
+    await choosePageSize(50);
     await listsIds('q-1');
     expect(athena.asks(LIST).at(-1)).toEqual({ WorkGroup: 'a', MaxResults: 50 });
   });
@@ -352,20 +356,72 @@ describe('the Named queries list', () => {
     expect(view.address()).toBe(NEW_A);
   });
 
-  it('is still paged and refreshed when only the details are not implemented', async () => {
+  describe('when only the details are not implemented', () => {
+    const REASON =
+      /501 Not Implemented for BatchGetNamedQuery, so Studio cannot show the details of these named queries\./;
+
+    beforeEach(() => {
+      lists(['q-1'], ['q-2']);
+      athena.handlers[BATCH] = notImplemented;
+    });
+
+    it('is still paged, resized and refreshed, and asks for them once', async () => {
+      open(LIST_A);
+      await says(REASON);
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(links()).toEqual([[ONE]]);
+      const stillSays = async (path: string, id: string, asked: number) => {
+        await waitFor(() => expect(athena.asks(LIST)).toHaveLength(asked));
+        await listsIds(id);
+        expect(rows()).toEqual([['-', id, '-', '-', '-']]);
+        expect(links()).toEqual([[path]]);
+        expect(pageText()).toMatch(REASON);
+      };
+      await press('Next page');
+      await stillSays(TWO, 'q-2', 2);
+      expect(isOff('Refresh')).toBe(false);
+      await press('Refresh');
+      await stillSays(TWO, 'q-2', 3);
+      await press('Previous page');
+      await stillSays(ONE, 'q-1', 4);
+      await choosePageSize(50);
+      await stillSays(ONE, 'q-1', 5);
+      expect(athena.asks(LIST).at(-1)).toEqual({ WorkGroup: 'a', MaxResults: 50 });
+      expect(athena.asks(BATCH)).toEqual([{ NamedQueryIds: ['q-1'] }]);
+    });
+
+    it.each<[string, (view: ReturnType<typeof open>) => Promise<void>]>([
+      ['a return to the list', async (view) => (await view.go(NEW_A), await view.go(-1))],
+      ['another group and back', async (view) => (await view.go(LIST_B), await view.go(-1))],
+      ['another target', (view) => view.switchTarget('another')],
+    ])('asks for them again after %s', async (_what, leave) => {
+      const view = open(LIST_A);
+      await says(REASON);
+      athena.handlers[BATCH] = ({ NamedQueryIds: ids }) =>
+        Response.json({ NamedQueries: (ids as string[]).map((id) => query(id)) });
+      await leave(view);
+      await waitFor(() => expect(rows()[0]?.[0]).toBe('name of q-1'));
+      expect(pageText()).not.toMatch(REASON);
+      expect(athena.asks(BATCH)).toHaveLength(2);
+    });
+  });
+
+  it('asks for the details of each page again after a failure that can pass', async () => {
     lists(['q-1'], ['q-2']);
-    athena.handlers[BATCH] = notImplemented;
+    athena.handlers[BATCH] = () => refused('InternalServerException', 'Try later.', 500);
     open(LIST_A);
-    await says(
-      /501 Not Implemented for BatchGetNamedQuery, so Studio cannot show the details of these named queries\./,
-    );
-    expect(links()).toEqual([[ONE]]);
+    await says(/Try later\./);
     await press('Next page');
     await listsIds('q-2');
-    expect(isOff('Refresh')).toBe(false);
+    await says(/Try later\./);
     await press('Refresh');
-    await waitFor(() => expect(athena.asks(LIST)).toHaveLength(3));
-    await listsIds('q-2');
+    await waitFor(() =>
+      expect(athena.asks(BATCH)).toEqual([
+        { NamedQueryIds: ['q-1'] },
+        { NamedQueryIds: ['q-2'] },
+        { NamedQueryIds: ['q-2'] },
+      ]),
+    );
   });
 
   it('does not look the group up again once that is not implemented', async () => {
