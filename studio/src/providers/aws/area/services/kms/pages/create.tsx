@@ -6,9 +6,9 @@ import Form from '@cloudscape-design/components/form';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
+import RadioGroup from '@cloudscape-design/components/radio-group';
 import Select, { type SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import Textarea from '@cloudscape-design/components/textarea';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -19,18 +19,27 @@ import { actionFailureItem } from '../../../components/failure-states';
 import { usePageFlash } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
-import { TagsField, type TagsFieldRef } from '../../../components/tags-field';
-import { checkTagRows, type TagRow } from '../../../lib/tag-rows';
 import type { ScreenPageProps } from '../../../screens';
 import { createKeyOfKind } from '../api';
 import {
+  checkInitialSettings,
+  EMPTY_INITIAL_SETTINGS,
+  hasInitialSettings,
+  type InitialSettingsDraft,
+} from '../components/initial-settings/initial-settings';
+import { InitialSettingsFields, type InitialSettingsRef } from '../components/initial-settings/initial-settings-fields';
+import {
+  DEFAULT_KEY_ORIGIN,
   DEFAULT_KEY_SPEC,
+  KEY_ORIGINS,
   KEY_SPECS,
+  regionModes,
   specDescription,
   usageAfterSpecChange,
   usageDescription,
   usageNeeded,
   usagesOf,
+  type KeyOrigin,
 } from '../key-kinds';
 import { LIFECYCLE_OPERATIONS } from '../lifecycle-api';
 import { KEY_LIST_PATH, keyPath, KEYS_PATH, samePlacePath } from '../paths';
@@ -59,21 +68,25 @@ const REGION_REASONS: Record<Exclude<RegionScope['status'], 'accepted'>, string>
 };
 
 /** What the form holds. It outlives a change of Region, which only retargets it. */
-interface KeyDraft {
-  description: string;
+interface KeyDraft extends InitialSettingsDraft {
   spec: KeySpec;
   usage: KeyUsageType | undefined;
+  origin: KeyOrigin;
   multiRegion: boolean;
-  tags: TagRow[];
 }
 
 const EMPTY_DRAFT: KeyDraft = {
-  description: '',
+  ...EMPTY_INITIAL_SETTINGS,
   spec: DEFAULT_KEY_SPEC,
   usage: KeyUsageType.ENCRYPT_DECRYPT,
+  origin: DEFAULT_KEY_ORIGIN,
   multiRegion: false,
-  tags: [],
 };
+
+/** The choices a 501 is about. Another combination of them can still be created. */
+function configurationOf({ spec, usage, origin, multiRegion, policyMode, bypassLockoutCheck }: KeyDraft): string {
+  return JSON.stringify([spec, usage, origin, multiRegion, policyMode, bypassLockoutCheck]);
+}
 
 /** The form for one Region. Its request, its refusals and a 501 belong to that Region and leave with it. */
 function CreateKeyForm({
@@ -91,7 +104,7 @@ function CreateKeyForm({
   onChange: (change: Partial<KeyDraft>) => void;
   onPending: (pending: boolean) => void;
 }) {
-  const { description, spec, usage, multiRegion, tags } = draft;
+  const { spec, usage, origin, multiRegion } = draft;
   const navigate = useNavigate();
   const [query] = useSearchParams();
   const listPath = samePlacePath(KEY_LIST_PATH, query);
@@ -101,14 +114,15 @@ function CreateKeyForm({
   const inFlight = useRef(false);
   const [tried, setTried] = useState(false);
   const usageRef = useRef<SelectProps.Ref>(null);
-  const tagsRef = useRef<TagsFieldRef>(null);
-  const [unavailable, setUnavailable] = useState(false);
+  const settingsRef = useRef<InitialSettingsRef>(null);
+  const [unavailable, setUnavailable] = useState<readonly string[]>([]);
   const [asking, setAsking] = useState(false);
   const [failureFocus, setFailureFocus] = useState<{ element: HTMLElement }>();
   const endpoint = connection.engineOrigin;
   const connected = connection.result === undefined || connection.result.kind === 'connected';
-  const blockedReason = unavailable
-    ? `Not implemented by the emulator (${OPERATION})`
+  const configuration = configurationOf(draft);
+  const blockedReason = unavailable.includes(configuration)
+    ? `Not implemented by the emulator (${OPERATION}) for these choices.`
     : scope.status === 'accepted'
       ? undefined
       : REGION_REASONS[scope.status];
@@ -120,20 +134,21 @@ function CreateKeyForm({
     }
   }, [failureFocus]);
 
-  const checkedTags = checkTagRows(tags, undefined, { awsPrefix: true });
+  const initial = checkInitialSettings(draft);
   const usageError = usage === undefined ? `${usageNeeded(spec)}` : undefined;
 
   const handleSpecChange = (next: KeySpec) => onChange({ spec: next, usage: usageAfterSpecChange(next, usage) });
 
   const handleCancel = () => {
-    const touched = description !== '' || spec !== DEFAULT_KEY_SPEC || multiRegion || tags.length > 0;
+    const touched =
+      spec !== DEFAULT_KEY_SPEC || origin !== DEFAULT_KEY_ORIGIN || multiRegion || hasInitialSettings(draft);
     if (touched) setAsking(true);
     else void navigate(listPath);
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (endpoint === undefined || !connected || unavailable || inFlight.current) return;
+    if (endpoint === undefined || !connected || blockedReason !== undefined || inFlight.current) return;
     if (scope.status !== 'accepted') return;
     const { region } = scope;
     setTried(true);
@@ -141,8 +156,8 @@ function CreateKeyForm({
       usageRef.current?.focus();
       return;
     }
-    if (checkedTags.firstInvalid !== undefined) {
-      tagsRef.current?.focusKey(checkedTags.firstInvalid);
+    if (initial.firstInvalid !== undefined) {
+      settingsRef.current?.focusInvalid(initial);
       return;
     }
     const form = event.currentTarget;
@@ -155,14 +170,14 @@ function CreateKeyForm({
     try {
       keyId = await createKeyOfKind(
         endpoint,
-        { spec, usage, multiRegion, description, tags: checkedTags.tags },
+        { spec, usage, origin, multiRegion, ...initial.settings },
         signal,
         region,
       );
     } catch (error) {
       if (signal.aborted) return;
       const reason = failureOf(error, OPERATION);
-      if (reason.kind === 'not-implemented') setUnavailable(true);
+      if (reason.kind === 'not-implemented') setUnavailable((all) => [...all, configuration]);
       flash.show([actionFailureItem(reason, 'Key creation', endpoint)]);
       if (initiatingFocus !== undefined && form.ownerDocument.activeElement === initiatingFocus) {
         setFailureFocus({ element: initiatingFocus });
@@ -227,32 +242,40 @@ function CreateKeyForm({
                     onChange={({ detail }) => onChange({ usage: detail.selectedOption.value as KeyUsageType })}
                   />
                 </FormField>
-                <Checkbox
-                  checked={multiRegion}
-                  disabled={pending}
-                  description={MULTI_REGION_DESCRIPTION}
-                  onChange={({ detail }) => onChange({ multiRegion: detail.checked })}
-                >
-                  Multi-Region key
-                </Checkbox>
-                <KeyValuePairs columns={1} items={[{ label: 'Key material origin', value: 'Generated by KMS' }]} />
+                <FormField label="Key material origin">
+                  <RadioGroup
+                    value={origin}
+                    items={KEY_ORIGINS.map((each) => ({ ...each, disabled: pending }))}
+                    onChange={({ detail }) => onChange({ origin: detail.value as KeyOrigin })}
+                  />
+                </FormField>
+                <SpaceBetween size="s">
+                  <Checkbox
+                    checked={multiRegion}
+                    disabled={pending}
+                    description={MULTI_REGION_DESCRIPTION}
+                    onChange={({ detail }) => onChange({ multiRegion: detail.checked })}
+                  >
+                    Multi-Region key
+                  </Checkbox>
+                  <KeyValuePairs
+                    ariaLabel="Region modes"
+                    columns={2}
+                    items={regionModes(scope.choice?.name ?? 'the chosen Region').map(({ label, description }) => ({
+                      label,
+                      value: description,
+                    }))}
+                  />
+                </SpaceBetween>
               </SpaceBetween>
             </Container>
-            <Container>
-              <FormField label="Description - optional">
-                <Textarea
-                  value={description}
-                  disabled={pending}
-                  onChange={({ detail }) => onChange({ description: detail.value })}
-                />
-              </FormField>
-            </Container>
-            <TagsField
-              ref={tagsRef}
-              rows={tags}
-              errors={tried ? checkedTags.errors : undefined}
+            <InitialSettingsFields
+              ref={settingsRef}
+              value={draft}
+              check={initial}
+              showErrors={tried}
               disabled={pending}
-              onChange={(rows) => onChange({ tags: rows })}
+              onChange={onChange}
             />
           </SpaceBetween>
         </Form>

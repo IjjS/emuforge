@@ -10,6 +10,11 @@ function indicatorType(state: string): StatusIndicatorProps.Type {
       return 'stopped';
     case 'PendingDeletion':
       return 'warning';
+    case 'PendingImport':
+      return 'pending';
+    case 'Creating':
+    case 'Updating':
+      return 'in-progress';
     default:
       return 'info';
   }

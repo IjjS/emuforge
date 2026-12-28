@@ -8,6 +8,7 @@ import Textarea from '@cloudscape-design/components/textarea';
 import { useEffect, useRef, useState } from 'react';
 
 import { ValueText } from '../../../../components/value-text';
+import { isSettling, takesDescriptionAndDeletion } from '../../api';
 import {
   cancelKeyDeletion,
   DELETION_WINDOW,
@@ -52,13 +53,13 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
   const [days, setDays] = useState(String(DELETION_WINDOW.max));
   const [restoreTo, setRestoreTo] = useState<LifecycleOperation>();
   const controls = useRef<HTMLDivElement>(null);
-  const usable = state === 'Enabled' || state === 'Disabled';
+  const editable = takesDescriptionAndDeletion(state);
   const pendingDeletion = state === 'PendingDeletion';
   const allowedByState: Record<KeyOperation, boolean> = {
-    [LIFECYCLE_OPERATIONS.describe]: usable,
+    [LIFECYCLE_OPERATIONS.describe]: editable,
     [LIFECYCLE_OPERATIONS.disable]: state === 'Enabled',
     [LIFECYCLE_OPERATIONS.enable]: state === 'Disabled',
-    [LIFECYCLE_OPERATIONS.schedule]: usable,
+    [LIFECYCLE_OPERATIONS.schedule]: editable,
     [LIFECYCLE_OPERATIONS.cancel]: pendingDeletion,
   };
   const canStart = (operation: KeyOperation) =>
@@ -129,7 +130,10 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
     );
 
   const scheduledDays = waitingDays(days);
-  const pendingDeletionReason = pendingDeletion ? 'Cancel key deletion to use this action.' : undefined;
+  const settlingReason = isSettling(state)
+    ? `KMS is still changing this key (${state ?? ''}). Refresh to check its status.`
+    : undefined;
+  const pendingDeletionReason = pendingDeletion ? 'Cancel key deletion to use this action.' : settlingReason;
   const disableReason = blockedReason(
     LIFECYCLE_OPERATIONS.disable,
     'disable this key',
@@ -140,9 +144,14 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
     LIFECYCLE_OPERATIONS.disable,
     'Disable key',
     () => open('disable'),
-    pendingDeletionReason,
+    state === 'PendingImport' ? disableReason : pendingDeletionReason,
   );
-  const scheduleControl = control(LIFECYCLE_OPERATIONS.schedule, 'Schedule key deletion', () => open('schedule'));
+  const scheduleControl = control(
+    LIFECYCLE_OPERATIONS.schedule,
+    'Schedule key deletion',
+    () => open('schedule'),
+    settlingReason,
+  );
   const cancelControl = control(LIFECYCLE_OPERATIONS.cancel, 'Cancel key deletion', () => open('cancel'));
 
   return (
@@ -168,7 +177,7 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
           blockedReason={blockedReason(
             LIFECYCLE_OPERATIONS.describe,
             'save the key description',
-            'You can edit the description only while the key is Enabled or Disabled.',
+            'You can edit the description only while the key is Enabled, Disabled or PendingImport.',
           )}
           failure={action.failure}
           onDismiss={close}
@@ -227,7 +236,7 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
           blockedReason={blockedReason(
             LIFECYCLE_OPERATIONS.schedule,
             'schedule key deletion',
-            'You can schedule key deletion only while the key is Enabled or Disabled.',
+            'You can schedule key deletion only while the key is Enabled, Disabled or PendingImport.',
           )}
           failure={action.failure}
           onDismiss={close}
