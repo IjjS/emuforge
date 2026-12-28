@@ -149,6 +149,12 @@ export function workGroupChanges(draft: GroupDraft, saved: WorkGroupDetail): Wor
   return changes && { WorkGroup: saved.Name, ...changes };
 }
 
+/** Every error there is, with its place. A list without errors says as much as no list. */
+function errorsIn(errors: unknown, place = ''): string[] {
+  if (typeof errors !== 'object' || errors === null) return errors === undefined ? [] : [`${place} ${String(errors)}`];
+  return Object.entries(errors).flatMap(([part, error]) => errorsIn(error, `${place}/${part}`));
+}
+
 /**
  * Whether the draft differs from what the form opened with: in what would be sent, or in an entry that cannot be sent.
  * What a field that is not shown still holds does not count.
@@ -156,7 +162,7 @@ export function workGroupChanges(draft: GroupDraft, saved: WorkGroupDetail): Wor
 export function isChanged(draft: GroupDraft, saved?: WorkGroupDetail): boolean {
   const shown = (each: GroupDraft) => [
     saved === undefined ? newWorkGroup(each) : workGroupChanges(each, saved),
-    groupErrors(each, saved),
+    errorsIn(groupErrors(each, saved)),
   ];
   return !same(shown(draft), shown(groupDraft(saved)));
 }

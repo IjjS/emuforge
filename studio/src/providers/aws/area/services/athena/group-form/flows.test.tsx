@@ -405,6 +405,17 @@ const OPTIONAL = [
   'Identity and access grants',
 ];
 
+/** The sections that say they hold a change. */
+const changedSections = () =>
+  OPTIONAL.filter((title) =>
+    createWrapper()
+      .findAllExpandableSections()
+      .some((section) => {
+        const text = section.getElement().textContent;
+        return text.startsWith(title) && text.includes('Has changes and stays open.');
+      }),
+  );
+
 type Edit = [what: string, change: () => Promise<unknown>, changes: Input];
 
 const updates = (ConfigurationUpdates: Input): Input => ({ ConfigurationUpdates });
@@ -650,6 +661,86 @@ describe('an edit of a work group', () => {
     await press('Cancel');
     expect(athena.asks(UPDATE)).toEqual([]);
     await screen.findByRole('heading', { name: 'reports' });
+  });
+
+  // Each leaves something in a field that is no longer shown, or a text that reads as the saved value.
+  const reverts: [section: string, change: () => Promise<unknown>, revert: () => Promise<unknown>][] = [
+    [
+      'Managed storage',
+      async () => {
+        await choose('Managed query results', 'Yes');
+        await choose('Managed storage key', keyArn('one'));
+      },
+      () => chooseFirst('Managed query results', 'Not set'),
+    ],
+    [
+      'Engine configuration',
+      async () => {
+        await check('Spark properties');
+        await press('Add Spark property');
+      },
+      () => check('Spark properties'),
+    ],
+    [
+      'Monitoring',
+      async () => {
+        await choose('Send to CloudWatch Logs', 'Yes');
+        await type('p', 'Log stream prefix');
+      },
+      () => chooseFirst('Send to CloudWatch Logs', 'Not set'),
+    ],
+    [
+      'Identity and access grants',
+      async () => {
+        await choose('Use S3 access grants', 'Yes');
+        await choose('Authentication type', 'DIRECTORY_IDENTITY');
+      },
+      () => chooseFirst('Use S3 access grants', 'Not set'),
+    ],
+  ];
+
+  it.each(reverts)('agrees with "Save changes" on %s, set and taken back', async (section, change, revert) => {
+    await openEdit({});
+    await change();
+    expect(changedSections()).toEqual([section]);
+    expect(isOff('Save changes')).toBe(false);
+    await revert();
+    expect(changedSections()).toEqual([]);
+    expect(isOff('Save changes')).toBe(true);
+    await press(section);
+    expect(button(section).getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it.each(reverts)('agrees with "Cancel" of a new group on %s, set and taken back', async (section, change, revert) => {
+    const view = await openCreate();
+    await change();
+    expect(changedSections()).toEqual([section]);
+    await revert();
+    expect(changedSections()).toEqual([]);
+    await press('Cancel');
+    expect(view.address()).toBe(LIST);
+  });
+
+  it('counts an entry that cannot be sent as a change, and the saved number typed another way as none', async () => {
+    await openEdit(FULL);
+    await type('020000000', 'Scan limit per query');
+    expect(changedSections()).toEqual([]);
+    expect(isOff('Save changes')).toBe(true);
+    await type('', 'Scan limit per query');
+    await type('', 'Additional configuration');
+    expect(changedSections()).toEqual(['Query controls', 'Engine and access']);
+    await save();
+    expect(errorOf('Scan limit per query')).toContain('Enter whole bytes');
+    expect(errorOf('Additional configuration')).toContain('Enter a configuration.');
+    await press('Query controls');
+    expect(button('Query controls').getAttribute('aria-expanded')).toBe('true');
+    expect(athena.asks(UPDATE)).toEqual([]);
+  });
+
+  it('says that an edit cannot set Identity Center, and not that it was set', async () => {
+    await openEdit({});
+    screen.getByText('Only a new work group can set Identity Center.');
+    expect(body()).not.toContain('Set when the work group was created');
   });
 
   it('keeps the line breaks of a text that was not changed', async () => {
