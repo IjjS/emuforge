@@ -12,6 +12,7 @@ import { ValueText } from '../../../components/value-text';
 import type { AthenaWrite } from '../queries';
 import { useAthenaPage } from '../shared/visit';
 import { canStopQueryExecution } from './requests';
+import { unavailableReason } from './unavailable';
 
 type Stop = AthenaWrite<string, void>;
 
@@ -79,14 +80,10 @@ export function StopButton({ stop: { failure }, onOpen, onFocusLost }: StopButto
       if (element?.contains(document.activeElement)) giveFocus();
     };
   }, []);
-  const unavailable = failure?.kind === 'not-implemented';
+  const unavailable = unavailableReason(failure);
   return (
     <span ref={place}>
-      <Button
-        disabled={unavailable}
-        {...(unavailable && { disabledReason: `${failure.operation}: Not implemented by the emulator` })}
-        onClick={onOpen}
-      >
+      <Button disabled={unavailable !== undefined} disabledReason={unavailable} onClick={onOpen}>
         Stop
       </Button>
     </span>
