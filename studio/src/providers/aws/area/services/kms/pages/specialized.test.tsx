@@ -370,6 +370,33 @@ describe('the choices of a new key', () => {
     expect(Object.fromEntries(offered)).toEqual(USAGES);
   });
 
+  it('warns only of an external key whose material the emulator never imports, and still offers it', async () => {
+    const { calls } = await openCreate();
+    const warned = () =>
+      content()
+        .findAllAlerts()
+        .map((alert) => alert.getElement().textContent)
+        .filter((shown) => shown?.includes('ImportKeyMaterial — Not implemented by the emulator'));
+    const specs = Object.keys(USAGES);
+    const warnedSpecs = () =>
+      specs.filter((spec) => {
+        choose('Key spec', spec);
+        return warned().some((shown) => shown?.includes(`${spec} keys`));
+      });
+
+    expect(warnedSpecs()).toEqual([]);
+    pick('Key material origin', 'EXTERNAL');
+    expect(warnedSpecs()).toEqual(specs.filter((spec) => spec.startsWith('ML_')));
+    expect(warned()[0]).toContain('would stay in PendingImport');
+
+    pick('Key material origin', 'AWS_KMS');
+    expect(warned()).toEqual([]);
+    pick('Key material origin', 'EXTERNAL');
+    await press('Create key');
+    await waitFor(() => expect(calls('CreateKey')).toHaveLength(1));
+    expect(calls('CreateKey')[0]?.input).toMatchObject({ KeySpec: 'ML_KEM_1024', Origin: 'EXTERNAL' });
+  });
+
   it('keeps a usage the next spec takes and asks for another when it does not', async () => {
     const { calls } = await openCreate();
     pick('Key material origin', 'EXTERNAL');
@@ -686,6 +713,30 @@ describe('the configuration DescribeKey returns', () => {
     );
     await waitFor(() => expect(status()).toContain('PendingImport'));
     expect(text()).not.toContain('Key configuration');
+  });
+});
+
+describe('the confirmations of a regional key', () => {
+  const others = 'The related keys in other Regions are not changed.';
+
+  it.each([
+    { address: keyPath(KEY, WEST), region: WEST, MultiRegion: true },
+    { address: keyPath(KEY), region: 'us-east-1', MultiRegion: true },
+    { address: keyPath(KEY, WEST), region: WEST, MultiRegion: false },
+  ])('name $region for multi-Region $MultiRegion', async ({ address, region, MultiRegion }) => {
+    open(address, (sent) => (sent.operation === 'DescribeKey' ? metadataOf(sent.region, { MultiRegion }) : undefined));
+    for (const [name, question] of [
+      ['Disable key', `Disable key ${KEY} in ${region}?`],
+      ['Schedule key deletion', `Schedule the deletion of key ${KEY} in ${region}?`],
+    ] as const) {
+      await press(name);
+      await dialogOpens();
+      const shown = PAGE.findModal()?.findContent().getElement().textContent ?? '';
+      expect(shown).toContain(question);
+      expect(shown.includes(others)).toBe(MultiRegion);
+      click('Cancel');
+      await waitFor(() => expect(PAGE.findModal()).toBeNull());
+    }
   });
 });
 

@@ -32,6 +32,7 @@ import { ChangeDialog } from '../replicas/change-dialog';
 import { checkExpiry, expiryDraftOf, NO_EXPIRY, type ExpiryDraft, type ExpiryErrors } from './expiry';
 import { ExpiryFields, type ExpiryFieldsRef } from './expiry-fields';
 import { ImportFailure } from './import-failure';
+import { ImportGuidance } from './import-guidance';
 import { importChange, type MaterialPlace } from './material-change';
 import { IMPORT_MATERIAL, materialDescription } from './material-text';
 import { PackageFields, type PackageFieldsRef } from './package-fields';
@@ -201,12 +202,9 @@ export function ImportMaterialDialog({
       onSubmit={handleSubmit}
     >
       <SpaceBetween size="l">
-        <Box variant="p">
-          Prepare the import token and wrapped key material outside Studio using GetParametersForImport for this key in{' '}
-          {place.home}. Select both binary files. Never select an unwrapped key.
-        </Box>
+        <ImportGuidance keyId={place.source.keyId} region={place.home} />
         {source.answer !== undefined && (
-          <>
+          <SpaceBetween size="l">
             {(modes.length > 1 || modeLost) && (
               <FormField
                 label="Import type"
@@ -289,7 +287,7 @@ export function ImportMaterialDialog({
               </Checkbox>
             )}
             <PackageFields ref={packageFields} prepared={prepared} disabled={pending} />
-          </>
+          </SpaceBetween>
         )}
         {shownFailure !== undefined && <ImportFailure failure={shownFailure} endpoint={connection.engineOrigin} />}
       </SpaceBetween>
