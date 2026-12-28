@@ -29,6 +29,9 @@ const UNVERIFIED = 'Could not verify the change. Retry the read before submittin
 const NOT_PENDING = 'Could not verify the selected material as pending on this replica.';
 const NOT_SYNCED = 'Could not verify that this replica uses the current material of its primary.';
 const NO_TARGET = 'No unique material target available.';
+const DIFFERS = 'Differs from the primary';
+const HOLD =
+  'These import choices stay unavailable, for other files too, until you leave this key page and open it again.';
 const NOT_IMPLEMENTED = 'ImportKeyMaterial — Not implemented by the emulator';
 const CHANGED = 'What this replica takes has changed.';
 const AGAIN = 'Select both files again to retry.';
@@ -617,6 +620,35 @@ describe('the import', () => {
     expect(inDialog().getByRole('button', { name: 'Copy Key ID' })).toBeVisible();
   });
 
+  it.each(FLOWS)('$action has its fields before what to prepare, for the spec of the key alone', async (flow) => {
+    open(flow.held());
+    await openDialog(flow.action);
+    const before = (first: Element, second: Element) =>
+      (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    const algorithms = inDialog().getByRole('button', { name: 'Wrapping algorithms that import' });
+    const files = [...dialog().getElement().querySelectorAll('input[type=file]')];
+    expect(files).toHaveLength(2);
+    expect(files.every((each) => before(each, algorithms))).toBe(true);
+    expect(before(algorithms, submitButton(flow.action))).toBe(true);
+    expect(algorithms).toHaveAttribute('aria-expanded', 'false');
+    expect(dialogText()).toContain('Symmetric key, 32 bytes');
+    expect(dialogText()).not.toContain('RSA private key');
+    expect(dialogText()).toContain('Never select an unwrapped key.');
+  });
+
+  it.each([
+    { what: 'to stage', held: () => behind(), action: STAGE, differs: true },
+    { what: 'to sync', held: () => behind([pending(M2)]), action: SYNC, differs: true },
+    { what: 'the next version', held: () => nextPending(), action: STAGE, differs: false },
+    { what: 'the same material', held: both, action: IMPORT, differs: false },
+  ])('says whether the current material differs from the primary: $what', async ({ held, action, differs }) => {
+    open(held());
+    await offers(action);
+    expect(panel().includes(DIFFERS)).toBe(differs);
+    await openDialog(action);
+    expect(dialogText().includes(DIFFERS)).toBe(differs);
+  });
+
   it('stages with a description and offers none for a default import', async () => {
     const { imports } = open(nextPending());
     await openDialog(STAGE);
@@ -833,9 +865,11 @@ describe('a refused import', () => {
     chooseFiles();
     await submit(action);
     await waitFor(() => expect(dialogText()).toContain(`${NOT_IMPLEMENTED} for these choices.`));
+    expect(dialogText()).toContain(HOLD);
     chooseFiles();
     expect(isUsable(submitButton(action))).toBe(false);
     fireEvent.click(inDialog().getByRole('radio', { name: /^Expires/ }));
+    expect(dialogText()).not.toContain(HOLD);
     expect(isUsable(submitButton(action))).toBe(true);
     expect(leaks(page)).toEqual([]);
     expect(page.imports()).toHaveLength(1);

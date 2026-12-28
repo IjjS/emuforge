@@ -19,10 +19,10 @@ import { ChangeDialog } from '../replicas/change-dialog';
 import { checkExpiry, expiryDraftOf, NO_EXPIRY, type ExpiryDraft, type ExpiryErrors } from './expiry';
 import { ExpiryFields, type ExpiryFieldsRef } from './expiry-fields';
 import { ImportFailure } from './import-failure';
-import { ImportGuidance } from './import-guidance';
+import { ImportGuidance, ImportHold } from './import-guidance';
 import { replicaImportChange, type MaterialPlace } from './material-change';
 import { PackageFields, type PackageFieldsRef } from './package-fields';
-import { REPLICA_ACTIONS, type OfferedImport, type ReplicaAction } from './replica-actions';
+import { materialDiffers, REPLICA_ACTIONS, type OfferedImport, type ReplicaAction } from './replica-actions';
 import { ActionGuidance, TargetValues } from './replica-target';
 import { usePreparedPackage } from './use-prepared-package';
 import { importOf, type ReplicaMaterialRead } from './use-replica-material';
@@ -191,11 +191,14 @@ export function ReplicaImportDialog({
       <SpaceBetween size="l">
         {offered !== undefined && (
           <SpaceBetween size="m">
-            <TargetValues target={offered.target} current={metadata.CurrentKeyMaterialId} />
+            <TargetValues
+              target={offered.target}
+              current={metadata.CurrentKeyMaterialId}
+              differs={!withdrawn && materialDiffers(action, offered.target)}
+            />
             <ActionGuidance action={action} target={offered.target} home={home} />
           </SpaceBetween>
         )}
-        <ImportGuidance keyId={place.source.keyId} region={home} />
         {offered !== undefined && !withdrawn && (
           <SpaceBetween size="l">
             {action === 'stage' && (
@@ -236,9 +239,12 @@ export function ReplicaImportDialog({
               </Checkbox>
             )}
             <PackageFields ref={packageFields} prepared={prepared} disabled={pending} />
+            {/* The values above already take most of a small screen, so what to prepare follows the fields. */}
+            <ImportGuidance keyId={place.source.keyId} region={home} keySpec={metadata.KeySpec} />
           </SpaceBetween>
         )}
         {shownFailure !== undefined && <ImportFailure failure={shownFailure} endpoint={connection.engineOrigin} />}
+        {unavailable && <ImportHold />}
       </SpaceBetween>
     </ChangeDialog>
   );
