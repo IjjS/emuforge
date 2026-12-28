@@ -29,6 +29,15 @@ const SUBJECTS: Readonly<Record<string, string>> = {
   [DESCRIBE_REGIONS]: 'Regions',
 };
 
+/** Shows the focus of what takes it only from a script, for which the browser draws nothing after a press. */
+const FOCUS_RING = {
+  outlineStyle: 'solid',
+  outlineWidth: '2px',
+  outlineColor: colorBorderItemFocused,
+  outlineOffset: '6px',
+  borderRadius: '4px',
+} as const;
+
 /** A dialog that asks for a regional change, from a description of the key read as it opened. */
 export function ChangeDialog({
   title,
@@ -61,14 +70,21 @@ export function ChangeDialog({
 }) {
   const isRead = (read: Pick<HeldChoice, 'reading' | 'failure'>) => read.failure === undefined && !read.reading;
   const ready = isRead(source) && (held === undefined || isRead(held));
-  const { form, resumed, formEvents, line, lineEvents, retryRegion, retrying } = useDialogRetryFocus(ready);
   // Both are needed, so one prompt names the first that failed and its Retry does again what failed.
   const failed = source.failure ?? held?.failure;
+  // A lost connection can turn the reads off, which leaves none that goes on or failed and none that answered.
+  const {
+    held: focused,
+    form,
+    formEvents,
+    status,
+    statusEvents,
+    retryRegion,
+  } = useDialogRetryFocus({ ready, connected: !changes.disconnected, failed: failed !== undefined });
   // The replicas are described by the operation that describes the key.
   const ofReplicas = source.failure === undefined && held?.things === 'replicas';
   const subject = ofReplicas ? held.things : (SUBJECTS[failed?.operation ?? ''] ?? 'key');
   const handleRetry = () => {
-    retrying();
     if (source.failure !== undefined) source.retry();
     if (held?.failure !== undefined) held.retry();
   };
@@ -88,16 +104,7 @@ export function ChangeDialog({
         role="group"
         aria-label={`${title} form`}
         {...formEvents}
-        style={{
-          scrollMarginBlockStart: '96px',
-          ...(resumed && {
-            outlineStyle: 'solid',
-            outlineWidth: '2px',
-            outlineColor: colorBorderItemFocused,
-            outlineOffset: '6px',
-            borderRadius: '4px',
-          }),
-        }}
+        style={{ scrollMarginBlockStart: '96px', ...(focused === 'form' && FOCUS_RING) }}
       >
         {children}
       </div>
@@ -106,8 +113,15 @@ export function ChangeDialog({
       )}
       {/* Mounted for as long as the dialog is, so each read, failure and reason that comes is said. */}
       <div role="status" aria-atomic="true">
-        {/* Takes the focus of a Retry while its read goes on. The next Retry follows it. */}
-        <span ref={line} tabIndex={-1} {...lineEvents}>
+        {/* Takes the focus of a Retry that goes, and holds what became of it. The next Retry follows its start. */}
+        <div
+          ref={status}
+          role="group"
+          aria-label={`${title} status`}
+          tabIndex={-1}
+          {...statusEvents}
+          style={focused === 'status' ? FOCUS_RING : undefined}
+        >
           {source.reading ? (
             <StatusIndicator type="loading">Reading the key again…</StatusIndicator>
           ) : held?.reading ? (
@@ -115,15 +129,15 @@ export function ChangeDialog({
           ) : (
             ready && blockedReason !== undefined && <StatusIndicator type="warning">{blockedReason}</StatusIndicator>
           )}
-        </span>
-        {failed !== undefined && (
-          <div ref={retryRegion}>
-            <ReadFailure
-              state={readFailureState(failed, connection, `${subject} (${failed.operation})`)}
-              onRetry={handleRetry}
-            />
-          </div>
-        )}
+          {failed !== undefined && (
+            <div ref={retryRegion}>
+              <ReadFailure
+                state={readFailureState(failed, connection, `${subject} (${failed.operation})`)}
+                onRetry={handleRetry}
+              />
+            </div>
+          )}
+        </div>
       </div>
     </AccessDialog>
   );

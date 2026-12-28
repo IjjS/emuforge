@@ -1,7 +1,7 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor as waitForDom, within } from '@testing-library/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -136,15 +136,25 @@ function open(held: World, answer: Answer = () => undefined, observeLists = fals
         return {};
     }
   }
+  let setLost: ((lost: boolean) => void) | undefined;
   function Frame() {
     const { pathname } = useLocation();
+    const [lost, showLost] = useState(false);
+    useEffect(() => {
+      setLost = showLost;
+    }, []);
     const [visit, setVisit] = useState({ pathname, count: 0 });
     const latest = pathname === visit.pathname ? visit : { pathname, count: visit.count + 1 };
     if (latest !== visit) setVisit(latest);
     return (
       <AwsArea
         headerSelector="#top-bar"
-        connection={{ engineOrigin, result: { kind: 'connected', checkedAt: 0, emulator } }}
+        connection={{
+          engineOrigin,
+          result: lost
+            ? { kind: 'engine-unreachable', checkedAt: 1, lastEmulatorPort: emulator.port }
+            : { kind: 'connected', checkedAt: 0, emulator },
+        }}
         targetGeneration={0}
         routeChanges={latest.count}
         onPageTitle={() => undefined}
@@ -168,6 +178,9 @@ function open(held: World, answer: Answer = () => undefined, observeLists = fals
       sent.filter((call) => call.operation === operation && (region === undefined || call.region === region)),
     address: () => router.state.location.pathname + router.state.location.search,
     go: (to: string) => act(() => router.navigate(to)),
+    /** What the frame's next check of the connection says. */
+    loseConnection: () => act(async () => setLost?.(true)),
+    reconnect: () => act(async () => setLost?.(false)),
   };
 }
 
@@ -313,6 +326,21 @@ function expectFocusInDialog() {
 
 /** The fields of the dialog under one name, which take the focus once a Retry has succeeded. */
 const form = (name: string) => within(dialog().getElement()).getByRole('group', { name: `${name} form` });
+
+/** What became of the last read, which holds the focus of a Retry that went. */
+const status = (name: string) => within(liveRegion()).getByRole('group', { name: `${name} status` });
+
+function expectFocusOnStatus(name: string) {
+  expect(status(name)).toHaveFocus();
+  expect(status(name).style.outlineStyle).toBe('solid');
+  expect(form(name).style.outlineStyle).toBe('');
+}
+
+function expectFocusOnForm(name: string) {
+  expect(form(name)).toHaveFocus();
+  expect(form(name).style.outlineStyle).toBe('solid');
+  expect(status(name).style.outlineStyle).toBe('');
+}
 
 async function escape() {
   fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', keyCode: 27 });
@@ -1449,6 +1477,158 @@ describe.each(ACTIONS)('$operation', (action) => {
     expect(flashText()).not.toContain(confirmed);
     expect(text()).toContain(`Key in ${CAPE}`);
     expect(page.calls(operation)).toHaveLength(1);
+  });
+});
+
+describe('the focus of a Retry while the connection is lost', () => {
+  const STAGE = 'Stage replica material';
+  const RECONNECT = 'Reconnect to the emulator to use this action.';
+  const refuse = () => refusal('KMSInternalException', 'Later.');
+
+  it.each(ACTIONS)('waits on the reason in "$name" and resumes on the form after reconnection', async (action) => {
+    const { name } = action;
+    const held: World = action.before();
+    let given: (() => unknown) | undefined;
+    const page = open(held, (sent) =>
+      sent.operation === 'DescribeKey' && sent.region === WEST ? given?.() : undefined,
+    );
+    await openPanel();
+    await waitFor(() => expect(isUsable(pageButton(name))).toBe(true));
+    given = refuse;
+    await openDialog(name);
+    await waitFor(() => expect(retries()).toHaveLength(1));
+
+    const again = deferred();
+    given = () => again.promise;
+    pressRetry();
+    await waitFor(() => expect(retries()).toHaveLength(0));
+    expectFocusOnStatus(name);
+    await page.loseConnection();
+    await again.resolve(refuse());
+    await waitFor(() => expect(retries()).toHaveLength(1));
+    // The focus is on what failed, and the next Tab is in it.
+    expectFocusOnStatus(name);
+    expect(status(name)).toHaveTextContent('is not answering');
+    expect(status(name)).toContainElement(retries()[0] as HTMLElement);
+
+    const last = deferred();
+    given = () => last.promise;
+    pressRetry();
+    await waitFor(() => expect(status(name)).toHaveTextContent('Reading the key again…'));
+    const reveal = vi.fn();
+    status(name).scrollIntoView = reveal;
+    await last.resolve(describeIn(held, WEST));
+    await waitFor(() => expect(status(name)).toHaveTextContent(RECONNECT));
+    expectFocusOnStatus(name);
+    // The answer can bring fields above it.
+    expect(reveal).toHaveBeenCalled();
+    await page.reconnect();
+    await waitFor(() => expect(form(name)).toHaveFocus());
+    expectFocusOnForm(name);
+    await escape();
+  });
+
+  /** The dialog that stages the primary's next version, opened while the replica cannot be read. */
+  async function stage() {
+    const external = { Origin: 'EXTERNAL', CurrentKeyMaterialId: 'material-one' };
+    const held = world([WEST], { [HOME]: external, [WEST]: external }, HOME);
+    const next: { answer?: () => unknown } = {};
+    const material = (KeyMaterialId: string, KeyMaterialState: string) => ({
+      KeyMaterialId,
+      KeyMaterialState,
+      ImportState: 'IMPORTED',
+    });
+    const page = open(held, ({ operation, region }) => {
+      if (operation === 'DescribeKey' && region === WEST) return next.answer?.();
+      if (operation !== 'ListKeyRotations') return undefined;
+      const current = material('material-one', 'CURRENT');
+      return {
+        Rotations: region === HOME ? [current, material('material-two', 'PENDING_ROTATION')] : [current],
+        Truncated: false,
+      };
+    });
+    await waitFor(() => expect(isUsable(pageButton(STAGE))).toBe(true));
+    next.answer = refuse;
+    fireEvent.click(pageButton(STAGE));
+    await waitFor(() => expect(PAGE.findModal()?.isVisible()).toBe(true));
+    await waitFor(() => expect(retries()).toHaveLength(1));
+    return { ...page, held, next };
+  }
+
+  it('never resumes on a form whose reads were turned off, and does once they have answered', async () => {
+    const { next, loseConnection, reconnect } = await stage();
+    const again = deferred();
+    next.answer = () => again.promise;
+    pressRetry();
+    await waitFor(() => expect(retries()).toHaveLength(0));
+    await loseConnection();
+    await again.resolve(refuse());
+    await waitFor(() => expect(status(STAGE)).toHaveTextContent(RECONNECT));
+    expect(form(STAGE)).toHaveTextContent('');
+    expect(form(STAGE)).not.toHaveAttribute('tabindex');
+    expectFocusOnStatus(STAGE);
+
+    // The connection alone is no recovery: its new read goes on, fails and has a Retry of its own.
+    const reread = deferred();
+    // The page reads the key again too, and each reader takes an answer of its own.
+    next.answer = () => reread.promise.then(refuse);
+    await reconnect();
+    await waitFor(() => expect(status(STAGE)).toHaveTextContent('Reading the key again…'));
+    expectFocusOnStatus(STAGE);
+    await reread.resolve(undefined);
+    await waitFor(() => expect(status(STAGE)).toHaveTextContent('KMSInternalException: Later.'));
+    expectFocusOnStatus(STAGE);
+
+    delete next.answer;
+    pressRetry();
+    await waitFor(() => expect(form(STAGE)).toHaveFocus());
+    expectFocusOnForm(STAGE);
+    expect(form(STAGE)).toHaveTextContent('material-two');
+    await escape();
+  });
+
+  it('resumes by itself when the read that a reconnection starts answers', async () => {
+    const { next, loseConnection, reconnect } = await stage();
+    // The Retry that has the focus goes with the connection, without a press.
+    const [button] = retries();
+    act(() => button?.focus());
+    await loseConnection();
+    await waitFor(() => expect(status(STAGE)).toHaveTextContent(RECONNECT));
+    expectFocusOnStatus(STAGE);
+    delete next.answer;
+    await reconnect();
+    await waitFor(() => expect(form(STAGE)).toHaveFocus());
+    expectFocusOnForm(STAGE);
+  });
+
+  it('leaves the focus where it was moved while the connection was lost', async () => {
+    const { next, loseConnection, reconnect } = await stage();
+    act(() => retries()[0]?.focus());
+    await loseConnection();
+    await waitFor(() => expect(status(STAGE)).toHaveFocus());
+    act(() => submitButton('Cancel').focus());
+    expect(status(STAGE).style.outlineStyle).toBe('');
+    delete next.answer;
+    await reconnect();
+    await waitFor(() => expect(form(STAGE)).toHaveTextContent('material-two'));
+    expect(submitButton('Cancel')).toHaveFocus();
+  });
+
+  it('stays on the reason when the answer leaves the form without fields', async () => {
+    const { held, next } = await stage();
+    held.extra[WEST] = { ...held.extra[WEST], KeyState: 'Disabled' };
+    delete next.answer;
+    pressRetry();
+    await waitFor(() => expect(status(STAGE)).toHaveTextContent('What this replica takes has changed.'));
+    expect(form(STAGE)).toHaveTextContent('');
+    expectFocusOnStatus(STAGE);
+    await escape();
+  });
+
+  it('shows no focus for a press on the text of the status', async () => {
+    await stage();
+    act(() => status(STAGE).focus());
+    expect(status(STAGE).style.outlineStyle).toBe('');
   });
 });
 
