@@ -1275,6 +1275,43 @@ describe('a stale version', () => {
     });
   });
 
+  it.each([
+    ['the flash action on a changed draft', 'Reload', true],
+    ['the footer on a changed draft', 'Reload distribution', true],
+    ['the flash action on an unchanged draft', 'Reload', false],
+    ['the footer on an unchanged draft', 'Reload distribution', false],
+  ])('moves focus to the page once %s has reloaded it', async (_entry, action, changed) => {
+    const user = userEvent.setup();
+    await saveStale();
+    if (!changed) enter('Comment', INITIAL_COMMENT);
+    readConfig.mockResolvedValueOnce(configResponse(external, 'new-version'));
+    await user.click(button(action));
+    if (changed) {
+      const dialog = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
+      await user.click(within(dialog).getByRole('button', { name: 'Discard' }));
+    }
+    expect(await screen.findByDisplayValue('Changed outside Studio')).toBeInTheDocument();
+    // Named at once, for what is announced as focus lands, and not from the area's next render on.
+    const target = present(main().querySelector<HTMLElement>('.aws-area-content'), 'content target');
+    expect(target).toHaveFocus();
+    expect(target).toHaveAccessibleName('Edit distribution');
+  });
+
+  it('leaves focus where the user moved it while the distribution was read again', async () => {
+    const user = userEvent.setup();
+    await saveStale();
+    enter('Comment', INITIAL_COMMENT);
+    const pending = hold();
+    readConfig.mockReturnValueOnce(pending.promise);
+    await user.click(button('Reload distribution'));
+    expect(await screen.findByText('Loading distribution configuration…')).toBeInTheDocument();
+    const outside = button('Language: English');
+    act(() => outside.focus());
+    await act(() => pending.resolve(configResponse(external, 'new-version')));
+    expect(await screen.findByDisplayValue('Changed outside Studio')).toBeInTheDocument();
+    expect(outside).toHaveFocus();
+  });
+
   it('shows the read failure when a confirmed reload fails', async () => {
     await saveStale();
     readConfig.mockRejectedValueOnce(refusal(400, 'InvalidArgument', 'Could not inspect this resource'));
@@ -1284,6 +1321,7 @@ describe('a stale version', () => {
     expect(failure).toHaveTextContent('Could not load distribution configuration.');
     expect(failure).toHaveTextContent('Could not inspect this resource');
     expect(within(failure).getByRole('button', { name: 'Retry' })).toBeEnabled();
+    expect(document.body).toHaveFocus();
     expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
     expect(readConfig).toHaveBeenCalledTimes(2);
     expect(write).toHaveBeenCalledTimes(1);
