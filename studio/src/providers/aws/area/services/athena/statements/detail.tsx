@@ -18,6 +18,7 @@ import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { unavailableReason } from '../executions/unavailable';
 import { editPath, itemPath, listPath, PREPARED_STATEMENTS_PATH, WORK_GROUPS_PATH } from '../paths';
 import { AthenaVisit } from '../shared/athena-visit';
 import { useAthenaPage } from '../shared/visit';
@@ -105,6 +106,7 @@ function StatementView({ id }: { id: StatementId }) {
   const { value: statement, failure, refresh } = useStatement(id);
   const removal = useDeleteStatement();
   const [confirming, setConfirming] = useState(false);
+  const cannotRead = unavailableReason(failure);
   const unavailable = removal.failure?.kind === 'not-implemented';
   const refusal = removal.failure && <WriteFailure failure={removal.failure} action="Delete" />;
 
@@ -135,7 +137,8 @@ function StatementView({ id }: { id: StatementId }) {
                 iconName="refresh"
                 ariaLabel="Refresh"
                 onClick={refresh}
-                disabled={failure?.kind === 'not-implemented'}
+                disabled={cannotRead !== undefined}
+                disabledReason={cannotRead}
               />
               {/* One child each: a fragment would count as one, and its buttons would touch. */}
               {statement !== undefined && (

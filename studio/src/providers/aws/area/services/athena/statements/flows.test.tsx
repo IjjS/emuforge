@@ -73,6 +73,7 @@ const answered = (more = {}) => Response.json({ PreparedStatement: statement(mor
 const listed = (...names: string[]) =>
   Response.json({ PreparedStatements: names.map((StatementName) => ({ StatementName })) });
 const missing = () => refused('ResourceNotFoundException', 'No such statement.');
+const notImplemented = () => refused('NotImplemented', 'Not implemented.', 501);
 const accepted = () => Response.json({});
 
 beforeEach(() => {
@@ -96,6 +97,8 @@ afterEach(() => {
 const open = (path: string) => renderAthena(athena, path, pages);
 const says = (text: string | RegExp) => screen.findByText(text);
 const button = (name: string) => screen.getByRole('button', { name });
+const isOff = (name: string) =>
+  button(name).hasAttribute('disabled') || button(name).getAttribute('aria-disabled') === 'true';
 const press = (name: string) => act(async () => fireEvent.click(button(name)));
 const follow = (name: string) => act(async () => fireEvent.click(screen.getByRole('link', { name })));
 const pageText = () => document.body.textContent;
@@ -213,6 +216,60 @@ describe('the Prepared statements list', () => {
     await act(async () => present(modal.findConfirmButton(), 'Confirm').click());
     await waitFor(() => expect(athena.asks(LIST).at(-1)).toEqual({ WorkGroup: 'a', MaxResults: 5 }));
   });
+
+  it('asks for no page again once one is not implemented, and still leads to creation and to another group', async () => {
+    athena.handlers[LIST] = ({ WorkGroup, NextToken }) => {
+      if (WorkGroup === 'b') return listed('of b');
+      return NextToken === undefined
+        ? Response.json({ PreparedStatements: [{ StatementName: NAME }], NextToken: 'more' })
+        : notImplemented();
+    };
+    const view = open(LIST_A);
+    await shows(NAME);
+    await press('Next page');
+    await says('Not implemented by the emulator');
+    for (const name of ['Previous page', 'Page 1', 'Page 2', 'Next page', 'Refresh', 'Preferences']) {
+      expect(isOff(name), name).toBe(true);
+      await press(name);
+    }
+    expect(dialog()?.isVisible() ?? false).toBe(false);
+    expect(athena.asks(LIST)).toHaveLength(2);
+    await choiceField('Work group').choose('b');
+    await shows('of b');
+    expect(isOff('Refresh')).toBe(false);
+    await view.go(LIST_A);
+    await follow('Create prepared statement');
+    expect(view.address()).toBe(NEW_A);
+  });
+
+  it('is still paged and refreshed after a refusal that is not a missing operation', async () => {
+    athena.handlers[LIST] = ({ NextToken }) =>
+      NextToken === undefined
+        ? Response.json({ PreparedStatements: [{ StatementName: NAME }], NextToken: 'more' })
+        : refused('InvalidRequestException', 'Not now.');
+    open(LIST_A);
+    await shows(NAME);
+    await press('Next page');
+    await says('Could not load prepared statements.');
+    expect(isOff('Refresh')).toBe(false);
+    await press('Previous page');
+    await shows(NAME);
+    expect(athena.asks(LIST)).toHaveLength(3);
+  });
+
+  it.each([
+    ['the list', LIST_A, LIST],
+    ['the detail', DETAIL, GET],
+    ['the list without a group', LIST_A, GROUPS],
+  ])('says why %s cannot be refreshed once the emulator lacks its read', async (_what, path, operation) => {
+    athena.handlers[operation] = notImplemented;
+    open(path);
+    await waitFor(() => expect(isOff('Refresh')).toBe(true));
+    expect(button('Refresh')).toHaveAccessibleDescription(`${operation}: Not implemented by the emulator`);
+    const asked = athena.asks(operation).length;
+    await press('Refresh');
+    expect(athena.asks(operation)).toHaveLength(asked);
+  });
 });
 
 describe('the reads of every page', () => {
@@ -244,7 +301,7 @@ describe('the reads of every page', () => {
     athena.handlers[operation] = () => refused('EmulatorUnavailable', 'Connection refused.', 502);
     await press('Retry');
     await says('The emulator did not answer');
-    athena.handlers[operation] = () => refused('NotImplemented', 'Not implemented.', 501);
+    athena.handlers[operation] = notImplemented;
     await press('Retry');
     await says('Not implemented by the emulator');
     expect(pageText()).toContain(`501 Not Implemented for ${operation}, so Studio cannot show the ${things}.`);
@@ -701,7 +758,7 @@ describe('every write', () => {
   });
 
   it.each(WRITES)('%s is unavailable once the emulator says it lacks it', async (write, operation, path, submit) => {
-    athena.handlers[operation] = () => refused('NotImplemented', 'Not implemented.', 501);
+    athena.handlers[operation] = notImplemented;
     open(path);
     await submit();
     await says('Not implemented by the emulator');
