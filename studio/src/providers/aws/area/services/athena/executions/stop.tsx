@@ -1,7 +1,7 @@
 import Alert from '@cloudscape-design/components/alert';
 import Button from '@cloudscape-design/components/button';
 import CopyToClipboard from '@cloudscape-design/components/copy-to-clipboard';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 
 import { refusalMessage, type RequestFailure } from '../../../../../../lib/aws/request';
 import { ConfirmNameDialog } from '../../../components/confirm-name-dialog';
@@ -22,9 +22,9 @@ function refusalWords(failure: RequestFailure): { title: string; detail: ReactNo
     case 'access-denied':
       return { title, detail: `Access denied. ${failure.operation} was refused: ${failure.message}` };
     case 'emulator-did-not-answer':
-      return { title, detail: `The emulator did not answer. ${failure.message} ${NOT_ANSWERED}` };
+      return { title, detail: `The emulator did not answer. ${failure.message} Check the emulator. ${NOT_ANSWERED}` };
     case 'engine-did-not-answer':
-      return { title, detail: `The EmuForge engine did not answer. ${NOT_ANSWERED}` };
+      return { title, detail: `The EmuForge engine did not answer. Start it. ${NOT_ANSWERED}` };
     case 'other':
       return { title, detail: <CodeAndMessage code={failure.code} message={refusalMessage(failure)} /> };
   }
@@ -41,11 +41,18 @@ function StopRefusal({ failure }: { failure: RequestFailure }) {
   );
 }
 
+interface StopExecutionProps {
+  id: string;
+  state: string | undefined;
+  /** Take the focus: "Stop" can go with the next state, and the focus the dialog gave back to it as well. */
+  onAccepted: () => void;
+}
+
 /**
  * Stops an execution that has not ended, by its typed ID. Keep it mounted for the whole visit, while the execution is
  * read again or cannot be read too, so an open dialog and what it says stay.
  */
-export function StopExecution({ id, state }: { id: string; state: string | undefined }) {
+export function StopExecution({ id, state, onAccepted }: StopExecutionProps) {
   const { visit } = useAthenaPage();
   const [open, setOpen] = useState(false);
   const stop = useStopQueryExecution();
@@ -53,9 +60,16 @@ export function StopExecution({ id, state }: { id: string; state: string | undef
   const unavailable = failure?.kind === 'not-implemented';
   const refusal = failure && <StopRefusal failure={failure} />;
 
+  const [accepted, setAccepted] = useState(0);
+  const giveFocus = useEffectEvent(onAccepted);
+  useEffect(() => {
+    if (accepted > 0) giveFocus();
+  }, [accepted]);
+
   const handleConfirm = () =>
     stop.submit(id, () => {
       setOpen(false);
+      setAccepted((count) => count + 1);
       visit.show([{ type: 'success', content: `Stop requested for ${id}.` }]);
     });
 

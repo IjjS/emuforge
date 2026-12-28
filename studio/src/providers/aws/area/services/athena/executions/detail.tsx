@@ -1,11 +1,11 @@
 import Box from '@cloudscape-design/components/box';
-import Button from '@cloudscape-design/components/button';
+import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
@@ -23,6 +23,7 @@ import { StopExecution } from './stop';
 
 function Execution({ id }: { id: string }) {
   const { value, failure, loading, reading, refresh } = useQueryExecution(id);
+  const refreshButton = useRef<ButtonProps.Ref>(null);
   // Once the execution was read, the sections with reads of their own stay, whatever becomes of this one.
   const [found, setFound] = useState(false);
   if (value !== undefined && !found) setFound(true);
@@ -34,6 +35,7 @@ function Execution({ id }: { id: string }) {
         actions={
           <SpaceBetween direction="horizontal" size="xs">
             <Button
+              ref={refreshButton}
               iconName="refresh"
               ariaLabel="Refresh"
               loading={reading && !loading}
@@ -41,7 +43,7 @@ function Execution({ id }: { id: string }) {
               disabled={failure?.kind === 'not-implemented'}
               onClick={refresh}
             />
-            <StopExecution id={id} state={value?.Status?.State} />
+            <StopExecution id={id} state={value?.Status?.State} onAccepted={() => refreshButton.current?.focus()} />
           </SpaceBetween>
         }
       >

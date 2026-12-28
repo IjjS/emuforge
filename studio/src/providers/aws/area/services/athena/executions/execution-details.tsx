@@ -78,12 +78,14 @@ function Overview({ execution }: { execution: ExecutionDetail }) {
   );
 }
 
+const codeText = (code: number | undefined) => (code === undefined ? undefined : String(code));
+
 function ErrorPairs({ error }: { error: AthenaError }) {
   return (
     <Pairs
       items={[
-        { label: 'Error category', value: <Returned value={error.ErrorCategory} /> },
-        { label: 'Error type', value: <Returned value={error.ErrorType} /> },
+        { label: 'Error category', value: <Returned value={codeText(error.ErrorCategory)} /> },
+        { label: 'Error type', value: <Returned value={codeText(error.ErrorType)} /> },
         { label: 'Retryable', value: <Returned value={error.Retryable} /> },
       ]}
     />

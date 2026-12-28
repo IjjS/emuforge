@@ -13,8 +13,8 @@ export function Pages<T>({ listing, of }: { listing: TokenListing<T>; of: string
       onChange={({ detail }) => listing.goToPage(detail.currentPageIndex)}
       ariaLabels={{
         paginationLabel: `Pages of ${of}`,
-        nextPageLabel: `Next page`,
-        previousPageLabel: `Previous page`,
+        nextPageLabel: 'Next page',
+        previousPageLabel: 'Previous page',
         pageLabel: (page) => `Page ${String(page)}`,
       }}
     />

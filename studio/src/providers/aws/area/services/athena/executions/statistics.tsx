@@ -46,8 +46,9 @@ function useOpenItems<T>(items: readonly Placed<T>[]) {
 type PlacedStage = Placed<QueryStage>;
 type PlacedStep = Placed<QueryStagePlanNode>;
 
-const stageName = ({ place, value: { StageId } }: PlacedStage) =>
-  StageId === undefined ? `Stage at position ${place}` : `Stage ${String(StageId)}`;
+const stageId = ({ place, value: { StageId } }: PlacedStage) =>
+  StageId === undefined ? `at position ${place}` : String(StageId);
+const stageName = (stage: PlacedStage) => `Stage ${stageId(stage)}`;
 
 const STAGE_COLUMNS: TableProps.ColumnDefinition<PlacedStage>[] = [
   { id: 'stage', header: 'Stage', isRowHeader: true, minWidth: '20ch', cell: stageName },
@@ -92,9 +93,9 @@ function StagePlan({ stage }: { stage: PlacedStage }) {
   const stepName = ({ value }: PlacedStep) => value.Name || 'Unnamed step';
   return (
     <SpaceBetween size="xs">
-      <Header variant="h3">{`Plan of ${stageName(stage).replace('Stage', 'stage')}`}</Header>
+      <Header variant="h3">{`Plan of stage ${stageId(stage)}`}</Header>
       <TreeView
-        ariaLabel={`Plan of ${stageName(stage).replace('Stage', 'stage')}`}
+        ariaLabel={`Plan of stage ${stageId(stage)}`}
         items={[root]}
         getItemId={({ place }) => place}
         getItemChildren={({ children }) => children}
