@@ -143,6 +143,84 @@ describe('the scope of a page', () => {
     await press('Retry');
     await says('listed a first');
   });
+
+  const absent = paged('WorkGroups', [[group('other')]]);
+  const failing = () => refused('InternalServerException', 'Try later.', 500);
+  const unsupported = () => refused('NotImplementedException', 'Not implemented.', 501);
+
+  it.each([
+    ['was missing', HISTORY_A, 'a', absent, 'missing none -'],
+    ['could not be read', HISTORY_A, 'a', failing, 'failed none -'],
+    ['was missing as primary', QUERY_EXECUTIONS_PATH, 'primary', absent, 'unchosen none -'],
+    ['could not be read as primary', QUERY_EXECUTIONS_PATH, 'primary', failing, 'failed none -'],
+  ])('takes the group of its address that %s once a fresh list has it', async (_what, path, name, before, state) => {
+    athena.handlers[LIST] = before;
+    const view = renderAthena(athena, path, pages);
+    await says(state);
+    expect(athena.asks(HISTORY)).toEqual([]);
+    const { key } = view.router.state.location;
+
+    athena.handlers[LIST] = paged('WorkGroups', [[group('other')], [group(name)]]);
+    const field = choiceField('Work group');
+    await field.open();
+    await waitFor(() => expect(field.options()).toHaveLength(1));
+    await field.loadMore();
+    await waitFor(() => expect(field.options()).toHaveLength(2));
+    const answer = athena.hold(LIST);
+    await act(async () => field.select.selectOptionByValue(name));
+
+    // While it is read again, nothing is said of the group from the earlier read.
+    await says('resolving none -');
+    expect(field.error()).toBeUndefined();
+    await answer(0, Response.json({ WorkGroups: [group(name)] }));
+    await says(`listed ${name} first`);
+    expect(field.shown()).toContain(name);
+    expect(field.error()).toBeUndefined();
+    expect(athena.asks(HISTORY)).toEqual([{ WorkGroup: name }]);
+    expect(view.address()).toBe(path);
+    expect(view.router.state.location.key).toBe(key);
+  });
+
+  it.each([
+    ['is missing', absent, 'missing none -'],
+    ['could not be read', failing, 'failed none -'],
+  ])('moves to another group when its own %s', async (_what, before, state) => {
+    athena.handlers[LIST] = before;
+    const view = renderAthena(athena, HISTORY_A, pages);
+    await says(state);
+    athena.handlers[LIST] = paged('WorkGroups', [[group('a'), group('b')]]);
+    await choiceField('Work group').choose('b');
+    await says('listed b first');
+    expect(view.address()).toBe(HISTORY_B);
+    expect(athena.asks(HISTORY)).toEqual([{ WorkGroup: 'b' }]);
+  });
+
+  it('reads nothing again when the listed group is chosen again', async () => {
+    athena.handlers[LIST] = paged('WorkGroups', [[group('a'), group('b')]]);
+    const view = renderAthena(athena, HISTORY_A, pages);
+    await says('listed a first');
+    const { key } = view.router.state.location;
+    await choiceField('Work group').choose('a');
+    // The first read of the scope and the opened list.
+    expect(athena.asks(LIST)).toHaveLength(2);
+    expect(athena.asks(HISTORY)).toHaveLength(1);
+    expect(view.router.state.location.key).toBe(key);
+  });
+
+  it('offers no Retry and no group when the emulator does not implement the list', async () => {
+    athena.handlers[LIST] = unsupported;
+    const view = renderAthena(athena, HISTORY_A, pages);
+    await says('failed none -');
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    const field = choiceField('Work group');
+    await field.open();
+    await waitFor(() => expect(field.list()).toMatch(/could not be loaded/));
+    expect(field.options()).toEqual([]);
+    // One for the scope and one for the list opened, neither sent again.
+    expect(athena.asks(LIST)).toHaveLength(2);
+    expect(athena.asks(HISTORY)).toEqual([]);
+    expect(view.address()).toBe(HISTORY_A);
+  });
 });
 
 describe('group, catalog and database choices', () => {

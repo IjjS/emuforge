@@ -17,6 +17,8 @@ import * as choices from '../choices-api';
 import * as security from '../../../components/security-group-choices';
 import type { ClusterAction } from '../cluster-operations';
 import * as snapshots from '../cluster-snapshot-api';
+import { listResourceTags } from '../resource-tag-api';
+import { readSourceEvents } from '../source-event-api';
 
 // S6 rendered inside the area's layout, with the calls of `cluster-api.ts` answered by the case
 // (`cluster-api.test.ts` proves the calls against a fake engine).
@@ -54,6 +56,16 @@ vi.mock('../cluster-snapshot-api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../cluster-snapshot-api')>();
   return { ...real, createClusterSnapshot: vi.fn(), listClusterSnapshots: vi.fn() };
 });
+
+vi.mock('../resource-tag-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../resource-tag-api')>()),
+  listResourceTags: vi.fn(),
+}));
+
+vi.mock('../source-event-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../source-event-api')>()),
+  readSourceEvents: vi.fn(),
+}));
 
 // ---------------------------------------------------------------------------------------------------------------
 // The area as Studio's frame renders it.
@@ -117,6 +129,8 @@ function matchMedia(query: string): MediaQueryList {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(listResourceTags).mockResolvedValue([{ key: 'env', value: 'dev' }]);
+  vi.mocked(readSourceEvents).mockResolvedValue([]);
   vi.mocked(choices.readOrderableRows).mockResolvedValue([]);
   vi.mocked(choices.findSubnetGroup).mockResolvedValue({ name: 'default', vpcId: 'vpc-1', zones: ['us-east-1a'] });
   vi.mocked(security.readSecurityGroupsById).mockResolvedValue([]);
@@ -339,8 +353,9 @@ describe('a DB cluster', () => {
     ]);
     const headings = screen.getAllByRole('heading', { level: 2 }).map(text);
     expect(headings.indexOf('Connection')).toBeLessThan(headings.indexOf('DB cluster details'));
+    await waitFor(() => expect(tableOf('Tags').findRows()).toHaveLength(1));
     const tags = tableOf('Tags');
-    expect((tags.findRows() ?? []).map((row) => text(row.getElement()))).toEqual(['envdev']);
+    expect([2, 3].map((column) => text(tags.findBodyCell(1, column)?.getElement() as Element))).toEqual(['env', 'dev']);
   });
 
   it('without a database name or master user name → "-" for each, with no copy control', async () => {

@@ -8,11 +8,7 @@ import { ValueText } from '../../../components/value-text';
 import type { AthenaRead } from '../queries';
 import { AthenaReadFailure } from '../shared/read-failure';
 import type { WorkGroupDetail } from '../shared/work-groups';
-
-const NO_VALUE = 'No value returned';
-
-const flag = (value: boolean | undefined, on: string, off: string) =>
-  value === undefined ? NO_VALUE : value ? on : off;
+import { flagText, NO_VALUE } from './returned';
 
 /** What the chosen group says of results. A query can run whatever comes of this read. */
 export function GroupOutput({ group }: { group: AthenaRead<WorkGroupDetail> }) {
@@ -49,8 +45,8 @@ export function GroupOutput({ group }: { group: AthenaRead<WorkGroupDetail> }) {
               label: 'Output location',
               value: <ValueText kind="address" value={result?.OutputLocation} none={NO_VALUE} />,
             },
-            { label: 'Managed results', value: flag(managed?.Enabled, 'Enabled', 'Disabled') },
-            { label: 'Enforce work group settings', value: flag(enforced, 'Yes', 'No') },
+            { label: 'Managed results', value: flagText(managed?.Enabled, 'Enabled', 'Disabled') },
+            { label: 'Enforce work group settings', value: flagText(enforced) },
           ]}
         />
       )}

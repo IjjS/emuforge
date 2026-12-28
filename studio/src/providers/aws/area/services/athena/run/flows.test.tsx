@@ -318,6 +318,43 @@ describe('the review of a run', () => {
     }
   });
 
+  it.each([
+    ['enforces its settings', true, true, 'Yes'],
+    ['enforces its settings over no output settings', true, false, 'Yes'],
+    ['does not enforce its settings', false, true, 'No'],
+    ['returned no enforcement', undefined, true, 'No value returned'],
+  ])('says when the group %s', async (_what, enforced, withOutput, value) => {
+    athena.handlers[GROUP] = () =>
+      settings('a', enforced === undefined ? {} : { EnforceWorkGroupConfiguration: enforced });
+    await open();
+    await ready();
+    await writeSql(SQL);
+    if (withOutput) await type('Expected bucket owner', '123456789012');
+    const text = (await review()).textContent;
+    expect(text).toContain(`Enforce work group settings${value}`);
+    expect(text.includes('This work group enforces its settings over your output settings.')).toBe(
+      enforced === true && withOutput,
+    );
+    expect(text).toContain('Work group settings can override your output settings.');
+    await closeReview();
+    await confirm();
+    expect(started()).toEqual([
+      {
+        QueryString: SQL,
+        WorkGroup: 'a',
+        ...(withOutput && { ResultConfiguration: { ExpectedBucketOwner: '123456789012' } }),
+      },
+    ]);
+  });
+
+  it('says nothing of enforcement while the settings are not read', async () => {
+    athena.hold(GROUP);
+    await open();
+    await ready();
+    await writeSql(SQL);
+    expect((await review()).textContent).not.toContain('Enforce work group settings');
+  });
+
   it('leads to the execution in its group, whether or not the settings were read', async () => {
     athena.hold(GROUP);
     const view = await open();
@@ -627,6 +664,47 @@ describe('a saved query in the editor', () => {
   });
 
   it.each([
+    ['whose catalog is missing', { away: [['sales', 'other']] }],
+    ['whose database is missing', { AwsDataCatalog: [['x']], away: [['sales', 'other']] }],
+    ['that was verified', { AwsDataCatalog: [['sales']], away: [['sales', 'other']] }],
+  ])('takes no database of the same name in another catalog for one %s, until it is chosen', async (_what, held) => {
+    holding(held);
+    await openSaved(NAMED);
+    await waitFor(() => expect(document.body.textContent).not.toContain('Checking'));
+    await choiceField('Data catalog').choose('away');
+    await waitFor(() => expect(athena.asks(DATABASES).at(-1)?.CatalogName).toBe('away'));
+    await waitFor(() => expect(isBlocked()).toBe(true));
+    expect(choiceField('Database').error()).toBe('Choose a database for away.');
+    expect(choiceField('Database').shown()).toBe('Choose a database');
+    guides();
+    await writeSql('SELECT 2');
+    guides();
+    await press('Review query');
+    expect(dialog()).toBeNull();
+    await choiceField('Database').choose('sales');
+    await ready();
+    await confirm();
+    expect(started()).toEqual([
+      { QueryString: 'SELECT 2', WorkGroup: 'a', QueryExecutionContext: { Catalog: 'away', Database: 'sales' } },
+    ]);
+  });
+
+  it('takes a replacement for the catalog it was chosen in alone', async () => {
+    holding({ AwsDataCatalog: [['x']], away: [['other', 'sales']], third: [['other', 'sales']], bare: [[]] });
+    await openSaved(NAMED);
+    await choiceField('Data catalog').choose('away');
+    await choiceField('Database').choose('other');
+    await ready();
+    for (const catalog of ['third', 'bare', 'third']) {
+      await choiceField('Data catalog').choose(catalog);
+      await waitFor(() => expect(isBlocked()).toBe(true));
+      expect(choiceField('Database').error()).toBe(`Choose a database for ${catalog}.`);
+      guides();
+    }
+    expect(athena.asks(START)).toEqual([]);
+  });
+
+  it.each([
     ['catalogs', CATALOGS],
     ['databases', DATABASES],
   ])('runs nothing while the %s cannot be read, and goes on after Retry', async (_what, operation) => {
@@ -772,13 +850,86 @@ describe('a copy of an execution in the editor', () => {
     await run({ Catalog: 'AwsDataCatalog', ...sent });
   });
 
-  it('chooses none of two catalogs that a returned name can stand for', async () => {
-    holding({ Mixed: [['sales']], MIXED: [['sales']] });
+  const catalogsOn = (...on: string[][]) => {
+    athena.handlers[CATALOGS] = paged(
+      'DataCatalogsSummary',
+      on.map((page) => page.map((CatalogName) => ({ CatalogName, Type: 'GLUE' }))),
+    );
+  };
+  const AMBIGUOUS = 'More than one listed catalog can be this one. Choose the catalog for this query.';
+  const originalCatalog = () => screen.queryByText('Original data catalog')?.parentElement?.textContent;
+
+  it.each([
+    ['neither spelled so', ['Mixed', 'MIXED'], 'MIXED'],
+    ['the first spelled so, for the other', ['mixed', 'Mixed'], 'Mixed'],
+    ['the last spelled so, for the other', ['Mixed', 'mixed'], 'Mixed'],
+    ['one spelled so, for that one', ['Mixed', 'mixed'], 'mixed'],
+  ])('chooses none of two catalogs that a returned name can stand for, %s', async (_what, names, chosen) => {
+    holding(Object.fromEntries(names.map((each) => [each, [['sales']]])));
+    catalogsOn(...names.map((each) => [each]));
     await openSaved({ ...COPY, catalog: 'mixed', database: 'sales' });
-    await waitFor(() => expect(choiceField('Data catalog').error()).toBe('Data catalog mixed not found.'));
+    await waitFor(() => expect(originalCatalog()).toBe(`Original data catalogmixed${AMBIGUOUS}`));
+    blockedWith(RESOLVE);
+    expect(choiceField('Data catalog').shown()).toBe('Choose a data catalog');
+    expect(choiceField('Data catalog').error()).toBeUndefined();
+    expect(choiceField('Database').isLocked()).toBe(true);
+    await press('Review query');
+    expect(dialog()).toBeNull();
+    expect(athena.asks(DATABASES)).toEqual([]);
+    const field = choiceField('Data catalog');
+    await field.open();
+    await waitFor(() => expect(field.options()).toHaveLength(1));
+    await field.loadMore();
+    await waitFor(() => expect(field.options()).toHaveLength(2));
+    await act(async () => field.select.selectOptionByValue(chosen));
+    await run({ Catalog: chosen, Database: 'sales' });
+    expect(originalCatalog()).toBeUndefined();
+  });
+
+  it('knows a returned catalog only once every page was read, also when one is spelled so', async () => {
+    const answers = athena.hold(CATALOGS);
+    await openSaved({ ...COPY, catalog: 'mixed', database: 'sales' });
+    await answers(0, Response.json({ DataCatalogsSummary: [{ CatalogName: 'mixed' }], NextToken: 't1' }));
     blockedWith(REPLACE);
-    await choiceField('Data catalog').choose('MIXED');
-    await run({ Catalog: 'MIXED', Database: 'sales' });
+    expect(athena.asks(DATABASES)).toEqual([]);
+    await answers(1, refused('MetadataException', 'No second page.'));
+    await says(/No second page\./);
+    blockedWith(REPLACE);
+    holding({ mixed: [['sales']], away: [[]] });
+    catalogsOn(['mixed'], ['away']);
+    await press('Retry');
+    await run({ Catalog: 'mixed', Database: 'sales' });
+  });
+
+  it('asks for the one of two catalogs that came alone, or whose database was cleared', async () => {
+    holding({ mixed: [[]], Mixed: [[]] });
+    await openSaved({ ...COPY, catalog: 'mixed', database: 'sales' });
+    await waitFor(() => expect(originalCatalog()).toBe(`Original data catalogmixed${AMBIGUOUS}`));
+    await press('Clear database');
+    expect(originalCatalog()).toBe(`Original data catalogmixed${AMBIGUOUS}`);
+    expect(isBlocked()).toBe(true);
+    const field = choiceField('Data catalog');
+    await field.open();
+    await waitFor(() => expect(field.options().length).toBeGreaterThan(0));
+    expect(field.list()).not.toContain('Not set');
+    await field.close();
+    await field.choose('mixed');
+    await run({ Catalog: 'mixed' });
+  });
+
+  it('asks before it discards the choice of one of two catalogs, and not before that choice', async () => {
+    holding({ mixed: [[]], Mixed: [[]] });
+    const view = await openSaved({ ...COPY, catalog: 'mixed' });
+    await waitFor(() => expect(originalCatalog()).toBeDefined());
+    await choiceField('Data catalog').choose('mixed');
+    await press('Cancel');
+    await says('Discard what you entered?');
+    await press('Discard');
+    await view.go(SAVED);
+    await press('Open');
+    await waitFor(() => expect(originalCatalog()).toBeDefined());
+    await press('Cancel');
+    expect(view.address()).toBe(listPath(QUERY_EXECUTIONS_PATH, 'b'));
   });
 
   it('takes no catalog for granted for a database that came alone, and finds it on a later page', async () => {
@@ -883,6 +1034,29 @@ describe('a copy of an execution in the editor', () => {
   });
 });
 
+describe('the hint on parameters', () => {
+  const STATEMENT = 'Add one parameter for each ? placeholder in the prepared statement SQL, in the order they appear.';
+  const NONE_RETURNED =
+    'The execution returned no parameters. If its SQL or prepared statement has ? placeholders, add one parameter for each, in the order they appear.';
+  const COPY = { kind: 'execution', workGroup: 'a', sql: 'EXECUTE "of"' } as const;
+
+  it.each<[string, QueryDraft, string | undefined]>([
+    ['a statement', { kind: 'statement', workGroup: 'a', sql: 'EXECUTE "of"', definition: "SELECT '?', ?" }, STATEMENT],
+    ['a copy without parameters', COPY, NONE_RETURNED],
+    ['a copy with none in its list', { ...COPY, parameters: [] }, NONE_RETURNED],
+    ['a copy with parameters', { ...COPY, parameters: ['1'] }, undefined],
+    ['a named query', NAMED, undefined],
+  ])('fits %s, and adds no row', async (_what, draft, hint) => {
+    await openSaved(draft);
+    await says('Enter one SQL expression per parameter, in order.');
+    for (const each of [STATEMENT, NONE_RETURNED]) {
+      expect(screen.queryByText(each) !== null).toBe(each === hint);
+    }
+    const given = draft.kind === 'execution' ? (draft.parameters ?? []) : [];
+    expect(screen.queryAllByRole('button', { name: /^Remove parameter/ })).toHaveLength(given.length);
+  });
+});
+
 describe('the SQL of a prepared statement', () => {
   const definition = ' DELETE FROM t\n\tWHERE id = ? ';
   const command = 'EXECUTE "Of:Mine"';
@@ -893,6 +1067,9 @@ describe('the SQL of a prepared statement', () => {
     await openSaved(STATEMENT);
     await ready();
     expect(document.body.textContent).not.toContain('DELETE');
+    expect(document.body.textContent).toContain(
+      'For reference: only the text in the SQL field is submitted as the query.',
+    );
     await press('Show SQL');
     expect(shown()).toBe(true);
     const place = button('Hide SQL').compareDocumentPosition(screen.getByText('Parameters'));
@@ -1050,5 +1227,81 @@ describe('Cancel', () => {
     await press('Discard');
     expect(view.address()).toBe(HISTORY_A);
     expect(athena.asks(START)).toEqual([]);
+  });
+
+  it('counts another group as an edit, and goes back to the group it opened in', async () => {
+    const view = await open();
+    await ready();
+    await choiceField('Work group').choose('b');
+    await ready();
+    await press('Cancel');
+    await says('Discard what you entered?');
+    await press('Keep editing');
+    expect(view.address()).toBe(NEW_B);
+    await press('Cancel');
+    await press('Discard');
+    expect(view.address()).toBe(HISTORY_A);
+    expect(athena.asks(START)).toEqual([]);
+  });
+
+  it('leaves at once when the group is the one it opened in again', async () => {
+    const view = await open();
+    await ready();
+    await choiceField('Work group').choose('b');
+    await ready();
+    await choiceField('Work group').choose('a');
+    await ready();
+    await press('Cancel');
+    expect(view.address()).toBe(HISTORY_A);
+  });
+
+  it('still asks for another edit when only the group was put back', async () => {
+    const view = await openSaved(NAMED);
+    await ready();
+    await writeSql('SELECT 2');
+    await choiceField('Work group').choose('b');
+    await ready();
+    await press('Cancel');
+    await says('Discard what you entered?');
+    await press('Keep editing');
+    await choiceField('Work group').choose('a');
+    await ready();
+    expect(sql()).toBe('SELECT 2');
+    await press('Cancel');
+    await says('Discard what you entered?');
+    await press('Discard');
+    expect(view.address()).toBe(HISTORY_A);
+  });
+
+  it('counts from primary where the address names no group', async () => {
+    const view = await open(NEW);
+    await ready();
+    await choiceField('Work group').choose('b');
+    await ready();
+    await press('Cancel');
+    await says('Discard what you entered?');
+    await press('Keep editing');
+    await choiceField('Work group').choose('primary');
+    await ready();
+    await press('Cancel');
+    expect(view.address()).toBe(listPath(QUERY_EXECUTIONS_PATH, 'primary'));
+    await view.go(NEW);
+    await ready();
+    await choiceField('Work group').choose('b');
+    await ready();
+    await press('Cancel');
+    await press('Discard');
+    expect(view.address()).toBe(listPath(QUERY_EXECUTIONS_PATH));
+  });
+
+  it('counts from the group shown once a query handed over went with the document', async () => {
+    const view = await openSaved(NAMED);
+    await ready();
+    await choiceField('Work group').choose('b');
+    await ready();
+    await act(async () => window.dispatchEvent(new Event('pagehide')));
+    await ready();
+    await press('Cancel');
+    expect(view.address()).toBe(listPath(QUERY_EXECUTIONS_PATH, 'b'));
   });
 });

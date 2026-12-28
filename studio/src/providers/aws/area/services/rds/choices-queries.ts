@@ -80,7 +80,8 @@ export interface ChoiceRead<T> {
   retry: () => void;
 }
 
-function useChoiceRead<T>(
+/** One read a form's choices depend on, made on opening the form. */
+export function useChoiceRead<T>(
   endpoint: string | undefined,
   key: readonly unknown[],
   operation: string,

@@ -18,19 +18,25 @@ import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
-import { ACTION_OPERATIONS, isCode, type ClusterSignIn, type DbInstance } from '../api';
+import { ACTION_OPERATIONS, isCode, OPERATIONS, type ClusterSignIn, type DbInstance } from '../api';
 import { ComposeHostEndpoint } from '../components/compose-host-endpoint';
+import { RdsReadFailure } from '../components/db-snapshot-read-failure';
+import { TakeDbSnapshotAction } from '../components/db-snapshot-take';
 import { InstanceActions } from '../components/instance-actions';
 import { ModifyInstanceDialog } from '../components/modify-instance-dialog';
 import { ProtectionValue } from '../components/protection-value';
+import { ResourceTags, type ResourceTagsRef } from '../components/resource-tags';
+import { SourceEvents, type SourceEventsRef } from '../components/source-event-history';
 import { StatusValue } from '../components/status';
-import { TagsTable } from '../components/tags-table';
+import { acceptedNote, refreshGuidance, useAcceptedOperation, useHeldAfterRestore } from '../db-snapshot-accepted';
+import { unsupportedControl } from '../db-snapshot-unsupported';
 import { clusterHref, engineText, instanceHref, INSTANCES_PATH, INSTANCES_WORD, NONE } from '../format';
 import { MODIFY_INSTANCE, type InstanceChanges } from '../modify-api';
 import { useClusterSignIn, useInstance, useInstanceAction, useModifyInstance } from '../queries';
+import { useKeptResource } from '../resource-tag-target';
 import {
   ACTION_LABELS,
-  ACTION_RESULTS,
+  actionResultText,
   actionTarget,
   isAurora,
   REASONS,
@@ -325,12 +331,24 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
   const [modifyFailure, setModifyFailure] = useState<FlashItem>();
   const [modifyUnavailable, setModifyUnavailable] = useState(false);
   const [awaitingModifiedRead, setAwaitingModifiedRead] = useState(false);
+  const [deleteRefusal, setDeleteRefusal] = useState<FlashItem>();
+  const [deleteUnavailable, setDeleteUnavailable] = useState(false);
   const reading = useInstance(connection.engineOrigin, id);
   const { value: read, failure, loading, refresh } = reading;
   if (awaitingModifiedRead && !loading) setAwaitingModifiedRead(false);
+  // The write that led here, until the DB instance is first read.
+  const [accepted] = useAcceptedOperation(read);
+  const held = useHeldAfterRestore(failure);
   // The old identifier can disappear while the rename is waiting for its write response.
   const instance = read?.found === true ? read.instance : renaming && read?.found === false ? editing : undefined;
   const failureState = failure === undefined ? undefined : readFailureState(failure, connection, 'DB instance');
+  const tagged = useKeptResource(
+    id,
+    instance === undefined ? undefined : { kind: 'instance', id: instance.id, arn: instance.arn },
+    read !== undefined,
+  );
+  const tagsRef = useRef<ResourceTagsRef>(null);
+  const eventsRef = useRef<SourceEventsRef>(null);
   // A member without sign-in values of its own reads its DB cluster's; that read never fails the page.
   const signInCluster =
     instance?.clusterId !== undefined && (instance.masterUsername === undefined || instance.dbName === undefined)
@@ -375,21 +393,22 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
   }
 
   // The request and what follows its answer are this page's, which stays mounted whatever its read shows.
-  const handleAction = (action: InstanceAction, target: ActionTarget) => {
+  const handleAction = (action: InstanceAction, target: ActionTarget, finalSnapshotName?: string) => {
     if (inFlight.current) {
       return;
     }
     const signal = pageSignal();
     inFlight.current = true;
     setPending(true);
-    act(action, target.id, signal).then(
+    setDeleteRefusal(undefined);
+    act(action, target.id, signal, finalSnapshotName).then(
       () => {
         if (signal.aborted) return;
         inFlight.current = false;
         setPending(false);
-        const result = [{ type: 'success', content: `${ACTION_RESULTS[action]} ${target.id}` }] as const;
+        const result = [{ type: 'success', content: actionResultText(action, target.id, finalSnapshotName) }] as const;
         if (action === 'delete') {
-          flash.handOver(INSTANCES_PATH, result);
+          flash.handOver(INSTANCES_PATH, result, acceptedNote(OPERATIONS.deleteDBInstance));
         } else {
           flash.show(result);
         }
@@ -398,13 +417,18 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
         if (signal.aborted) return;
         inFlight.current = false;
         setPending(false);
-        flash.show([
-          actionFailureItem(
-            failureOf(error, ACTION_OPERATIONS[action]),
-            `${ACTION_LABELS[action]} DB instance ${target.id}`,
-            connection.engineOrigin,
-          ),
-        ]);
+        const failure = failureOf(error, ACTION_OPERATIONS[action]);
+        const item = actionFailureItem(
+          failure,
+          `${ACTION_LABELS[action]} DB instance ${target.id}`,
+          connection.engineOrigin,
+        );
+        if (action === 'delete' && failure.kind !== 'not-implemented') {
+          setDeleteRefusal(item);
+          return;
+        }
+        if (action === 'delete') setDeleteUnavailable(true);
+        flash.show([item]);
       },
     );
   };
@@ -461,9 +485,10 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
 
   let content;
   if (failureState !== undefined) {
+    const shown = { state: failureState, guidance: refreshGuidance(accepted, 'DB instance'), onRetry: refresh };
     content = (
       <Container>
-        <ReadFailure state={failureState} onRetry={refresh} />
+        {held === undefined ? <ReadFailure {...shown} /> : <RdsReadFailure failure={held} {...shown} />}
       </Container>
     );
   } else if (read === undefined) {
@@ -482,7 +507,6 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
         <Connection instance={instance} signIn={signIn.failure === undefined ? signIn.value : undefined} />
         <Details instance={instance} />
         <Network instance={instance} />
-        <TagsTable tags={instance.tags} />
       </SpaceBetween>
     );
   }
@@ -508,9 +532,13 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
                 <Button
                   iconName="refresh"
                   ariaLabel="Refresh"
+                  // A held read is left out; without the tags and events beside it there is nothing else to read.
+                  {...(tagged === undefined ? unsupportedControl(held) : {})}
                   onClick={() => {
-                    refresh();
+                    if (held === undefined) refresh();
                     signIn.refresh();
+                    tagsRef.current?.refresh();
+                    eventsRef.current?.refresh();
                   }}
                 />
                 {(instance !== undefined || failureState !== undefined || awaitingModifiedRead) && (
@@ -528,14 +556,17 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
                     Modify
                   </Button>
                 )}
-                {instance !== undefined && (
-                  <InstanceActions
-                    instance={actionTarget(instance)}
-                    pending={pending}
-                    compact={compactActions}
-                    onAction={handleAction}
-                  />
-                )}
+                <TakeDbSnapshotAction sourceId={instance?.id} disabled={pending} endpoint={connection.engineOrigin} />
+                {/* Kept while the page reads, so an open delete dialog keeps what was entered. */}
+                <InstanceActions
+                  instance={instance === undefined ? undefined : actionTarget(instance)}
+                  hidden={instance === undefined}
+                  pending={pending}
+                  compact={compactActions}
+                  deleteRefusal={deleteRefusal}
+                  deleteUnavailable={deleteUnavailable}
+                  onAction={handleAction}
+                />
               </SpaceBetween>
             }
           >
@@ -543,7 +574,14 @@ export function InstancePage({ connection, params }: ScreenPageProps) {
           </Header>
         }
       >
-        {content}
+        <SpaceBetween size="l">
+          {content}
+          {/* Kept while the page reads, so an open tag dialog keeps what was entered. */}
+          {tagged !== undefined && <ResourceTags ref={tagsRef} resource={tagged} connection={connection} />}
+          {tagged !== undefined && (
+            <SourceEvents ref={eventsRef} source={{ type: 'db-instance', id: tagged.id }} connection={connection} />
+          )}
+        </SpaceBetween>
       </ContentLayout>
       {editing !== undefined && (
         <ModifyInstanceDialog

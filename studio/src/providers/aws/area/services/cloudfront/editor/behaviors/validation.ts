@@ -7,6 +7,8 @@ export const TTL_FIELDS = [
   { field: 'MaxTTL', label: 'Maximum TTL' },
 ] as const;
 
+const CACHE_POLICY_CONFLICT = 'Remove the cache policy or clear Forwarded values and all TTLs.';
+
 export type BehaviorErrors = Record<string, string | undefined>;
 
 export interface PathBehaviorsErrors {
@@ -49,6 +51,14 @@ function validateBehavior(draft: BehaviorDraft, targets: BehaviorTargets, editin
   if (editing) {
     if (behavior.Compress === undefined) errors.Compress = 'Choose a compression setting.';
     if (behavior.SmoothStreaming === undefined) errors.SmoothStreaming = 'Choose a smooth streaming setting.';
+  }
+
+  // A supplied zero TTL or a forwarding choice of false or none conflicts too, so only absence is compatible.
+  if (
+    behavior.CachePolicyId &&
+    (behavior.ForwardedValues !== undefined || TTL_FIELDS.some(({ field }) => behavior[field] !== undefined))
+  ) {
+    errors.CachePolicyId = CACHE_POLICY_CONFLICT;
   }
 
   const changedTtls = TTL_FIELDS.some(({ field }) => behavior[field] !== draft.starting?.[field]);

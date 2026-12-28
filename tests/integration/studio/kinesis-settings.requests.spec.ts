@@ -1,4 +1,5 @@
 import type { StreamDescriptionSummary } from '@aws-sdk/client-kinesis';
+import { paginateListAliases, paginateListKeys } from '@aws-sdk/client-kms';
 import { ownEmulatorStudio, expect, test } from './support/request-check';
 import { given, reported } from './services/kinesis/kinesis';
 import { keys, settingsStream } from './services/kinesis/settings';
@@ -18,6 +19,28 @@ test('studio.kinesis-request-encryption-choices', async ({ ctx }) => {
   await kms.disableKey({ KeyId: disabled.id });
   expect((await kms.describeKey({ KeyId: disabled.id })).KeyMetadata?.Enabled).toBe(false);
 
+  // Listing aliases initializes managed keys, so finish that read before enumerating keys.
+  const aliases = new Map<string, string[]>();
+  for await (const page of paginateListAliases({ client: kms }, {})) {
+    for (const { TargetKeyId, AliasName } of page.Aliases ?? []) {
+      if (!TargetKeyId || !AliasName) continue;
+      aliases.set(TargetKeyId, [...(aliases.get(TargetKeyId) ?? []), AliasName]);
+    }
+  }
+  const expected = [];
+  for await (const page of paginateListKeys({ client: kms }, {})) {
+    for (const entry of page.Keys ?? []) {
+      const id = reported(entry.KeyId, 'key ID');
+      const key = reported((await kms.describeKey({ KeyId: id })).KeyMetadata, 'key metadata');
+      if (!key.Enabled) continue;
+      const arn = reported(key.Arn, 'key ARN');
+      expected.push({
+        id, arn, value: arn, aliases: (aliases.get(id) ?? []).sort(),
+        usage: key.KeyUsage, spec: key.KeySpec, description: key.Description || undefined,
+      });
+    }
+  }
+
   const { kmsKeyChoices, matchesKmsKeyReference } = await choicesApi(studio);
   const { endpoint, signal } = studio;
   const source = kmsKeyChoices(endpoint);
@@ -27,15 +50,15 @@ test('studio.kinesis-request-encryption-choices', async ({ ctx }) => {
     page = await (page.readNext?.(signal) ?? source.read(endpoint, '', page.next, signal));
     choices.push(...page.items);
   }
-  const expected = [];
-  for (const { id } of [first, other]) {
-    const key = reported((await kms.describeKey({ KeyId: id })).KeyMetadata, 'key metadata');
-    expect(key.Enabled).toBe(true);
-    const aliases = (await kms.listAliases({ KeyId: id })).Aliases?.map((a) => a.AliasName) ?? [];
-    expected.push({ id, arn: key.Arn, aliases, usage: key.KeyUsage, spec: key.KeySpec, description: key.Description });
-  }
-  expect(choices.map((key) => key.id)).not.toContain(disabled.id);
-  expect(choices.sort((a, b) => a.id.localeCompare(b.id))).toEqual(expected.sort((a, b) => a.id.localeCompare(b.id)));
+  const ids = choices.map((key) => key.id);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(ids).toContain(first.id);
+  expect(ids).toContain(other.id);
+  expect(ids).not.toContain(disabled.id);
+  const actual = choices.map((key) => ({
+    ...key, value: source.optionOf(key).value, aliases: [...key.aliases].sort(),
+  }));
+  expect(actual.sort((a, b) => a.id.localeCompare(b.id))).toEqual(expected.sort((a, b) => a.id.localeCompare(b.id)));
   for (const reference of [first.id, first.arn, first.alias, first.aliasArn]) {
     expect(choices.filter((k) => matchesKmsKeyReference(k, reference)).map((k) => k.id)).toEqual([first.id]);
   }

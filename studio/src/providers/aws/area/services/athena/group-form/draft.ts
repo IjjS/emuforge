@@ -22,6 +22,7 @@ import type { FixedOption } from '../results/settings';
 import type { WorkGroupDetail } from '../shared/work-groups';
 import type { NewWorkGroup, WorkGroupChanges } from './requests';
 import {
+  orRemove,
   settingsConfiguration,
   settingsDraft,
   settingsErrors,
@@ -98,11 +99,18 @@ export function groupErrors(draft: GroupDraft, saved?: WorkGroupDetail): GroupEr
   const isDescriptionLong =
     draft.description !== saved?.Description && [...draft.description].length > MOST_DESCRIPTION;
   const { errors, valueErrors } = checkTags(draft.tags);
+  const savedResult = configuration?.ResultConfiguration;
+  const { owner, ...result } = resultErrors(draft.result, savedResult);
   return {
     ...(name !== undefined && { name }),
     ...(isDescriptionLong && { description: `Use up to ${MOST_DESCRIPTION.toLocaleString('en-US')} characters.` }),
     tags: { errors, valueErrors },
-    result: resultErrors(draft.result, configuration?.ResultConfiguration),
+    result: {
+      ...result,
+      ...(owner !== undefined && {
+        owner: orRemove(owner, draft.result.owner, savedResult?.ExpectedBucketOwner, 'expected bucket owner'),
+      }),
+    },
     settings: settingsErrors(draft.settings, configuration),
     advanced: advancedErrors(draft.advanced, configuration),
   };
@@ -141,6 +149,12 @@ export function workGroupChanges(draft: GroupDraft, saved: WorkGroupDetail): Wor
   return changes && { WorkGroup: saved.Name, ...changes };
 }
 
+/** Every error there is, with its place. A list without errors says as much as no list. */
+function errorsIn(errors: unknown, place = ''): string[] {
+  if (typeof errors !== 'object' || errors === null) return errors === undefined ? [] : [`${place} ${String(errors)}`];
+  return Object.entries(errors).flatMap(([part, error]) => errorsIn(error, `${place}/${part}`));
+}
+
 /**
  * Whether the draft differs from what the form opened with: in what would be sent, or in an entry that cannot be sent.
  * What a field that is not shown still holds does not count.
@@ -148,7 +162,7 @@ export function workGroupChanges(draft: GroupDraft, saved: WorkGroupDetail): Wor
 export function isChanged(draft: GroupDraft, saved?: WorkGroupDetail): boolean {
   const shown = (each: GroupDraft) => [
     saved === undefined ? newWorkGroup(each) : workGroupChanges(each, saved),
-    groupErrors(each, saved),
+    errorsIn(groupErrors(each, saved)),
   ];
   return !same(shown(draft), shown(groupDraft(saved)));
 }

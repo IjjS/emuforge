@@ -45,7 +45,10 @@ function QueryLink({ id, workGroup, children }: { id: string; workGroup: string 
   );
 }
 
-/** The name leads to the query. Where there is none, the ID beside it does. */
+/**
+ * The name leads to the query. Where there is none, the ID beside it does. The columns fit the table of a 1280 px window
+ * without scrolling, and the first two fit that of a 390 px one.
+ */
 function columns(workGroup: string | undefined): TableProps.ColumnDefinition<Row>[] {
   return [
     {
@@ -77,8 +80,8 @@ function columns(workGroup: string | undefined): TableProps.ColumnDefinition<Row
     {
       id: 'id',
       header: 'Query ID',
-      // A whole ID of 36 characters on one line, beside the padding of the cell.
-      minWidth: 'calc(38ch + 32px)',
+      // A whole ID on one line, or on a narrow screen all of it on a few lines beside the name.
+      minWidth: 'min(calc(36ch + 32px), 40vw)',
       cell: ({ id, found }) => {
         const text = <ValueText kind="name" value={id} />;
         return found?.value?.name ? (
@@ -93,7 +96,7 @@ function columns(workGroup: string | undefined): TableProps.ColumnDefinition<Row
     {
       id: 'database',
       header: 'Database',
-      minWidth: '16ch',
+      minWidth: '14ch',
       cell: ({ found }) => <NameText name={found?.value?.database} none="-" />,
     },
     {
@@ -105,7 +108,7 @@ function columns(workGroup: string | undefined): TableProps.ColumnDefinition<Row
     {
       id: 'description',
       header: 'Description',
-      minWidth: '24ch',
+      minWidth: '22ch',
       cell: ({ found }) => (
         <span style={{ whiteSpace: 'pre-wrap' }}>
           <ValueText kind="text" value={found?.value?.description} none="-" />

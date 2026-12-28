@@ -5,12 +5,15 @@ import { findOnPages } from '../shared/pages';
 export const isReturnedAs = (catalog: ListedDataCatalog, returned: string) =>
   catalog.CatalogName.toLowerCase() === returned.toLowerCase();
 
-/** The one catalog that `returned` can stand for. `undefined` for none, and for more than one. */
-export async function findReturnedCatalog(
+/**
+ * The listed catalogs that `returned` can stand for: none, the one, or the first two of several. One that is spelled
+ * exactly so is no better than the others, since the read says nothing of the original case.
+ */
+export async function findReturnedCatalogs(
   endpoint: string,
   returned: string,
   signal: AbortSignal,
-): Promise<ListedDataCatalog | undefined> {
+): Promise<ListedDataCatalog[]> {
   const found: ListedDataCatalog[] = [];
   await findOnPages(
     (token) => listDataCatalogs(endpoint, { token }, signal),
@@ -19,5 +22,5 @@ export async function findReturnedCatalog(
       return found.length > 1;
     },
   );
-  return found.length === 1 ? found[0] : undefined;
+  return found;
 }

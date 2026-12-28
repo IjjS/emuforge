@@ -5,9 +5,10 @@ import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { DiscardDialog } from '../../../components/discard-dialog';
+import { useAnnouncer } from '../../../components/failure-states';
 import { nameIdentity } from '../../../components/name-identity';
 import { NameText } from '../../../components/name-text';
 import { useLoadedPageTitle, useShowsResources } from '../../../components/page-resources';
@@ -27,6 +28,16 @@ import { useUpdateWorkGroup } from './queries';
 import { EDIT_WORK_GROUP_TITLE } from './titles';
 import { WriteForm } from './write-form';
 
+/** The way back to the list, from an address whose group cannot be edited. */
+function WorkGroupsLink() {
+  const follow = useFollow();
+  return (
+    <Link href={listPath(WORK_GROUPS_PATH)} onFollow={follow}>
+      {WORK_GROUPS_TITLE}
+    </Link>
+  );
+}
+
 /** The group's place while there is nothing of it to edit. */
 function PendingGroup({ failure, refresh }: Pick<AthenaRead<WorkGroupDetail>, 'failure' | 'refresh'>) {
   return (
@@ -36,7 +47,10 @@ function PendingGroup({ failure, refresh }: Pick<AthenaRead<WorkGroupDetail>, 'f
           <StatusIndicator type="loading">Loading work group…</StatusIndicator>
         </Box>
       ) : (
-        <AthenaReadFailure failure={failure} things="work group" onRetry={refresh} />
+        <SpaceBetween size="s" alignItems="center">
+          <AthenaReadFailure failure={failure} things="work group" onRetry={refresh} />
+          <WorkGroupsLink />
+        </SpaceBetween>
       )}
     </Container>
   );
@@ -105,9 +119,13 @@ function EditWorkGroup({ name }: { name: string }) {
   if (editing === undefined && value !== undefined && value !== left) {
     setEditing({ saved: value, draft: groupDraft(value) });
   }
-  const title = `${EDIT_WORK_GROUP_TITLE} ${nameIdentity(name)}`;
-  useLoadedPageTitle(editing && title);
+  useLoadedPageTitle(editing && `${EDIT_WORK_GROUP_TITLE} ${nameIdentity(name)}`);
   const changed = editing !== undefined && isChanged(editing.draft, editing.saved);
+  const [announcement, announce] = useAnnouncer();
+  const group = useRef<HTMLDivElement>(null);
+  const isUnread = editing === undefined && failure !== undefined;
+  // The reason stays in the page, to be read there.
+  useEffect(() => announce(isUnread ? 'Could not load work group.' : ''), [announce, isUnread]);
 
   function reopen() {
     setLeft(value);
@@ -116,11 +134,17 @@ function EditWorkGroup({ name }: { name: string }) {
     read.refresh();
   }
 
+  function retry() {
+    // Retry goes away with the failure, and the group's place takes the focus over from it.
+    group.current?.focus();
+    read.refresh();
+  }
+
   return (
     <SpaceBetween size="l">
       <Header
         variant="h1"
-        description="Only what you change is sent."
+        {...(editing !== undefined && { description: 'Only what you change is sent.' })}
         actions={
           <Button
             iconName="refresh"
@@ -133,19 +157,22 @@ function EditWorkGroup({ name }: { name: string }) {
           />
         }
       >
-        {title}
+        {EDIT_WORK_GROUP_TITLE} <NameText name={name} />
       </Header>
-      {editing === undefined ? (
-        <PendingGroup failure={failure} refresh={read.refresh} />
-      ) : (
-        <EditForm
-          saved={editing.saved}
-          draft={editing.draft}
-          changed={changed}
-          onChange={(draft) => setEditing({ ...editing, draft })}
-          update={update}
-        />
-      )}
+      <div ref={group} tabIndex={-1} role="group" aria-label="Work group">
+        {editing === undefined ? (
+          <PendingGroup failure={failure} refresh={retry} />
+        ) : (
+          <EditForm
+            saved={editing.saved}
+            draft={editing.draft}
+            changed={changed}
+            onChange={(draft) => setEditing({ ...editing, draft })}
+            update={update}
+          />
+        )}
+      </div>
+      {announcement}
       <DiscardDialog
         visible={discarding}
         onAnswer={(answer) => {
@@ -158,16 +185,13 @@ function EditWorkGroup({ name }: { name: string }) {
 }
 
 function UnnamedWorkGroup() {
-  const follow = useFollow();
   return (
     <SpaceBetween size="l">
       <Header variant="h1">{EDIT_WORK_GROUP_TITLE}</Header>
       <Container>
         <SpaceBetween size="s">
           <Box>This address names no work group.</Box>
-          <Link href={listPath(WORK_GROUPS_PATH)} onFollow={follow}>
-            {WORK_GROUPS_TITLE}
-          </Link>
+          <WorkGroupsLink />
         </SpaceBetween>
       </Container>
     </SpaceBetween>

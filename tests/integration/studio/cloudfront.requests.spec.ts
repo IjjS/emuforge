@@ -107,6 +107,16 @@ test('studio.cloudfront-request-rich', async ({ ctx, studio }) => {
   const result = await a.createDistribution(config);
   const held = await g.read(g.track(result.id));
   expect(held.distribution.ARN).toBe(result.arn);
+  expect(held.distribution.Id).toBe(result.id);
+  const [policyPath, legacyPath] = held.config.CacheBehaviors!.Items!;
+  for (const behavior of [held.config.DefaultCacheBehavior!, policyPath]) {
+    expect(behavior.ForwardedValues).toBeUndefined();
+    expect(behavior.MinTTL).toBeUndefined();
+    expect(behavior.DefaultTTL).toBeUndefined();
+    expect(behavior.MaxTTL).toBeUndefined();
+    expect(behavior.LambdaFunctionAssociations!.Items![1].IncludeBody).toBeUndefined();
+  }
+  expect(legacyPath.CachePolicyId).toBeUndefined();
   const actual = held.config.DefaultCacheBehavior!.AllowedMethods!;
   const wanted = config.DefaultCacheBehavior!.AllowedMethods!;
   expect(actual.Items!.sort()).toEqual(wanted.Items!.sort());

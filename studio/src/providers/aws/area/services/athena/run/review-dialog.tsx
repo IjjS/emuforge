@@ -6,6 +6,7 @@ import { NameText } from '../../../components/name-text';
 import { ValueText } from '../../../components/value-text';
 import type { WorkGroupDetail } from '../shared/work-groups';
 import { RUN_QUERY_TITLE } from './draft';
+import { flagText, NO_VALUE } from './returned';
 import type { QueryRunInput } from './start-query-execution';
 
 const NOT_SET = 'Not set';
@@ -40,6 +41,7 @@ function Reviewed({ input, group }: { input: QueryRunInput; group: WorkGroupDeta
   const { QueryString, WorkGroup, QueryExecutionContext: context, ExecutionParameters: parameters = [] } = input;
   const { OutputLocation, ExpectedBucketOwner, AclConfiguration, EncryptionConfiguration } =
     input.ResultConfiguration ?? {};
+  const enforced = group?.Configuration?.EnforceWorkGroupConfiguration;
   const reuse = input.ResultReuseConfiguration?.ResultReuseByAgeConfiguration;
   return (
     <>
@@ -65,13 +67,23 @@ function Reviewed({ input, group }: { input: QueryRunInput; group: WorkGroupDeta
         <ValueText kind="address" value={OutputLocation} none={NOT_SET} />
       </Fact>
       {group !== undefined && (
-        <Fact label="Work group output location">
-          <ValueText
-            kind="address"
-            value={group.Configuration?.ResultConfiguration?.OutputLocation}
-            none="No value returned"
-          />
-        </Fact>
+        <>
+          <Fact label="Work group output location">
+            <ValueText
+              kind="address"
+              value={group.Configuration?.ResultConfiguration?.OutputLocation}
+              none={NO_VALUE}
+            />
+          </Fact>
+          <Fact label="Enforce work group settings">
+            {flagText(enforced)}
+            {enforced === true && input.ResultConfiguration !== undefined && (
+              <Box variant="span" display="block">
+                This work group enforces its settings over your output settings.
+              </Box>
+            )}
+          </Fact>
+        </>
       )}
       {ExpectedBucketOwner !== undefined && <Fact label="Expected bucket owner">{ExpectedBucketOwner}</Fact>}
       {AclConfiguration !== undefined && (
