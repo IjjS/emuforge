@@ -16,6 +16,7 @@ import { choiceField, FakeAthena, flashText, paged, refused, renderAthena, type 
 import { AthenaVisit } from './athena-visit';
 import { joinBatch, refusalText } from './batch';
 import { athenaRegion, sendAthena, sendAthenaOnce, sendSsoAdmin, sendSts } from './client';
+import { findOnPages, tokenPage } from './pages';
 import { useQueryContext, type ContextStart } from './query-context';
 import { QueryContextFields } from './query-context-fields';
 import { useWorkGroupScope } from './scope';
@@ -171,6 +172,7 @@ describe('the scope of a page', () => {
 
     // While it is read again, nothing is said of the group from the earlier read.
     await says('resolving none -');
+    await says('Loading work groups…');
     expect(field.error()).toBeUndefined();
     await answer(0, Response.json({ WorkGroups: [group(name)] }));
     await says(`listed ${name} first`);
@@ -179,6 +181,32 @@ describe('the scope of a page', () => {
     expect(athena.asks(HISTORY)).toEqual([{ WorkGroup: name }]);
     expect(view.address()).toBe(path);
     expect(view.router.state.location.key).toBe(key);
+  });
+
+  it.each([
+    ['a group', HISTORY_A, 'a'],
+    ['no group', QUERY_EXECUTIONS_PATH, 'primary'],
+  ])('waits for the engine before it says anything of an address with %s', async (_what, path, name) => {
+    athena.handlers[LIST] = paged('WorkGroups', [[group(name)]]);
+    const view = renderAthena(athena, path, pages, { reached: false });
+    await says('resolving none -');
+    await says('Loading work groups…');
+    expect(choiceField('Work group').error()).toBeUndefined();
+    expect(athena.sent).toEqual([]);
+    await view.name('local');
+    await says(`listed ${name} first`);
+    expect(view.address()).toBe(path);
+  });
+
+  it('finds its group behind an empty page that is not the last', async () => {
+    athena.handlers[LIST] = paged('WorkGroups', [[group('other')], [], [group('a')]]);
+    renderAthena(athena, HISTORY_A, pages);
+    await says('listed a first');
+    expect(athena.asks(LIST)).toEqual([
+      { MaxResults: 50 },
+      { MaxResults: 50, NextToken: 't1' },
+      { MaxResults: 50, NextToken: 't2' },
+    ]);
   });
 
   it.each([
@@ -456,6 +484,38 @@ it('reads the account, the region and the Identity Center instances through the 
   expect(identity.Account).toBe('000000000000');
   expect(instances.Instances?.map(({ Name }) => Name)).toEqual(['center']);
   await expect(athenaRegion(endpoint)).resolves.toBe('us-east-1');
+});
+
+describe('a search through the pages of a list', () => {
+  /** Each page by the token that leads to it, `''` for the first, with the token it gives. */
+  async function search(pages: Record<string, [items: string[], next?: string]>) {
+    const asked: (string | undefined)[] = [];
+    const found = await findOnPages(
+      async (token) => {
+        asked.push(token);
+        const [items, next] = pages[token ?? ''] ?? [[]];
+        return tokenPage(items, next);
+      },
+      (item) => item === 'wanted',
+    );
+    return { found, asked };
+  }
+
+  it.each([
+    ['later pages', { '': [['x'], 'b'], b: [[], 'c'], c: [[], 'd'], d: [['wanted'], 'e'] }, 'wanted'],
+    ['a first page', { '': [[], 'b'], b: [[], 'c'], c: [['x'], 'd'], d: [['wanted']] }, 'wanted'],
+    ['pages up to the end', { '': [['x'], 'b'], b: [[], 'c'], c: [['y'], 'd'], d: [[]] }, undefined],
+  ] satisfies [string, Record<string, [string[], string?]>, string | undefined][])(
+    'follows the tokens through %s without items',
+    async (_what, pages, found) => {
+      await expect(search(pages)).resolves.toEqual({ found, asked: [undefined, 'b', 'c', 'd'] });
+    },
+  );
+
+  it('ends when a token comes back that it has followed', async () => {
+    const pages: Record<string, [string[], string?]> = { '': [['x'], 'b'], b: [[], 'c'], c: [[], 'b'] };
+    await expect(search(pages)).resolves.toEqual({ found: undefined, asked: [undefined, 'b', 'c'] });
+  });
 });
 
 it('joins a batch to its IDs in their order, with a reason of its own for each one it lacks', () => {
