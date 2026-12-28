@@ -14,8 +14,9 @@
   overscroll-behavior: contain;
 }
 
-/* With no choice above them the words take the room a choice would have, inside the shortest list, and again end in a
-   cut line there. */
+/* With no choice above them the words take the room a choice would have, as far as the window's height gives it. The
+   shortest list has three whole lines of them: it keeps the height it opened with, and a small scroll of the page during
+   the first read leaves it less, which still has to hold the filter, the words and "Retry". */
 .aws-area-choice-failure-alone[role='region'] {
-  max-block-size: max(4.5lh, 50dvh - 9lh);
+  max-block-size: max(3lh, 50dvh - 9lh);
 }
