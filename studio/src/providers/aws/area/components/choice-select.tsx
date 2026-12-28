@@ -14,7 +14,9 @@ import {
   broughtUpByEnd,
   choiceInSight,
   choicesCrowded,
+  choicesSqueezed,
   clearOfBars,
+  followChoicesRoom,
   followLayout,
   followOptions,
   ignoreRelease,
@@ -175,16 +177,22 @@ interface SmallFailureProps {
   onPlaced: () => void;
 }
 
+/** What the box of the words is besides its own class, by how many times it gave up lines to the choices. */
+const LOW_BOX = ['', ' aws-area-choice-failure-low', ' aws-area-choice-failure-lowest'] as const;
+
 /**
  * The words and "Retry" of a failed page at the end of a list with little room. Cloudscape's own error status takes a
  * string and shows all of it at once, in which a long reason can leave no room for the choices kept above it. Here words
- * too long for their box scroll in it, by the keyboard too, and "Retry" stands below it, always in sight. `onPlaced`
- * runs before each height it takes is painted.
+ * too long for their box scroll in it, by the keyboard too, and "Retry" stands below it, always in sight. The box
+ * gives up lines, twice at the most, while no choice above it can be read. `onPlaced` runs before each height it takes
+ * is painted.
  */
 function SmallFailure({ words, alone, onRetry, onPlaced }: SmallFailureProps) {
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
   const [scrolls, setScrolls] = useState(false);
+  /** How many times the box gave up lines to the choices; never taken back, or the two would push each other. */
+  const [givenUp, setGivenUp] = useState(0);
   useLayoutEffect(() => {
     // Only ever from fitting to scrolling: "Retry" leaves the box then, so what is left could seem to fit again.
     const measure = () => {
@@ -193,11 +201,20 @@ function SmallFailure({ words, alone, onRetry, onPlaced }: SmallFailureProps) {
     measure();
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
-  }, [words]);
+  }, [words, givenUp]);
+  useLayoutEffect(() => {
+    const list = box.current?.closest('[role="dialog"]');
+    if (alone || givenUp === LOW_BOX.length - 1 || list === null || list === undefined) return;
+    const giveRoom = () => {
+      if (choicesSqueezed(list)) setGivenUp(givenUp + 1);
+    };
+    giveRoom();
+    return followChoicesRoom(list, giveRoom);
+  }, [words, alone, scrolls, givenUp]);
   const placed = useEffectEvent(onPlaced);
   useLayoutEffect(() => {
     placed();
-  }, [words, scrolls]);
+  }, [words, scrolls, givenUp]);
   const retry = (
     <Link fontSize="body-s" onFollow={onRetry}>
       {RETRY}
@@ -208,7 +225,7 @@ function SmallFailure({ words, alone, onRetry, onPlaced }: SmallFailureProps) {
       <div
         ref={box}
         id={id}
-        className={alone ? 'aws-area-choice-failure aws-area-choice-failure-alone' : 'aws-area-choice-failure'}
+        className={`aws-area-choice-failure${alone ? ' aws-area-choice-failure-alone' : (LOW_BOX[givenUp] ?? '')}`}
         {...(scrolls ? { tabIndex: 0, role: 'region', 'aria-labelledby': id } : {})}
       >
         <LiveRegion tagName="span">
@@ -607,9 +624,16 @@ export function useChoiceField<T>(
     if (crowded) setCrowding(failure);
     if (!offers || !(tight || crowded)) keepChoiceInSight();
   });
+  const lookAtRoom = useEffectEvent((failure: RequestFailure, field: HTMLElement) => {
+    if (canOfferRetry(field) && choicesCrowded(field)) lookAtFailure(failure, field);
+  });
   useLayoutEffect(() => {
-    if (choices.failure === undefined || smallFailure || fieldRef.current === null) return;
-    lookAtFailure(choices.failure, fieldRef.current);
+    const field = fieldRef.current;
+    const failure = choices.failure;
+    if (failure === undefined || smallFailure || field === null) return;
+    lookAtFailure(failure, field);
+    // The list may get its height only after this.
+    return followChoicesRoom(field, () => lookAtRoom(failure, field));
   }, [choices.failure, smallFailure]);
   // A local filter narrows the choices read here, so its text is the field's own, not the text read for.
   const typed = filtering === 'local' ? text : choices.text;

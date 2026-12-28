@@ -14,6 +14,18 @@
   overscroll-behavior: contain;
 }
 
+/* A list so low that no choice could be read above the words gives them fewer lines, half a line cut each time: the list
+   keeps the height it opened with, which the window's height alone does not tell. "Retry" stands below them. */
+.aws-area-choice-failure-low,
+.aws-area-choice-failure-low[role='region'] {
+  max-block-size: 2.5lh;
+}
+
+.aws-area-choice-failure-lowest,
+.aws-area-choice-failure-lowest[role='region'] {
+  max-block-size: 1.5lh;
+}
+
 /* With no choice above them the words take the room a choice would have, as far as the window's height gives it. The
    shortest list has three whole lines of them: it keeps the height it opened with, and a small scroll of the page during
    the first read leaves it less, which still has to hold the filter, the words and "Retry". */

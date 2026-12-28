@@ -2602,6 +2602,99 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
       },
     );
 
+    describe('refused in a list too low for the choices and the reason together', () => {
+      /** What the list leaves the choices under each height of the box; the layout is told as Cloudscape gives it. */
+      let room: (box: Element | null) => number;
+      let tellLayout: () => void;
+      const boxOf = () => document.querySelector('.aws-area-choice-failure');
+      const BROKEN = new RequestError({ kind: 'other', operation: 'ListThings', code: 'Broken' });
+
+      beforeEach(() => {
+        const followers = new Map<(entries: object[]) => void, Element>();
+        class Observer {
+          constructor(private readonly tell: (entries: object[]) => void) {}
+          observe(element: Element) {
+            if (element.matches('[role="listbox"]')) followers.set(this.tell, element);
+          }
+          unobserve() {
+            followers.delete(this.tell);
+          }
+          disconnect() {
+            followers.delete(this.tell);
+          }
+        }
+        vi.stubGlobal('ResizeObserver', Observer);
+        // Cloudscape follows the list too, and reads the sizes it is told.
+        const size = [{ inlineSize: 0, blockSize: 0 }];
+        const sizes = { contentRect: new DOMRect(), borderBoxSize: size, contentBoxSize: size };
+        tellLayout = () => {
+          act(() => {
+            for (const [tell, target] of [...followers]) tell([{ ...sizes, target }]);
+          });
+        };
+        stateHeights((element) => {
+          if (element.matches('[role="listbox"]')) return [66, room(boxOf())];
+          if (element.matches('[role="dialog"]')) return [140, 140];
+          return element.matches('.aws-area-choice-failure') ? [144, 40] : undefined;
+        });
+      });
+      afterEach(() => {
+        vi.unstubAllGlobals();
+      });
+
+      const LOW = 'aws-area-choice-failure-low';
+      const LOWEST = 'aws-area-choice-failure-lowest';
+      const roomUnder = (first: number, low: number, lowest: number) => (box: Element | null) => {
+        if (box?.classList.contains(LOWEST) === true) return lowest;
+        return box?.classList.contains(LOW) === true ? low : first;
+      };
+
+      it.each([
+        ['has room for a choice → it keeps its lines', roomUnder(50, 66, 66), []],
+        ['leaves no choice → it gives up lines', roomUnder(10, 50, 66), [LOW]],
+        ['still leaves none → it gives up more', roomUnder(0, 18, 35), [LOWEST]],
+      ])('a further page, the box of the reason %s', async (...given) => {
+        const [, choices, lowered] = given;
+        room = choices;
+        const { end } = await askForMore('sent');
+        await end('failed');
+        expect(shown()).toEqual(['a']);
+        expect([LOW, LOWEST].filter((name) => boxOf()?.classList.contains(name))).toEqual(lowered);
+        const reason = screen.getByRole('region', { name: /The things could not be loaded: Broken/ });
+        expect(reason).not.toContainElement(screen.getByRole('button', { name: 'Retry' }));
+        expect(holder('sent')).toHaveFocus();
+      });
+
+      it('a first read refused before the list has its height → the choices get their room once it has', async () => {
+        room = () => 66;
+        read.mockRejectedValueOnce(BROKEN).mockResolvedValueOnce({ items: [thing('a')] });
+        open({ fixed: 'None' });
+        press();
+        await waitFor(() => expect(dropdownText()).toContain('The things could not be loaded: Broken'));
+        expect(boxOf()).toBeNull();
+        room = roomUnder(0, 18, 35);
+        tellLayout();
+        expect(boxOf()).toHaveClass(LOWEST);
+        expect(shown()).toEqual(['None']);
+        expect(holder('sent')).toHaveFocus();
+        createWrapper(screen.getByRole('button', { name: 'Retry' })).click();
+        await waitFor(() => expect(shown()).toEqual(['None', 'a']));
+        expect(boxOf()).toBeNull();
+      });
+
+      it('the box shown before the list has its height → it gives up lines once it has', async () => {
+        room = (box) => (box === null ? 10 : 66);
+        const { end } = await askForMore('none');
+        await end('failed');
+        expect(boxOf()).not.toHaveClass(LOW);
+        room = roomUnder(10, 50, 66);
+        tellLayout();
+        expect(boxOf()).toHaveClass(LOW);
+        expect(boxOf()).not.toHaveClass(LOWEST);
+        expect(holder('none')).toHaveFocus();
+      });
+    });
+
     describe('refused while the keyboard is on a choice', () => {
       const optionsList = () => {
         const found = select().findDropdown().findOptionsContainer()?.getElement();
