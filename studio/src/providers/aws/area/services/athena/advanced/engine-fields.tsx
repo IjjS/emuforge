@@ -104,7 +104,7 @@ export function EngineFields({ saved, draft, onChange, errors = {} }: EngineFiel
         {(rows, onRows) => (
           <RowGroups rows={rows} onChange={onRows} noun="classification" blank={newClassification}>
             {({ name, properties }, onRow, index) => (
-              <>
+              <SpaceBetween size="l">
                 <FormField label="Name" {...optional({ errorText: errors.classifications?.[index]?.name })}>
                   <Input
                     value={name ?? ''}
@@ -128,7 +128,7 @@ export function EngineFields({ saved, draft, onChange, errors = {} }: EngineFiel
                     />
                   )}
                 </Collection>
-              </>
+              </SpaceBetween>
             )}
           </RowGroups>
         )}

@@ -9,7 +9,7 @@ import { copyPair, switchPair, textPair } from '../groups/pairs';
 import { Pairs, Structure } from '../groups/values';
 import { FixedField } from '../results/controls';
 import { HeldField } from '../results/held-field';
-import { NOT_SET } from '../results/settings';
+import { NOT_SET, unsetFor } from '../results/settings';
 import { useAthenaPage } from '../shared/visit';
 import { AUTHENTICATION_TYPES, type GrantsDraft, type GrantsErrors, type IdentityDraft } from './access';
 import { engineChoices, executionRoleChoices, instanceChoices } from './choices';
@@ -130,7 +130,7 @@ export function AccessGrantsFields({ saved, draft, onChange, errors = {} }: Acce
         onChange={(enabled) => change({ enabled })}
       />
       {draft.enabled !== undefined && (
-        <>
+        <SpaceBetween size="l">
           <FixedField
             label="Authentication type"
             description="Required with S3 access grants, on or off."
@@ -143,10 +143,11 @@ export function AccessGrantsFields({ saved, draft, onChange, errors = {} }: Acce
             label="Create user-level prefix"
             setting="a user-level prefix"
             value={draft.userPrefix}
-            unset={NOT_SET}
+            // The block is sent whole, so leaving out a saved prefix, on or off, clears it.
+            unset={unsetFor(saved?.CreateUserLevelPrefix, 'user-level prefix')}
             onChange={(userPrefix) => change({ userPrefix })}
           />
-        </>
+        </SpaceBetween>
       )}
     </SpaceBetween>
   );
