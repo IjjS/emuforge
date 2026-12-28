@@ -162,11 +162,44 @@ export function clearOfBars(field: HTMLElement, target: Element) {
   else if (bottom > seen.bottom) scrollPage(Math.min(bottom - seen.bottom, top - seen.top));
 }
 
+/** The open list of `field`: the dialog that holds the filter and the footer with the options. */
+function openListOf(field: HTMLElement): Element | null {
+  const options = field.querySelector('[role="listbox"]');
+  return options?.closest('[role="dialog"]') ?? options;
+}
+
+/** Whether the open list stands above its field. */
+export function standsAbove(field: HTMLElement, trigger: Element): boolean {
+  const list = openListOf(field);
+  return list !== null && list.getBoundingClientRect().top < trigger.getBoundingClientRect().top;
+}
+
+/**
+ * Whether the open list stands above its field and goes under the bars, its filter first. Cloudscape turns it up when it
+ * measures it for a field that the page's scroll has taken lower.
+ */
+export function turnedUpUnderBars(field: HTMLElement, trigger: Element): boolean {
+  const list = openListOf(field);
+  return (
+    onPage(field) && list !== null && standsAbove(field, trigger) && list.getBoundingClientRect().top < seenArea().top
+  );
+}
+
+/**
+ * Calls `onLayout` for each layout in which the page may have moved `field`: nothing moves it but an element around it
+ * that takes another size. The caller ends it.
+ */
+export function followLayout(field: HTMLElement, onLayout: () => void): { disconnect: () => void } {
+  // A document without a layout has nothing to follow.
+  if (typeof ResizeObserver === 'undefined') return { disconnect: () => undefined };
+  const observer = new ResizeObserver(onLayout);
+  for (let around: Element | null = field; around !== null; around = around.parentElement) observer.observe(around);
+  return observer;
+}
+
 /** Whether the whole of the open list can be seen: within the window's width, below the bars and above its end. */
 export function listInSight(field: HTMLElement): boolean {
-  const options = field.querySelector('[role="listbox"]');
-  // The dialog holds the filter and the footer with the options.
-  const list = options?.closest('[role="dialog"]') ?? options;
+  const list = openListOf(field);
   if (!onPage(field) || list === null) return true;
   const seen = seenArea();
   const { top, bottom, left, right } = list.getBoundingClientRect();

@@ -15,6 +15,7 @@ import {
   choiceInSight,
   choicesCrowded,
   clearOfBars,
+  followLayout,
   followOptions,
   ignoreRelease,
   isClearOfBars,
@@ -23,6 +24,8 @@ import {
   listInSight,
   makeRoomBelow,
   releasePageEnd,
+  standsAbove,
+  turnedUpUnderBars,
   wordsSpill,
 } from './choice-placement';
 import type { AreaConnection } from './emulator-line';
@@ -149,10 +152,10 @@ interface AwaitedChoices {
   scrolled: boolean;
 }
 
-/** A resize of the window while the open list had no choices yet, and what the developer has done since. */
-interface ResizedRead {
-  acted: boolean;
-  /** The page was scrolled by the developer, and not by the browser for its new layout. */
+/** What happened to the window and the page while the open list had no choices yet. */
+interface FirstRead {
+  resized: boolean;
+  /** The page was scrolled by the developer, and not by the browser for its new layout or by the opening. */
   scrolled: boolean;
 }
 
@@ -292,7 +295,7 @@ export function useChoiceField<T>(
   /** Held until the choices asked for are rendered or the list closes. */
   const awaitingChoices = useRef<AwaitedChoices>(null);
   /** Held until the first choices, or the failure to read them, are rendered or the list closes. */
-  const resizedRead = useRef<ResizedRead>(null);
+  const firstRead = useRef<FirstRead>(null);
   /** Looks at the open list again once what a read ended with is laid out. */
   const lookAfterRead = useRef<() => void>(null);
   const pressed = useRef(false);
@@ -309,7 +312,7 @@ export function useChoiceField<T>(
     choices.failure !== undefined && choices.failure.kind !== 'not-implemented' && offersRetry(field, failureText);
   const handleExpansion = useEffectEvent((expanded: boolean, trigger: HTMLElement, leavePage: boolean) => {
     const field = fieldRef.current;
-    resizedRead.current = null;
+    firstRead.current = null;
     if (!expanded) awaitingChoices.current = null;
     if (field !== null) {
       if (expanded) {
@@ -341,9 +344,9 @@ export function useChoiceField<T>(
     }
     if (expanded) onOpen?.();
   });
-  const noteResize = useEffectEvent(() => {
+  const followFirstRead = useEffectEvent(() => {
     if (choices.choices !== undefined || choices.failure !== undefined) return;
-    resizedRead.current ??= { acted: false, scrolled: false };
+    firstRead.current ??= { resized: false, scrolled: false };
   });
 
   useEffect(() => {
@@ -351,8 +354,13 @@ export function useChoiceField<T>(
     const trigger = field?.querySelector<HTMLElement>('button[aria-haspopup][aria-expanded]');
     if (field === null || trigger === undefined || trigger === null) return;
 
+    const isOpen = () => trigger.getAttribute('aria-expanded') === 'true';
     /** The list closes where the developer scrolled the page to, which then stays there. */
     let leavePage = false;
+    /** Where the opening left the page: the browser tells of that move only later. */
+    let openedAt = 0;
+    /** The developer has done anything since the opening, or since the window was last resized. */
+    let acted = false;
     // Cloudscape only requests items when the filtering text changes. Its trigger reports every opening.
     const observer = new MutationObserver((records) => {
       const finalValue = trigger.getAttribute('aria-expanded');
@@ -361,6 +369,9 @@ export function useChoiceField<T>(
         const expanded = next === 'true';
         if ((record.oldValue === 'true') !== expanded) handleExpansion(expanded, trigger, leavePage);
       }
+      if (!isOpen()) leaveLayout();
+      openedAt = window.scrollY;
+      acted = false;
       leavePage = false;
     });
     observer.observe(trigger, { attributes: true, attributeOldValue: true, attributeFilter: ['aria-expanded'] });
@@ -376,7 +387,9 @@ export function useChoiceField<T>(
     // pressed is told only later, with the page where that move left it.
     const noteScroll = () => {
       if (awaitingChoices.current !== null) followPage(field, awaitingChoices.current);
-      if (resizedRead.current?.acted === true) resizedRead.current.scrolled = true;
+      if (!acted || window.scrollY === openedAt) return;
+      if (firstRead.current !== null) firstRead.current.scrolled = true;
+      lookForTurn();
     };
     window.addEventListener('scroll', noteScroll, { signal });
 
@@ -387,10 +400,19 @@ export function useChoiceField<T>(
     // The page may take its layout for the new width only after the list has closed, which moves the field again: it is
     // brought back into view then, unless the developer has done anything since.
     let settling = false;
-    for (const name of ['wheel', 'touchmove', 'pointerdown', 'keydown']) {
-      const noteAct = () => {
+    /** Held from a resize with the list open until the list closes or the developer may have scrolled the page. */
+    let layout: { disconnect: () => void } | null = null;
+    const leaveLayout = () => {
+      layout?.disconnect();
+      layout = null;
+    };
+    for (const name of ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const) {
+      const noteAct = (event: Event) => {
         settling = false;
-        if (resizedRead.current !== null) resizedRead.current.acted = true;
+        // Any other key goes on in the list, which the page's new layout can still carry out of sight.
+        if (!(event instanceof KeyboardEvent) || event.key.startsWith('Page')) leaveLayout();
+        if (isOpen()) followFirstRead();
+        acted = true;
       };
       window.addEventListener(name, noteAct, { signal, capture: true, passive: true });
     }
@@ -398,7 +420,6 @@ export function useChoiceField<T>(
       if (settling && trigger === trigger.ownerDocument.activeElement) clearOfBars(field, trigger);
       settling = false;
     };
-    const isOpen = () => trigger.getAttribute('aria-expanded') === 'true';
     const closeOutOfSight = () => {
       if (!isOpen() || (listInSight(field) && choiceInSight(field) && !wordsSpill(field))) return;
       // Cloudscape closes the list as its field takes the focus.
@@ -406,35 +427,74 @@ export function useChoiceField<T>(
       settling = !leavePage;
     };
     // While the first choices are read the list is short and can be in sight in a window that has no room for what ends
-    // the read, so it is looked at again then. A page the developer has scrolled meanwhile is not moved, and a list
-    // scrolled away with its field stays open, unless its words stand over the page.
+    // the read, so it is looked at again then if the window was resized or the page scrolled meanwhile. A page the
+    // developer has scrolled is not moved, and a list scrolled away with its field stays open, unless its words stand
+    // over the page or it was turned up over it, the filter under the bars.
     let readFrame = 0;
-    const look = () => {
-      const resized = resizedRead.current;
-      if (resized === null || !isOpen() || !field.contains(field.ownerDocument.activeElement)) return;
-      if (resized.scrolled && !isClearOfBars(trigger) && !wordsSpill(field)) return;
-      leavePage = resized.scrolled;
+    const closeWhereItStands = (scrolled: boolean) => {
+      leavePage = scrolled;
       closeOutOfSight();
       readFrame = requestAnimationFrame(() => {
         leavePage = false;
         settle();
       });
     };
+    const hasFocus = () => field.contains(field.ownerDocument.activeElement);
+    const look = () => {
+      const first = firstRead.current;
+      if (first === null || !(first.resized || first.scrolled) || !isOpen() || !hasFocus()) return;
+      const inReach = isClearOfBars(trigger) || turnedUpUnderBars(field, trigger);
+      if (!first.scrolled || inReach || wordsSpill(field)) closeWhereItStands(first.scrolled);
+    };
     lookAfterRead.current = () => {
       cancelAnimationFrame(readFrame);
       readFrame = requestAnimationFrame(() => {
-        const resized = resizedRead.current;
+        const first = firstRead.current;
         look();
         // Cloudscape slides the list into its place, so it can still be on its way there.
         void listAtRest(field).then(() => {
-          if (signal.aborted || resizedRead.current !== resized) return;
+          if (signal.aborted || firstRead.current !== first) return;
           look();
-          resizedRead.current = null;
+          firstRead.current = null;
         });
       });
     };
+    // Cloudscape also measures the list again as the page scrolls soon after the opening or the first choices, and can
+    // turn it up over the page then. It is told of the scroll after this field, which so sees where the list stood. What a
+    // further page brings leaves the list open where the developer scrolled it to.
+    let turnFrame = 0;
+    const lookForTurn = () => {
+      if (!isOpen() || awaitingChoices.current !== null || standsAbove(field, trigger)) return;
+      const closeTurnedUp = () => {
+        if (isOpen() && hasFocus() && turnedUpUnderBars(field, trigger)) closeWhereItStands(true);
+      };
+      cancelAnimationFrame(turnFrame);
+      turnFrame = requestAnimationFrame(closeTurnedUp);
+    };
+    // The page can take a part of its new layout later than the frames after the resize, as a form's columns do, and
+    // carry the open list with it: the list is looked at after each such part.
+    let layoutFrame = 0;
+    const lookAtLayout = () => {
+      cancelAnimationFrame(layoutFrame);
+      layoutFrame = requestAnimationFrame(() => {
+        const followed = layout;
+        const lookAgain = () => {
+          if (followed === null || layout !== followed) return;
+          closeOutOfSight();
+          layoutFrame = requestAnimationFrame(settle);
+        };
+        lookAgain();
+        // The new width can have the list measured again too, and it then slides into its place.
+        void listAtRest(field).then(lookAgain);
+      });
+    };
     const handleResize = () => {
-      if (isOpen()) noteResize();
+      acted = false;
+      if (isOpen()) {
+        followFirstRead();
+        if (firstRead.current !== null) firstRead.current.resized = true;
+        layout ??= followLayout(field, lookAtLayout);
+      }
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         closeOutOfSight();
@@ -452,6 +512,9 @@ export function useChoiceField<T>(
       listeners.abort();
       cancelAnimationFrame(frame);
       cancelAnimationFrame(readFrame);
+      cancelAnimationFrame(turnFrame);
+      cancelAnimationFrame(layoutFrame);
+      leaveLayout();
       releasePageEnd(field);
     };
   }, []);
@@ -501,7 +564,7 @@ export function useChoiceField<T>(
   }, [choices.loading, failed, items.length]);
   // After the page was moved for what has the focus, above.
   useEffect(() => {
-    if (!choices.loading && resizedRead.current !== null) lookAfterRead.current?.();
+    if (!choices.loading && firstRead.current !== null) lookAfterRead.current?.();
   }, [choices.loading]);
 
   const suppliedOptions = [...(fixedOption === undefined ? [] : [fixedOption]), ...items.map(source.optionOf)];
