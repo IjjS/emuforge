@@ -35,6 +35,7 @@ export function LocationFields({ noun, saved, value, onChange, unset }: Location
         matches={(listed, name) => isLocationBucket(listed, { bucket: name, prefix: '' })}
         unlisted={other !== undefined}
         unset={unset}
+        tagsInListOnly
         onChange={(name) => onChange({ bucket: name, prefix })}
       />
       <FormField
