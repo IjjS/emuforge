@@ -22,6 +22,7 @@ import { regionText } from '../../../lib/region-names';
 import type { ScreenPageProps } from '../../../screens';
 import { KMS_OPERATIONS } from '../api';
 import { Access } from '../components/access/access';
+import { KeyConfiguration } from '../components/key-configuration';
 import { Labels } from '../components/labels/labels';
 import { KeyState } from '../components/lifecycle/key-state';
 import { Lifecycle } from '../components/lifecycle/lifecycle';
@@ -291,7 +292,10 @@ function KeyVisit({
                   contentRenderStrategy: 'lazy',
                   content:
                     metadata !== undefined && metadata !== null ? (
-                      <KeyDetails action={action} metadata={metadata as ReadKey} statusNote={statusNote} />
+                      <SpaceBetween size="l">
+                        <KeyDetails action={action} metadata={metadata as ReadKey} statusNote={statusNote} />
+                        <KeyConfiguration metadata={metadata} />
+                      </SpaceBetween>
                     ) : null,
                 },
                 {
