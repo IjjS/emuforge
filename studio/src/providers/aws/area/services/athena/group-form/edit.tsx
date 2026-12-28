@@ -5,9 +5,10 @@ import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { DiscardDialog } from '../../../components/discard-dialog';
+import { useAnnouncer } from '../../../components/failure-states';
 import { nameIdentity } from '../../../components/name-identity';
 import { NameText } from '../../../components/name-text';
 import { useLoadedPageTitle, useShowsResources } from '../../../components/page-resources';
@@ -120,6 +121,11 @@ function EditWorkGroup({ name }: { name: string }) {
   }
   useLoadedPageTitle(editing && `${EDIT_WORK_GROUP_TITLE} ${nameIdentity(name)}`);
   const changed = editing !== undefined && isChanged(editing.draft, editing.saved);
+  const [announcement, announce] = useAnnouncer();
+  const group = useRef<HTMLDivElement>(null);
+  const isUnread = editing === undefined && failure !== undefined;
+  // The reason stays in the page, to be read there.
+  useEffect(() => announce(isUnread ? 'Could not load work group.' : ''), [announce, isUnread]);
 
   function reopen() {
     setLeft(value);
@@ -128,11 +134,17 @@ function EditWorkGroup({ name }: { name: string }) {
     read.refresh();
   }
 
+  function retry() {
+    // Retry goes away with the failure, and the group's place takes the focus over from it.
+    group.current?.focus();
+    read.refresh();
+  }
+
   return (
     <SpaceBetween size="l">
       <Header
         variant="h1"
-        description="Only what you change is sent."
+        {...(editing !== undefined && { description: 'Only what you change is sent.' })}
         actions={
           <Button
             iconName="refresh"
@@ -147,17 +159,20 @@ function EditWorkGroup({ name }: { name: string }) {
       >
         {EDIT_WORK_GROUP_TITLE} <NameText name={name} />
       </Header>
-      {editing === undefined ? (
-        <PendingGroup failure={failure} refresh={read.refresh} />
-      ) : (
-        <EditForm
-          saved={editing.saved}
-          draft={editing.draft}
-          changed={changed}
-          onChange={(draft) => setEditing({ ...editing, draft })}
-          update={update}
-        />
-      )}
+      <div ref={group} tabIndex={-1} role="group" aria-label="Work group">
+        {editing === undefined ? (
+          <PendingGroup failure={failure} refresh={retry} />
+        ) : (
+          <EditForm
+            saved={editing.saved}
+            draft={editing.draft}
+            changed={changed}
+            onChange={(draft) => setEditing({ ...editing, draft })}
+            update={update}
+          />
+        )}
+      </div>
+      {announcement}
       <DiscardDialog
         visible={discarding}
         onAnswer={(answer) => {

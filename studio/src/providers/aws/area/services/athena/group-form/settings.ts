@@ -56,8 +56,13 @@ const MOST_ADDITIONAL = 128;
 
 const inWords = (bytes: number) => bytes.toLocaleString('en-US');
 
-export const CUTOFF_RULE = `Whole bytes, at least ${inWords(LEAST_CUTOFF)}.`;
+export const CUTOFF_RULE = `Whole bytes, digits only. At least ${inWords(LEAST_CUTOFF)}.`;
 export const ADDITIONAL_RULE = `Up to ${String(MOST_ADDITIONAL)} characters.`;
+
+/** The error of a typed value. Where the group holds one and it was emptied, it also says how that one is cleared. */
+export function orRemove(error: string, { text }: RemovableText, saved: unknown, setting: string): string {
+  return text === '' && saved !== undefined ? `${error} To clear the saved one, check Remove ${setting}.` : error;
+}
 
 export interface SettingsErrors {
   cutoff?: string;
@@ -66,7 +71,7 @@ export interface SettingsErrors {
 
 function cutoffError(text: string): string | undefined {
   if (!/^\d+$/.test(text) || Number(text) < LEAST_CUTOFF) {
-    return `Enter whole bytes, at least ${inWords(LEAST_CUTOFF)}.`;
+    return `Enter whole bytes, digits only. At least ${inWords(LEAST_CUTOFF)}.`;
   }
   // A larger number would be sent as another one.
   return Number.isSafeInteger(Number(text)) ? undefined : `Enter at most ${inWords(Number.MAX_SAFE_INTEGER)} bytes.`;
@@ -83,7 +88,9 @@ export function settingsErrors({ cutoff, additional }: SettingsDraft, saved?: Wo
   const ofCutoff = cutoff.removed || cutoff.text === start.cutoff.text ? undefined : cutoffError(cutoff.text);
   const ofAdditional = additional === start.additional ? undefined : additionalError(additional);
   return {
-    ...(ofCutoff !== undefined && { cutoff: ofCutoff }),
+    ...(ofCutoff !== undefined && {
+      cutoff: orRemove(ofCutoff, cutoff, saved?.BytesScannedCutoffPerQuery, 'scan limit'),
+    }),
     ...(ofAdditional !== undefined && { additional: ofAdditional }),
   };
 }
