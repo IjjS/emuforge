@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|rds.tags|not-built
-Issue-Check-Ids:
+Issue-Check-Ids: studio.rds-request-resource-tags studio.rds-request-save-resource-tag studio.rds-request-remove-resource-tag studio.rds-request-cluster-snapshot-arns studio.rds-request-cluster-snapshot-arns-next
 Issue-Commit: 4fe827cf353b884942e2cae067a6fb063e5d2f0f
 
 # Add and remove the tags of a DB instance, a DB cluster or a snapshot

@@ -14,7 +14,7 @@ import {
   RdsSeeded,
   rowOf,
   runPassword,
-  TABLE,
+  tableOf,
 } from './services/rds/rds';
 
 test('studio.rds-modify-and-rename-a-db-instance', async ({ ctx, page }) => {
@@ -28,7 +28,7 @@ test('studio.rds-modify-and-rename-a-db-instance', async ({ ctx, page }) => {
   const renamed = `${prefix}-renamed`;
   await page.goto(INSTANCES_PATH);
   const main = page.getByRole('main');
-  const table = main.locator(TABLE);
+  const table = tableOf(main, 'DB instances');
   await rowOf(table, 'DB identifier', original);
   await table.getByRole('link', { name: original, exact: true }).click(ACTION);
   await expect(page).toHaveURL(addressOf(instancePath(original)));
