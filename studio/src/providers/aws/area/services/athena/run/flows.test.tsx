@@ -758,6 +758,29 @@ describe('a copy of an execution in the editor', () => {
     await run();
   });
 
+  it.each([
+    ['with its database', { database: 'sales' }, { Database: 'sales' }],
+    ['alone', {}, {}],
+  ])('finds a catalog that is returned in lower case %s, under its listed name', async (_what, given, sent) => {
+    const view = await openSaved({ ...COPY, catalog: 'awsdatacatalog', ...given });
+    await ready();
+    expect(choiceField('Data catalog').shown()).toContain('AwsDataCatalog');
+    await press('Cancel');
+    expect(view.address()).toBe(listPath(QUERY_EXECUTIONS_PATH, 'b'));
+    await view.go(SAVED);
+    await press('Open');
+    await run({ Catalog: 'AwsDataCatalog', ...sent });
+  });
+
+  it('chooses none of two catalogs that a returned name can stand for', async () => {
+    holding({ Mixed: [['sales']], MIXED: [['sales']] });
+    await openSaved({ ...COPY, catalog: 'mixed', database: 'sales' });
+    await waitFor(() => expect(choiceField('Data catalog').error()).toBe('Data catalog mixed not found.'));
+    blockedWith(REPLACE);
+    await choiceField('Data catalog').choose('MIXED');
+    await run({ Catalog: 'MIXED', Database: 'sales' });
+  });
+
   it('takes no catalog for granted for a database that came alone, and finds it on a later page', async () => {
     await openSaved({ ...COPY, database: 'sales' });
     await waitFor(() => expect(choiceField('Work group').shown()).toContain('b'));

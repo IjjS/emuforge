@@ -44,7 +44,7 @@ import { OptionalSection } from './optional-section';
 import { ParameterRows } from './parameter-rows';
 import { ReviewDialog } from './review-dialog';
 import { RunRefusal } from './run-refusal';
-import { loadedContext, useRunContext, type RunContext } from './run-context';
+import { useRunContext, type RunContext } from './run-context';
 import { START_QUERY_EXECUTION, startQueryExecution, type QueryRunInput } from './start-query-execution';
 import { StatementSql } from './statement-sql';
 
@@ -143,13 +143,7 @@ export function RunForm({ scope, handed }: RunFormProps) {
   }
 
   function handleCancel() {
-    const opened = loadedContext(handed);
-    const isChanged =
-      runDraftChanged(draft, initial) ||
-      catalog !== opened.catalog ||
-      // A loaded database that is only waiting for its catalog was not changed.
-      (database ?? loaded?.name) !== opened.database;
-    if (isChanged) setDiscarding(true);
+    if (runDraftChanged(draft, initial) || context.changed) setDiscarding(true);
     else void navigate(back);
   }
 
