@@ -117,6 +117,22 @@ export async function importKeyMaterial(
   }
 }
 
+const DESCRIPTION_LIMIT = 256;
+
+export const MATERIAL_DESCRIPTION_RULE = `Up to ${String(DESCRIPTION_LIMIT)} characters: letters, digits, spaces and : / _ . -`;
+
+/**
+ * What is wrong with a description as it would be sent. The emulator refuses an empty one, so a version keeps `held`
+ * until it gets another: there is no request that takes a description away.
+ */
+export function materialDescriptionError(description: string, held: string): string | undefined {
+  if (description === held) return undefined;
+  if (description === '') return 'A description can be replaced but not removed. Enter another one.';
+  return description.length <= DESCRIPTION_LIMIT && /^[A-Za-z0-9 \t:/_.-]*$/.test(description)
+    ? undefined
+    : MATERIAL_DESCRIPTION_RULE;
+}
+
 /** Whether the emulator imports material of the key's spec. It answers 501 for every ML-DSA and ML-KEM key. */
 export function importsKeySpec({ KeySpec }: KeyMetadata): boolean {
   return !/^ML_(?:DSA|KEM)_/.test(KeySpec ?? '');

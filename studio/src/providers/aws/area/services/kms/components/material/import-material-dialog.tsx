@@ -2,7 +2,7 @@ import type { KeyMetadata } from '@aws-sdk/client-kms';
 import Box from '@cloudscape-design/components/box';
 import Checkbox from '@cloudscape-design/components/checkbox';
 import FormField from '@cloudscape-design/components/form-field';
-import Input from '@cloudscape-design/components/input';
+import Input, { type InputProps } from '@cloudscape-design/components/input';
 import RadioGroup from '@cloudscape-design/components/radio-group';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useRef, useState } from 'react';
@@ -15,6 +15,8 @@ import {
   IMPORT_KEY_MATERIAL,
   IMPORT_NOT_IMPLEMENTED,
   importModes,
+  MATERIAL_DESCRIPTION_RULE,
+  materialDescriptionError,
   updatableMaterials,
   type ImportMode,
   type ImportTarget,
@@ -82,7 +84,9 @@ export function ImportMaterialDialog({
   onDismiss: () => void;
 }) {
   const [draft, setDraft] = useState<ImportDraft>({ mode: 'default' });
+  const [descriptionError, setDescriptionError] = useState<string>();
   const [expiryErrors, setExpiryErrors] = useState<ExpiryErrors>({});
+  const descriptionField = useRef<InputProps.Ref>(null);
   const expiryFields = useRef<ExpiryFieldsRef>(null);
   const packageFields = useRef<PackageFieldsRef>(null);
   const prepared = usePreparedPackage();
@@ -144,6 +148,7 @@ export function ImportMaterialDialog({
   const handleMode = (chosen: ImportMode) => {
     if (chosen === mode) return;
     setDraft(withMode(draft, chosen));
+    setDescriptionError(undefined);
     setExpiryErrors({});
     // What an explicit type starts from or replaces is read as the type is chosen.
     if (chosen !== 'default') source.retry();
@@ -162,7 +167,13 @@ export function ImportMaterialDialog({
     if (pending || reason !== undefined || source.reading || source.failure !== undefined) return;
     const checked = checkExpiry(expiry, Date.now());
     const files = prepared.check();
+    const wrongDescription = mode === 'default' ? undefined : materialDescriptionError(description, held.description);
+    setDescriptionError(wrongDescription);
     setExpiryErrors(checked.errors ?? {});
+    if (wrongDescription !== undefined) {
+      descriptionField.current?.focus();
+      return;
+    }
     if (checked.errors !== undefined) {
       expiryFields.current?.focusInvalid(checked.errors);
       return;
@@ -228,6 +239,7 @@ export function ImportMaterialDialog({
                   value={version}
                   onChange={(chosen) => {
                     setDraft({ mode, ...(chosen === undefined ? {} : { version: chosen }) });
+                    setDescriptionError(undefined);
                     setExpiryErrors({});
                   }}
                 />
@@ -240,11 +252,19 @@ export function ImportMaterialDialog({
               </FormField>
             )}
             {!modeLost && mode !== 'default' && (
-              <FormField label="Material description - optional">
+              <FormField
+                label="Material description - optional"
+                constraintText={MATERIAL_DESCRIPTION_RULE}
+                errorText={descriptionError}
+              >
                 <Input
+                  ref={descriptionField}
                   value={description}
                   disabled={pending}
-                  onChange={({ detail }) => setDraft((current) => ({ ...current, description: detail.value }))}
+                  onChange={({ detail }) => {
+                    setDraft((current) => ({ ...current, description: detail.value }));
+                    setDescriptionError(undefined);
+                  }}
                 />
               </FormField>
             )}

@@ -634,6 +634,50 @@ describe('what is checked before the request', () => {
   });
 });
 
+describe('the description of a version', () => {
+  const RULE = 'Up to 256 characters: letters, digits, spaces and : / _ . -';
+  const errorText = () =>
+    dialog()
+      .findContent()
+      .findAllFormFields()
+      .flatMap((each) => each.findError()?.getElement().textContent ?? []);
+
+  it.each([
+    { what: 'a comma', type: 'New material', entered: 'One, two', said: RULE },
+    { what: 'a letter outside the set', type: 'New material', entered: 'caf\u00e9', said: RULE },
+    { what: '257 characters', type: 'New material', entered: 'a'.repeat(257), said: RULE },
+    { what: 'no text in place of the one there is', type: 'Existing material', entered: '', said: 'not removed' },
+  ])('is refused with $what before anything is sent', async ({ type, entered, said }) => {
+    const { imports } = open(holding([row(M1, 'CURRENT', { KeyMaterialDescription: 'First', ...NEVER })]));
+    await openDialog();
+    await chooseType(type);
+    expect(dialogText()).toContain(RULE);
+    chooseFiles();
+    enter(DESCRIPTION, entered);
+    await submit();
+    expect(errorText()).toHaveLength(1);
+    expect(errorText()[0]).toContain(said);
+    expect(chosenFiles()).toBe(2);
+    expect(imports()).toHaveLength(0);
+
+    enter(DESCRIPTION, 'a'.repeat(256));
+    expect(errorText()).toEqual([]);
+    await submit();
+    await waitFor(() => expect(imports()).toHaveLength(1));
+    expect(imports()[0]?.input.KeyMaterialDescription).toBe('a'.repeat(256));
+  });
+
+  it('is not checked when the emulator gave it and it stays', async () => {
+    const { imports } = open(holding([row(M1, 'CURRENT', { KeyMaterialDescription: 'One, two', ...NEVER })]));
+    await openDialog();
+    await chooseType('Existing material');
+    chooseFiles();
+    await submit();
+    await waitFor(() => expect(imports()).toHaveLength(1));
+    expect(imports()[0]?.input).not.toHaveProperty('KeyMaterialDescription');
+  });
+});
+
 it('takes no day the month does not have', async () => {
   open(waiting());
   await openDialog();
@@ -718,18 +762,18 @@ describe('the request', () => {
       input: { ...asked, ...never, ImportType: 'EXISTING_KEY_MATERIAL', KeyMaterialId: M1 },
     },
     {
-      what: 'an update that empties the description',
+      what: 'an update with another description',
       held: symmetric,
       prepare: async () => {
         await chooseType('Existing material');
-        enter(DESCRIPTION, '');
+        enter(DESCRIPTION, 'Second: a/b_c.d-e');
       },
       input: {
         ...asked,
         ...never,
         ImportType: 'EXISTING_KEY_MATERIAL',
         KeyMaterialId: M1,
-        KeyMaterialDescription: '',
+        KeyMaterialDescription: 'Second: a/b_c.d-e',
       },
     },
   ])('sends $what once in the Region of the key', async ({ held, prepare, input }) => {
