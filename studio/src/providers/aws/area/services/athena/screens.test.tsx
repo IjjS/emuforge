@@ -204,7 +204,7 @@ describe('each built page, opened by its address', () => {
     [itemPath(WORK_GROUPS_PATH, '..'), '..', [groups], '..'],
     [
       editPath(WORK_GROUPS_PATH, '..'),
-      'Edit work group',
+      'Edit work group ..',
       [groups, ['..', itemPath(WORK_GROUPS_PATH, '..')]],
       'Edit work group ..',
     ],
@@ -252,7 +252,7 @@ describe('a link to one resource leads to it and back', () => {
     await follow(name);
     await heading(name);
     await follow('Edit');
-    await heading('Edit work group');
+    await heading(`Edit work group ${name}`);
     expect(addressOf(view)).toBe(editPath(WORK_GROUPS_PATH, name));
     await waitFor(() => expect(document.title).toBe(`Edit work group ${name} | EmuForge Studio`));
     expect(new Set(athena.asks('GetWorkGroup').map(({ WorkGroup }) => WorkGroup))).toEqual(new Set([name]));
