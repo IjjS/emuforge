@@ -673,7 +673,8 @@ describe('a saved query in the editor', () => {
     await waitFor(() => expect(document.body.textContent).not.toContain('Checking'));
     await choiceField('Data catalog').choose('away');
     await waitFor(() => expect(athena.asks(DATABASES).at(-1)?.CatalogName).toBe('away'));
-    await waitFor(() => expect(choiceField('Database').error()).toBe('Choose a database for away.'));
+    await waitFor(() => expect(isBlocked()).toBe(true));
+    expect(choiceField('Database').error()).toBe('Choose a database for away.');
     expect(choiceField('Database').shown()).toBe('Choose a database');
     guides();
     await writeSql('SELECT 2');
@@ -696,7 +697,8 @@ describe('a saved query in the editor', () => {
     await ready();
     for (const catalog of ['third', 'bare', 'third']) {
       await choiceField('Data catalog').choose(catalog);
-      await waitFor(() => expect(choiceField('Database').error()).toBe(`Choose a database for ${catalog}.`));
+      await waitFor(() => expect(isBlocked()).toBe(true));
+      expect(choiceField('Database').error()).toBe(`Choose a database for ${catalog}.`);
       guides();
     }
     expect(athena.asks(START)).toEqual([]);
