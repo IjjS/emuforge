@@ -638,6 +638,21 @@ describe.each(['default', 'path'] as const)('%s behavior', (context) => {
     return context === 'path' ? { ...value, PathPattern: '/assets/*' } : value;
   }
 
+  it('places the cache policy after the other held choices, directly before forwarding and the TTLs', () => {
+    mount({ context, starting: { ...CONFIG, ForwardedValues: FORWARDED } });
+    openPath(true);
+    const labels = createWrapper(document.body)
+      .findAllFormFields()
+      .map((item) => item.findLabel()?.getElement().textContent?.trim());
+    const at = labels.indexOf('Cache policy');
+    expect(labels.slice(at - 1, at + 2)).toStrictEqual([
+      'Realtime log config',
+      'Cache policy',
+      'Forward query strings',
+    ]);
+    expect(labels.indexOf('Minimum TTL')).toBeGreaterThan(at);
+  });
+
   it('refuses a custom cache policy with forwarding and keeps both choices', async () => {
     const { saved } = mount({ context });
     openPath(false);

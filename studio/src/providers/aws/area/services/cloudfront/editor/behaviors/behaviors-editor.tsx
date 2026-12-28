@@ -43,7 +43,6 @@ import type { BehaviorErrors, PathBehaviorsErrors } from './validation';
 const PROTOCOLS = settings(['allow-all', 'https-only', 'redirect-to-https'] as const, 'as the viewer protocol policy');
 
 const RESOURCE_FIELDS = [
-  { field: 'CachePolicyId', label: 'Cache policy', source: cachePolicyChoices },
   { field: 'OriginRequestPolicyId', label: 'Origin request policy', source: originRequestPolicyChoices },
   { field: 'ResponseHeadersPolicyId', label: 'Response headers policy', source: responseHeadersPolicyChoices },
   { field: 'FieldLevelEncryptionId', label: 'Field-level encryption config', source: encryptionChoices },
@@ -155,6 +154,18 @@ function BehaviorFields<T extends DefaultCacheBehavior>({
             }
           />
         ))}
+      </ColumnLayout>
+      {/* A cache policy excludes forwarded values and TTLs, so its error stands beside them. */}
+      <ColumnLayout columns={2}>
+        <HeldBehaviorField
+          label="Cache policy"
+          connection={connection}
+          source={cachePolicyChoices(connection.engineOrigin)}
+          value={behavior.CachePolicyId}
+          error={errors.CachePolicyId}
+          optional
+          onChange={(value) => change('CachePolicyId', value)}
+        />
       </ColumnLayout>
       <ForwardingEditor draft={draft} errors={errors} onChange={onChange} />
       <TrustEditor draft={draft} connection={connection} errors={errors} onChange={onChange} />
