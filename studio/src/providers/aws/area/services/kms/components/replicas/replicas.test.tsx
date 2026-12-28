@@ -311,6 +311,9 @@ function expectFocusInDialog() {
   expect(dialog().findContent().getElement()).toContainElement(document.activeElement as HTMLElement);
 }
 
+/** The fields of the dialog under one name, which take the focus once a Retry has succeeded. */
+const form = (name: string) => within(dialog().getElement()).getByRole('group', { name: `${name} form` });
+
 async function escape() {
   fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', keyCode: 27 });
   await waitFor(() => expect(PAGE.findModal()).toBeNull());
@@ -657,6 +660,64 @@ describe('creating a replica', () => {
     fireEvent.click(submitButton('Retry'));
     await submit(CREATE);
     await waitFor(() => expect(calls('ReplicateKey')).toHaveLength(1));
+  });
+
+  it('names what the failed operation reads, the key first when both reads failed', async () => {
+    const failing = { DescribeKey: false, DescribeRegions: false };
+    const slow = { DescribeKey: false, DescribeRegions: false };
+    open(world(), async ({ operation }) => {
+      if (operation !== 'DescribeKey' && operation !== 'DescribeRegions') return undefined;
+      if (slow[operation]) await new Promise((done) => setTimeout(done, 30));
+      if (!failing[operation]) return undefined;
+      return operation === 'DescribeKey'
+        ? refusal('KMSInternalException', 'Later.')
+        : new Response('<Response><Errors><Error><Code>InternalError</Code></Error></Errors></Response>', {
+            status: 400,
+            headers: { 'content-type': 'text/xml' },
+          });
+    });
+    await openPanel();
+    await openDialog(CREATE);
+    await choose(CAPE);
+    failing.DescribeRegions = true;
+    act(() => choices().openDropdown());
+    await waitFor(() => expect(liveRegion()).toHaveTextContent('The Regions (DescribeRegions) could not be read'));
+    closeChoices();
+
+    for (const later of ['DescribeKey', 'DescribeRegions'] as const) {
+      failing.DescribeKey = true;
+      Object.assign(slow, { DescribeKey: false, DescribeRegions: false, [later]: true });
+      pressRetry();
+      await waitFor(() => expect(liveRegion()).toHaveTextContent('Reading the Regions again…'));
+      await waitFor(() => expect(retries()).toHaveLength(1));
+      expect(liveRegion()).toHaveTextContent('The key (DescribeKey) could not be read');
+    }
+    failing.DescribeRegions = false;
+    pressRetry();
+    await waitFor(() => expect(retries()).toHaveLength(0));
+    await waitFor(() => expect(retries()).toHaveLength(1));
+    expect(liveRegion()).toHaveTextContent('The key (DescribeKey) could not be read');
+  });
+
+  it('holds an occupied destination back from the submit until another Region is chosen', async () => {
+    const held = world();
+    const { calls } = open(held);
+    await openPanel();
+    await openDialog(CREATE);
+    await choose(CAPE);
+    await waitFor(() => expect(isUsable(submitButton(CREATE))).toBe(true));
+    held.replicas = [CAPE];
+    await readOptions();
+    closeChoices();
+    await waitFor(() => expect(dialogText()).toContain(`A related key is already in ${CAPE}. Choose another Region.`));
+    expect(isUsable(submitButton(CREATE))).toBe(false);
+    fireEvent.click(submitButton(CREATE));
+    expect(calls('ReplicateKey')).toHaveLength(0);
+
+    await choose(HOME);
+    await submit(CREATE);
+    await waitFor(() => expect(calls('ReplicateKey')).toHaveLength(1));
+    expect(calls('ReplicateKey')[0]?.input).toEqual({ KeyId: KEY, ReplicaRegion: HOME });
   });
 
   it('takes no Region that a related key took after it was chosen', async () => {
@@ -1045,6 +1106,79 @@ describe.each(ACTIONS)('$operation', (action) => {
     expect(liveRegion()).toBe(live);
     expectFocusInDialog();
     await escape();
+  });
+
+  it.each([{ read: 'the choices' }, { read: 'the key as the dialog opens' }])(
+    'resumes before the fields, named and visible, once Retry has read $read',
+    async ({ read }) => {
+      const held: World = action.before();
+      let given: (() => unknown) | undefined;
+      open(held, (sent) => (sent.operation === 'DescribeKey' && sent.region === WEST ? given?.() : undefined));
+      const refuse = () => refusal('KMSInternalException', 'Later.');
+      await openPanel();
+      await waitFor(() => expect(isUsable(pageButton(name))).toBe(true));
+      if (read === 'the choices') {
+        await openDialog(name);
+        await choose(CAPE);
+        given = refuse;
+        act(() => choices().openDropdown());
+        await waitFor(() => expect(dialogText()).toContain('could not be loaded'));
+        closeChoices();
+      } else {
+        given = refuse;
+        await openDialog(name);
+      }
+      await waitFor(() => expect(retries()).toHaveLength(1));
+
+      // A Retry that fails again leaves the focus by the next one.
+      const again = deferred();
+      given = () => again.promise;
+      const pressed = pressRetry();
+      await waitFor(() => expect(pressed).not.toBeInTheDocument());
+      await again.resolve(refuse());
+      await waitFor(() => expect(retries()).toHaveLength(1));
+      expect(liveRegion()).toContainElement(document.activeElement as HTMLElement);
+      expect(form(name)).not.toHaveAttribute('tabindex');
+
+      given = undefined;
+      pressRetry();
+      await waitFor(() => expect(form(name)).toHaveFocus());
+      expect(form(name).style.outlineStyle).toBe('solid');
+      const trigger = choices().findTrigger().getElement();
+      expect(form(name)).toContainElement(trigger);
+
+      act(() => trigger.focus());
+      expect(form(name).style.outlineStyle).toBe('');
+      expect(form(name)).not.toHaveAttribute('tabindex');
+      act(() => trigger.blur());
+      // Nothing is left behind that a later read would move the focus for.
+      await readOptions();
+      closeChoices();
+      expect(form(name)).not.toHaveFocus();
+    },
+  );
+
+  it('leaves the focus where it was moved while Retry reads, and never takes it without a Retry', async () => {
+    const { held, next, reopen } = await chosen();
+    await reopen(() => refusal('KMSInternalException', 'Later.'));
+    await waitFor(() => expect(retries()).toHaveLength(1));
+    const again = deferred();
+    next.answer = () => again.promise;
+    pressRetry();
+    await waitFor(() => expect(retries()).toHaveLength(0));
+    act(() => submitButton('Cancel').focus());
+    await again.resolve(describeIn(held, WEST));
+    await waitFor(() => expect(isUsable(submitButton(name))).toBe(true));
+    expect(submitButton('Cancel')).toHaveFocus();
+
+    // The status line can be given the focus by a press on it, which is no Retry.
+    const line = liveRegion().querySelector<HTMLElement>('[tabindex="-1"]');
+    const later = deferred();
+    await reopen(() => later.promise);
+    act(() => line?.focus());
+    await later.resolve(describeIn(held, WEST));
+    await waitFor(() => expect(isUsable(submitButton(name))).toBe(true));
+    expect(line).toHaveFocus();
   });
 
   it('asks once for the key and the choices that both failed, and reads both again', async () => {

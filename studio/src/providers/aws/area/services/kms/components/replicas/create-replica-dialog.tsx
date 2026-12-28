@@ -31,6 +31,12 @@ function ReplicaImportNote({ primary, replica }: { primary: string; replica: str
   );
 }
 
+/** The answers of two reads. When both fail the first is told of, whichever failed sooner. */
+async function bothOf<A, B>(first: Promise<A>, second: Promise<B>): Promise<[A, B]> {
+  second.catch(() => undefined);
+  return [await first, await second];
+}
+
 /** The unoccupied Regions and the initial settings of a new replica, blank on each opening. */
 export function CreateReplicaDialog({
   connection,
@@ -57,7 +63,7 @@ export function CreateReplicaDialog({
       : undefined;
 
   const choices = useChoiceRead(connection.engineOrigin, DESCRIBE_REGIONS, async (at, signal) => {
-    const [all, current] = await Promise.all([listRoutingRegions(at, signal), source.read(at, signal)]);
+    const [current, all] = await bothOf(source.read(at, signal), listRoutingRegions(at, signal));
     const taken = new Set((current === null ? [] : relatedKeys(current)).map(({ region }) => region));
     return { items: all.filter(({ name }) => name !== place.home && !taken.has(name)) };
   });
@@ -72,7 +78,7 @@ export function CreateReplicaDialog({
 
   const handleSubmit = (isOpen: () => boolean) => {
     setTried(true);
-    if (destination === undefined || occupied) {
+    if (destination === undefined) {
       select.current?.focus();
       return;
     }
@@ -94,6 +100,7 @@ export function CreateReplicaDialog({
       connection={connection}
       source={source}
       held={destination === undefined ? undefined : { ...choices, things: 'Regions' }}
+      invalid={occupied}
       blockedReason={
         blockedReason ??
         (unavailable
