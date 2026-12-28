@@ -6,6 +6,7 @@ import {
 } from '@aws-sdk/client-athena';
 import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 
+import type { RequestFailure } from '../../../../../../lib/aws/request';
 import type { TokenPage } from '../../../components/use-token-listing';
 import type { TagRow } from '../../../lib/tag-rows';
 import { athenaRegion, sendAthena, sendAthenaOnce, sendSts, unreadable } from '../shared/client';
@@ -108,6 +109,18 @@ export async function untagResource(
 ): Promise<void> {
   const command = new UntagResourceCommand({ ResourceARN: arn, TagKeys: [...keys] });
   await sendAthenaOnce(endpoint, UNTAG_RESOURCE, (client, options) => client.send(command, options), signal);
+}
+
+/**
+ * Whether a refused deletion says that the group is not empty. The emulator gives it the code of every other refusal,
+ * so its message alone tells it. Show the refusal itself as well.
+ */
+export function isWorkGroupNotEmpty(failure: RequestFailure): boolean {
+  return (
+    failure.kind === 'other' &&
+    failure.code === 'InvalidRequestException' &&
+    /\bis not empty\b/i.test(failure.message ?? '')
+  );
 }
 
 /** Without `recursive` the option is left out, and the emulator refuses a group that is not empty. */

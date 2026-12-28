@@ -16,8 +16,8 @@ import { useFollow } from '../../../components/use-follow';
 import { itemPath, WORK_GROUPS_PATH } from '../paths';
 import { bytesText } from './format';
 import { OnDemand } from './on-demand';
-import type { ExecutionDetail } from './requests';
-import { LiteralText, NoValue, Pairs, Returned, StateText, TimingPairs } from './values';
+import { hasDiagnostics, type ExecutionDetail } from './requests';
+import { LiteralText, NoValue, Pairs, Returned, StateText, TimingPairs, WidePairs } from './values';
 
 /** What few developers need of an execution, closed until asked for. Its values are read already and no secret. */
 function Closed({ title, description, children }: { title: string; description: string; children: ReactNode }) {
@@ -54,7 +54,7 @@ export function Overview({ execution }: { execution: ExecutionDetail }) {
             { label: 'Completed', value: <DateValue date={status?.CompletionDateTime} /> },
           ]}
         />
-        <Pairs
+        <WidePairs
           items={[
             {
               label: 'Output location',
@@ -70,6 +70,10 @@ export function Overview({ execution }: { execution: ExecutionDetail }) {
               label: 'Query execution ID',
               value: <CopyValue label="Query execution ID" kind="name" value={execution.QueryExecutionId} />,
             },
+          ]}
+        />
+        <Pairs
+          items={[
             { label: 'Work group', value: <WorkGroupLink name={execution.WorkGroup} /> },
             { label: 'Data catalog', value: <Returned value={context?.Catalog} kind="name" /> },
             { label: 'Database', value: <Returned value={context?.Database} kind="name" /> },
@@ -102,11 +106,16 @@ function ErrorPairs({ error }: { error: AthenaError }) {
 export function Diagnostics({ status }: { status: QueryExecutionStatus }) {
   const [open, setOpen] = useState(false);
   const { StateChangeReason: reason, AthenaError: error } = status;
-  const texts = [
-    { label: 'State change reason', text: reason },
-    { label: 'Error message', text: error?.ErrorMessage },
-  ].filter((each): each is { label: string; text: string } => Boolean(each.text));
-  if (error === undefined && texts.length === 0) return null;
+  const message = error?.ErrorMessage;
+  const texts = (
+    reason === message
+      ? [{ label: 'State change reason and error message', text: reason }]
+      : [
+          { label: 'State change reason', text: reason },
+          { label: 'Error message', text: message },
+        ]
+  ).filter((each): each is { label: string; text: string } => Boolean(each.text));
+  if (!hasDiagnostics(status)) return null;
   return (
     <Container
       header={
@@ -125,7 +134,6 @@ export function Diagnostics({ status }: { status: QueryExecutionStatus }) {
       }
     >
       <SpaceBetween size="m">
-        {error !== undefined && <ErrorPairs error={error} />}
         {texts.length > 0 && !open && (
           <Box color="text-body-secondary">
             The messages can repeat parts of the SQL. They stay hidden until you show them.
@@ -138,6 +146,7 @@ export function Diagnostics({ status }: { status: QueryExecutionStatus }) {
               <LiteralText text={text} />
             </div>
           ))}
+        {error !== undefined && <ErrorPairs error={error} />}
       </SpaceBetween>
     </Container>
   );
@@ -252,6 +261,10 @@ export function ExecutionStatistics({ statistics }: { statistics: ExecutionDetai
             items={[
               { label: 'Data scanned', value: <Returned value={bytesText(statistics.DataScannedInBytes)} /> },
               { label: 'DPU count', value: <Returned value={statistics.DpuCount} /> },
+            ]}
+          />
+          <WidePairs
+            items={[
               {
                 label: 'Data manifest location',
                 value: (

@@ -502,19 +502,83 @@ describe('the detail of a work group', () => {
     expect(athena.sent).toEqual([]);
   });
 
+  it('sets every container apart from the next', async () => {
+    athena.handlers[GET] = () => group({ Configuration: {} });
+    await open();
+    const containers = wrapper()
+      .findAllContainers()
+      .map((each) => each.getElement());
+    expect(containers.length).toBeGreaterThan(7);
+    // A spaced item holds one container. Two in the same parent stand flush.
+    expect(new Set(containers.map(({ parentElement }) => parentElement)).size).toBe(containers.length);
+  });
+
+  const SQL_LINKS = ['Query executions', 'Named queries', 'Prepared statements'];
+  const sqlLinks = () => SQL_LINKS.filter((name) => screen.queryByRole('link', { name }) !== null);
+  const offers = (name: string) => screen.queryByRole('button', { name }) !== null;
+
   it('shows a refusal of the group as it came, never as an absent group, and recovers', async () => {
+    athena.handlers[LIST] = paged('WorkGroups', [[{ Name: 'primary' }], [{ Name: 'reports' }]]);
     athena.handlers[GET] = () => refusal('WorkGroup is not found.');
     renderAthena(athena, REPORTS, pages);
     await screen.findByText('Could not load work group.');
     screen.getByText(/InvalidRequestException/);
     screen.getByText(/WorkGroup is not found\./);
-    expect(screen.queryByText(/Work group .*not found\.$/)).toBeNull();
+    await waitFor(() => expect(athena.asks(LIST)).toHaveLength(2));
+    expect(screen.queryByText(/^Work group .*not found\.$/)).toBeNull();
     expect(isOff('Delete')).toBe(true);
+    expect(sqlLinks()).toEqual(SQL_LINKS);
     await waitFor(() => expect(tagRows()).toHaveLength(2));
     athena.handlers[GET] = () => group();
     await press('Retry');
     await ready();
     expect(isOff('Delete')).toBe(false);
+  });
+
+  it('hides what acts on the group once the whole list does not hold it, with its reason and the way back', async () => {
+    const view = await open();
+    athena.handlers[GET] = () => refusal('WorkGroup is not found.');
+    athena.handlers[TAGS] = () => refusal('No such resource.');
+    const answerList = athena.hold(LIST);
+    await press('Refresh');
+    await screen.findByText(/WorkGroup is not found\./);
+    expect(sqlLinks()).toEqual(SQL_LINKS);
+    await answerList(0, Response.json({ WorkGroups: [{ Name: 'primary' }], NextToken: 't1' }));
+    expect(sqlLinks()).toEqual(SQL_LINKS);
+    await answerList(1, listed('Reports'));
+    await screen.findByText('Work group not found.');
+    expect(view.container.textContent).toContain('InvalidRequestException: WorkGroup is not found.');
+    expect(sqlLinks()).toEqual([]);
+    expect(offers('Delete')).toBe(false);
+    expect(offers('Edit')).toBe(false);
+    // The tags keep a failure and a Retry of their own.
+    await waitFor(() => expect(tagText()).toMatch(/Could not load tags\..*No such resource\..*Retry/));
+    expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(2);
+    athena.handlers[LIST] = () => listed('primary');
+    await act(async () => fireEvent.click(screen.getByRole('link', { name: 'Go to work groups' })));
+    expect(view.address()).toBe(WORK_GROUPS_PATH);
+  });
+
+  it('brings the actions back when a group that was gone is read again', async () => {
+    athena.handlers[GET] = () => refusal('WorkGroup is not found.');
+    renderAthena(athena, REPORTS, pages);
+    await screen.findByText('Work group not found.');
+    athena.handlers[GET] = () => group();
+    await act(async () => present(screen.getAllByRole('button', { name: 'Retry' })[0], 'Retry').click());
+    await ready();
+    expect(screen.queryByText('Work group not found.')).toBeNull();
+    expect(sqlLinks()).toEqual(SQL_LINKS);
+    expect(isOff('Delete')).toBe(false);
+  });
+
+  it('takes no group for gone while the list cannot be read', async () => {
+    athena.handlers[GET] = () => refusal('WorkGroup is not found.');
+    const answerList = athena.hold(LIST);
+    renderAthena(athena, REPORTS, pages);
+    await answerList(0, refusal());
+    expect(screen.queryByText('Work group not found.')).toBeNull();
+    expect(sqlLinks()).toEqual(SQL_LINKS);
+    expect(offers('Delete')).toBe(true);
   });
 
   it.each([
@@ -529,6 +593,10 @@ describe('the detail of a work group', () => {
     await waitFor(() => expect(view.container.textContent).toMatch(reason));
     expect(screen.queryByRole('heading', { name: 'Details' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Retry' }) !== null).toBe(retry);
+    // Nothing here tells that the group is gone, so nothing asks.
+    expect(screen.getByRole('link', { name: 'Go to work groups' }).getAttribute('href')).toBe(WORK_GROUPS_PATH);
+    expect(sqlLinks()).toEqual(SQL_LINKS);
+    expect(athena.asks(LIST)).toEqual([]);
   });
 
   it('shows nothing of the target before, not even its late answer', async () => {
@@ -783,6 +851,7 @@ describe('the deletion of a work group', () => {
   beforeEach(play);
 
   const RECURSIVE_TEXT = 'Allow deletion with query history or named queries present.';
+  const HINT = 'To delete it anyway, choose “Recursive deletion” below, then delete again.';
   const mode = () => present(dialog().findContent().findRadioGroup(), 'the choice');
   const chooseRecursive = () => act(async () => present(mode().findInputByValue('recursive'), 'recursive').click());
   const chosen = () =>
@@ -829,6 +898,7 @@ describe('the deletion of a work group', () => {
     await type('reports');
     await inDialog('Delete');
     await waitFor(() => expect(dialogText()).toMatch(/Delete work group failed.*WorkGroup reports is not empty/));
+    expect(dialogText()).toContain(HINT);
     expect(chosen()).toEqual([true, false]);
     await inDialog('Delete');
     await waitFor(() => expect(isSendable('Delete')).toBe(true));
@@ -837,12 +907,24 @@ describe('the deletion of a work group', () => {
     await waitFor(() => expect(athena.asks(DELETE)).toHaveLength(3));
     await waitFor(() => expect(isSendable('Delete')).toBe(true));
     expect(chosen()).toEqual([false, true]);
+    // The choice it would point to was the one sent.
+    expect(dialogText()).not.toContain(HINT);
     expect(athena.asks(DELETE)).toEqual([
       { WorkGroup: 'reports' },
       { WorkGroup: 'reports' },
       { WorkGroup: 'reports', RecursiveDeleteOption: true },
     ]);
     expect(flashText()).toBe('');
+  });
+
+  it('points to the recursive choice for no other refusal', async () => {
+    athena.handlers[DELETE] = () => refusal();
+    await open();
+    await press('Delete');
+    await type('reports');
+    await inDialog('Delete');
+    await waitFor(() => expect(dialogText()).toMatch(/Delete work group failed.*Not now\./));
+    expect(dialogText()).not.toContain(HINT);
   });
 
   it.each([
