@@ -17,10 +17,13 @@ import {
   clearOfBars,
   followOptions,
   ignoreRelease,
+  isClearOfBars,
   keepHighlighted,
+  listAtRest,
   listInSight,
   makeRoomBelow,
   releasePageEnd,
+  wordsSpill,
 } from './choice-placement';
 import type { AreaConnection } from './emulator-line';
 import { readFailureState } from './failure-states';
@@ -143,6 +146,13 @@ function focusTargetOf(field: HTMLElement | null): HTMLElement | null {
 interface AwaitedChoices {
   target: HTMLElement;
   pageAt: number;
+  scrolled: boolean;
+}
+
+/** A resize of the window while the open list had no choices yet, and what the developer has done since. */
+interface ResizedRead {
+  acted: boolean;
+  /** The page was scrolled by the developer, and not by the browser for its new layout. */
   scrolled: boolean;
 }
 
@@ -281,6 +291,10 @@ export function useChoiceField<T>(
   const readsOnOpen = source.readAgainOnOpen === true;
   /** Held until the choices asked for are rendered or the list closes. */
   const awaitingChoices = useRef<AwaitedChoices>(null);
+  /** Held until the first choices, or the failure to read them, are rendered or the list closes. */
+  const resizedRead = useRef<ResizedRead>(null);
+  /** Looks at the open list again once what a read ended with is laid out. */
+  const lookAfterRead = useRef<() => void>(null);
   const pressed = useRef(false);
   const [tight, setTight] = useState(false);
   /** The failure whose words, in Cloudscape's own status, left the choices too little room, or did not fit in the list. */
@@ -293,8 +307,9 @@ export function useChoiceField<T>(
       : `The ${things} could not be loaded: ${failureWords(choices.failure, connection, things)}`;
   const canOfferRetry = (field: HTMLElement) =>
     choices.failure !== undefined && choices.failure.kind !== 'not-implemented' && offersRetry(field, failureText);
-  const handleExpansion = useEffectEvent((expanded: boolean, trigger: HTMLElement) => {
+  const handleExpansion = useEffectEvent((expanded: boolean, trigger: HTMLElement, leavePage: boolean) => {
     const field = fieldRef.current;
+    resizedRead.current = null;
     if (!expanded) awaitingChoices.current = null;
     if (field !== null) {
       if (expanded) {
@@ -309,7 +324,7 @@ export function useChoiceField<T>(
       } else {
         releasePageEnd(field);
         // The room given to the list may have taken the field, which has the focus again, under the bars.
-        if (trigger === trigger.ownerDocument.activeElement) clearOfBars(field, trigger);
+        if (!leavePage && trigger === trigger.ownerDocument.activeElement) clearOfBars(field, trigger);
       }
     }
     if (readsOnOpen) {
@@ -326,20 +341,27 @@ export function useChoiceField<T>(
     }
     if (expanded) onOpen?.();
   });
+  const noteResize = useEffectEvent(() => {
+    if (choices.choices !== undefined || choices.failure !== undefined) return;
+    resizedRead.current ??= { acted: false, scrolled: false };
+  });
 
   useEffect(() => {
     const field = fieldRef.current;
     const trigger = field?.querySelector<HTMLElement>('button[aria-haspopup][aria-expanded]');
     if (field === null || trigger === undefined || trigger === null) return;
 
+    /** The list closes where the developer scrolled the page to, which then stays there. */
+    let leavePage = false;
     // Cloudscape only requests items when the filtering text changes. Its trigger reports every opening.
     const observer = new MutationObserver((records) => {
       const finalValue = trigger.getAttribute('aria-expanded');
       for (const [index, record] of records.entries()) {
         const next = index + 1 < records.length ? records[index + 1]?.oldValue : finalValue;
         const expanded = next === 'true';
-        if ((record.oldValue === 'true') !== expanded) handleExpansion(expanded, trigger);
+        if ((record.oldValue === 'true') !== expanded) handleExpansion(expanded, trigger, leavePage);
       }
+      leavePage = false;
     });
     observer.observe(trigger, { attributes: true, attributeOldValue: true, attributeFilter: ['aria-expanded'] });
 
@@ -354,31 +376,65 @@ export function useChoiceField<T>(
     // pressed is told only later, with the page where that move left it.
     const noteScroll = () => {
       if (awaitingChoices.current !== null) followPage(field, awaitingChoices.current);
+      if (resizedRead.current?.acted === true) resizedRead.current.scrolled = true;
     };
     window.addEventListener('scroll', noteScroll, { signal });
 
-    // Cloudscape does not fit an open list to a window of another size. One that is no longer wholly in sight, or shows no
-    // choice any more, closes to its field, to be opened again with the room there is now. It is looked at once the page
-    // has its new layout.
+    // Cloudscape does not fit an open list to a window of another size. One that is no longer wholly in sight, shows no
+    // choice any more, or says more than it has room for, closes to its field, to be opened again with the room there is
+    // now. It is looked at once the page has its new layout.
     let frame = 0;
     // The page may take its layout for the new width only after the list has closed, which moves the field again: it is
     // brought back into view then, unless the developer has done anything since.
     let settling = false;
     for (const name of ['wheel', 'touchmove', 'pointerdown', 'keydown']) {
-      window.addEventListener(name, () => (settling = false), { signal, capture: true, passive: true });
+      const noteAct = () => {
+        settling = false;
+        if (resizedRead.current !== null) resizedRead.current.acted = true;
+      };
+      window.addEventListener(name, noteAct, { signal, capture: true, passive: true });
     }
     const settle = () => {
       if (settling && trigger === trigger.ownerDocument.activeElement) clearOfBars(field, trigger);
       settling = false;
     };
+    const isOpen = () => trigger.getAttribute('aria-expanded') === 'true';
     const closeOutOfSight = () => {
-      if (trigger.getAttribute('aria-expanded') !== 'true') return;
-      if (listInSight(field) && choiceInSight(field)) return;
+      if (!isOpen() || (listInSight(field) && choiceInSight(field) && !wordsSpill(field))) return;
       // Cloudscape closes the list as its field takes the focus.
       trigger.focus({ preventScroll: true });
-      settling = true;
+      settling = !leavePage;
+    };
+    // While the first choices are read the list is short and can be in sight in a window that has no room for what ends
+    // the read, so it is looked at again then. A page the developer has scrolled meanwhile is not moved, and a list
+    // scrolled away with its field stays open, unless its words stand over the page.
+    let readFrame = 0;
+    const look = () => {
+      const resized = resizedRead.current;
+      if (resized === null || !isOpen() || !field.contains(field.ownerDocument.activeElement)) return;
+      if (resized.scrolled && !isClearOfBars(trigger) && !wordsSpill(field)) return;
+      leavePage = resized.scrolled;
+      closeOutOfSight();
+      readFrame = requestAnimationFrame(() => {
+        leavePage = false;
+        settle();
+      });
+    };
+    lookAfterRead.current = () => {
+      cancelAnimationFrame(readFrame);
+      readFrame = requestAnimationFrame(() => {
+        const resized = resizedRead.current;
+        look();
+        // Cloudscape slides the list into its place, so it can still be on its way there.
+        void listAtRest(field).then(() => {
+          if (signal.aborted || resizedRead.current !== resized) return;
+          look();
+          resizedRead.current = null;
+        });
+      });
     };
     const handleResize = () => {
+      if (isOpen()) noteResize();
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         closeOutOfSight();
@@ -395,6 +451,7 @@ export function useChoiceField<T>(
       observer.disconnect();
       listeners.abort();
       cancelAnimationFrame(frame);
+      cancelAnimationFrame(readFrame);
       releasePageEnd(field);
     };
   }, []);
@@ -442,6 +499,10 @@ export function useChoiceField<T>(
     clearOfBars(field, target);
     awaited.pageAt = window.scrollY;
   }, [choices.loading, failed, items.length]);
+  // After the page was moved for what has the focus, above.
+  useEffect(() => {
+    if (!choices.loading && resizedRead.current !== null) lookAfterRead.current?.();
+  }, [choices.loading]);
 
   const suppliedOptions = [...(fixedOption === undefined ? [] : [fixedOption]), ...items.map(source.optionOf)];
   // The local filter sees the original label so it can find a pasted name without displaying it twice.
