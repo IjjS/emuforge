@@ -20,7 +20,7 @@ import { AthenaVisit } from '../shared/athena-visit';
 import { useAthenaPage, type QueryDraft } from '../shared/visit';
 import { QueryExecutionPage } from './detail';
 import { QueryExecutionsPage } from './list';
-import { queryExecutionDraft } from './requests';
+import { queryExecutionDraft, type ResultMode } from './requests';
 import type * as Reread from './reread';
 
 interface Wait {
@@ -224,11 +224,9 @@ describe('the history of a work group', () => {
     const preferences = present(createWrapper().findCollectionPreferences(), 'the preferences');
     await act(async () => preferences.findTriggerButton().click());
     const modal = present(preferences.findModal(), 'the dialog');
-    await act(async () =>
-      present(modal.findPageSizePreference()?.findOptions()[3] ?? null, '50')
-        .findNativeInput()
-        .click(),
-    );
+    const sizes = present(modal.findPageSizePreference(), 'the page sizes').findOptions();
+    const fifty = sizes.map((size) => size.findNativeInput()).find((input) => input.getElement().value === '50');
+    await act(async () => present(fifty, 'the page size 50').click());
     await act(async () => present(modal.findConfirmButton(), 'Confirm').click());
     await shows('e1');
     expect(athena.asks(LIST).at(-1)).toEqual({ WorkGroup: 'a', MaxResults: 50 });
@@ -1010,9 +1008,10 @@ describe('the runtime statistics', () => {
 describe('the results', () => {
   const rowsOf = (...rows: Input[][]) => rows.map((Data) => ({ Data }));
   const text = (VarCharValue: string) => ({ VarCharValue });
-  const manifest = () => screen.getByRole('radio', { name: /^Manifest/ });
-  const plainRows = () => screen.getByRole('radio', { name: /^Rows/ });
-  const choose = (radio: HTMLElement) => act(async () => fireEvent.click(radio));
+  const choose = (mode: ResultMode) =>
+    act(async () =>
+      present(createWrapper().findRadioGroup()?.findInputByValue(mode), `the result type ${mode}`).click(),
+    );
   const openResults = async () => {
     await screen.findByRole('button', { name: 'Show results' });
     await press('Show results');
@@ -1095,13 +1094,13 @@ describe('the results', () => {
     await waitFor(() => expect(cells('Query results')).toEqual([['row']]));
     await press('Next page');
     await waitFor(() => expect(athena.asks(RESULTS)).toHaveLength(2));
-    await choose(manifest());
+    await choose('manifest');
     await waitFor(() => expect(cells('Query results')).toEqual([['s3://b/part 1.parquet']]));
     expect(headers('Query results')).toEqual(['Column 1']);
     expect(screen.queryByRole('link', { name: /s3:/ })).toBeNull();
     await press('Next page');
     await waitFor(() => expect(athena.asks(RESULTS)).toHaveLength(4));
-    await choose(plainRows());
+    await choose('rows');
     await waitFor(() => expect(cells('Query results')).toEqual([['row']]));
     const rows = { QueryExecutionId: 'e1', MaxResults: 50 };
     const paths = { ...rows, QueryResultType: 'DATA_MANIFEST' };
@@ -1120,7 +1119,7 @@ describe('the results', () => {
     const view = renderAthena(athena, DETAIL, pages);
     await openResults();
     await waitFor(() => expect(athena.asks(RESULTS)).toHaveLength(1));
-    await choose(manifest());
+    await choose('manifest');
     await waitFor(() => expect(athena.asks(RESULTS)).toHaveLength(2));
     await answer(0, page1('late row'));
     await says('Loading query results…');
@@ -1183,12 +1182,12 @@ describe('the results', () => {
     renderAthena(athena, DETAIL, pages);
     await openResults();
     await says('row');
-    await choose(manifest());
+    await choose('manifest');
     await says(/No manifest for this query\./);
     expect(tables()).toEqual([]);
     await press('Retry');
     await waitFor(() => expect(athena.asks(RESULTS)).toHaveLength(3));
-    await choose(plainRows());
+    await choose('rows');
     await says('row');
   });
 });
