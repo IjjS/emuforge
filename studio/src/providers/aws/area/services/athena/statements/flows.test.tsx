@@ -733,6 +733,22 @@ describe('every write', () => {
   );
 });
 
+it.each([
+  ['create', NEW_A, ['Work group', 'Statement name', 'SQL', 'Description - optional']],
+  ['edit', EDIT, ['SQL', 'Description']],
+])(
+  'the %s form gives each of its parts a place of its own, so that none touches the next',
+  async (_what, path, labels) => {
+    open(path);
+    await waitFor(() => expect(createWrapper().findAllFormFields()).toHaveLength(labels.length));
+    const identity = createWrapper().findKeyValuePairs();
+    const parts = [...(identity === null ? [] : [identity]), ...labels.map(field)];
+    expect(parts).toHaveLength(path === EDIT ? 3 : 4);
+    const places = parts.map((part) => present(part.getElement().parentElement, 'the place of a part'));
+    expect(new Set(places).size).toBe(places.length);
+  },
+);
+
 describe('cancelling a form', () => {
   it.each([
     ['the create form', NEW_A, LIST_A, 'SQL', ''],

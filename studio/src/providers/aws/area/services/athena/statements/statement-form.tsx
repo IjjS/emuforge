@@ -28,7 +28,7 @@ interface StatementFormProps {
   onSend: (input: StatementInput) => void;
   /** Where Cancel leads. */
   cancelTo: string;
-  /** The fields. `checked` says that a submission found one failing, so each may show its error. */
+  /** The fields, in a `SpaceBetween` of their own. `checked` says that a submission found one failing, so each may show its error. */
   children: (checked: boolean) => ReactNode;
 }
 
@@ -90,9 +90,7 @@ export function StatementForm({
             }
           >
             <SpaceBetween size="l">
-              <Container>
-                <SpaceBetween size="l">{children(checked)}</SpaceBetween>
-              </Container>
+              <Container>{children(checked)}</Container>
               {failure !== undefined && <WriteFailure failure={failure} action={action} />}
             </SpaceBetween>
           </Form>
