@@ -26,9 +26,11 @@ import { connectionFailure, readFailureState, useKeyMaterials } from '../../quer
 import type { KeyChanges } from '../../reconcile';
 import { useRotationRetryFocus } from '../rotation/use-rotation-retry-focus';
 import { DELETE_MATERIAL, DeleteMaterialDialog, KEY_ALONE } from './delete-material-dialog';
+import { PrimaryMaterialNote } from './import-guidance';
 import { ImportMaterialDialog } from './import-material-dialog';
 import type { MaterialPlace } from './material-change';
 import { IMPORT_MATERIAL } from './material-text';
+import { needsPrimaryMaterial } from './primary-material';
 import { importAction, type ReplicaAction } from './replica-actions';
 import { ReplicaImportDialog } from './replica-import-dialog';
 import { ReplicaTarget } from './replica-target';
@@ -284,6 +286,7 @@ export function KeyMaterial({
             })}
           />
         )}
+        {needsPrimaryMaterial(metadata) && <PrimaryMaterialNote metadata={metadata} />}
         {records ? (
           <MaterialRecords connection={connection} place={place} revision={revision} actions={actions} />
         ) : (

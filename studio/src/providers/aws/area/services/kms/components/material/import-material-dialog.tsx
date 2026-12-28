@@ -32,10 +32,11 @@ import { ChangeDialog } from '../replicas/change-dialog';
 import { checkExpiry, expiryDraftOf, NO_EXPIRY, type ExpiryDraft, type ExpiryErrors } from './expiry';
 import { ExpiryFields, type ExpiryFieldsRef } from './expiry-fields';
 import { ImportFailure } from './import-failure';
-import { ImportGuidance } from './import-guidance';
+import { ImportGuidance, ImportHold, PrimaryMaterialNote } from './import-guidance';
 import { importChange, type MaterialPlace } from './material-change';
 import { IMPORT_MATERIAL, materialDescription } from './material-text';
 import { PackageFields, type PackageFieldsRef } from './package-fields';
+import { needsPrimaryMaterial } from './primary-material';
 import { useMaterialRead } from './use-material-read';
 import { usePreparedPackage } from './use-prepared-package';
 
@@ -202,7 +203,8 @@ export function ImportMaterialDialog({
       onSubmit={handleSubmit}
     >
       <SpaceBetween size="l">
-        <ImportGuidance keyId={place.source.keyId} region={place.home} />
+        {needsPrimaryMaterial(metadata) && <PrimaryMaterialNote metadata={metadata} />}
+        <ImportGuidance keyId={place.source.keyId} region={place.home} keySpec={metadata.KeySpec} />
         {source.answer !== undefined && (
           <SpaceBetween size="l">
             {(modes.length > 1 || modeLost) && (
@@ -290,6 +292,7 @@ export function ImportMaterialDialog({
           </SpaceBetween>
         )}
         {shownFailure !== undefined && <ImportFailure failure={shownFailure} endpoint={connection.engineOrigin} />}
+        {unavailable && <ImportHold />}
       </SpaceBetween>
     </ChangeDialog>
   );

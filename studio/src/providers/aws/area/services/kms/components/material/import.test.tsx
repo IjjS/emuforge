@@ -1075,3 +1075,55 @@ describe('the reads after an accepted import', () => {
     expect(page.imports()).toHaveLength(1);
   });
 });
+
+describe('the material of a replica that waits for its import', () => {
+  const SAME = 'Use the same key material as the primary';
+  const NOTE = `${SAME} in ${EAST}, wrapped for ${WEST}. Other material is refused.`;
+
+  it.each([
+    { what: 'a symmetric replica', metadata: REPLICA },
+    { what: 'an HMAC replica', metadata: { KeySpec: 'HMAC_256', ...REPLICA } },
+    { what: 'an RSA replica', metadata: { KeySpec: 'RSA_2048', ...REPLICA } },
+  ])('is told on the page and in the dialog of $what, with the Regions returned', async ({ metadata }) => {
+    open(waiting(metadata));
+    await waitFor(() => expect(text()).toContain(NOTE));
+    await openDialog();
+    expect(dialogText()).toContain(NOTE);
+  });
+
+  it('names no Region of a primary that was not returned', async () => {
+    const configuration = { ...REPLICA.MultiRegionConfiguration, PrimaryKey: undefined };
+    open(waiting({ MultiRegion: true, MultiRegionConfiguration: configuration }));
+    await waitFor(() => expect(text()).toContain(`${SAME}, wrapped for ${WEST}. Other material is refused.`));
+  });
+
+  it.each([
+    { what: 'a key without replicas', held: waiting() },
+    { what: 'a primary', held: waiting(PRIMARY) },
+    { what: 'a replica with material', held: holding([], { KeySpec: 'HMAC_256', ...REPLICA }) },
+    { what: 'a replica whose spec takes no import', held: waiting({ KeySpec: 'ML_DSA_44', ...REPLICA }) },
+  ])('is not told of $what', async ({ held }) => {
+    open(held);
+    await waitFor(() => expect(status()).toBeDefined());
+    expect(text()).not.toContain(SAME);
+  });
+});
+
+it('says beside a 501 how long its choices stay unavailable, also when the dialog opens again', async () => {
+  const HOLD =
+    'These import choices stay unavailable, for other files too, until you leave this key page and open it again.';
+  open(waiting({ KeySpec: 'HMAC_256' }), ({ operation }) =>
+    operation === 'ImportKeyMaterial' ? refusal('NotImplemented', ECHO, 501) : undefined,
+  );
+  await openDialog();
+  expect(dialogText()).not.toContain('stay unavailable');
+  chooseFiles();
+  await submit();
+  await waitFor(() => expect(dialogText()).toContain(HOLD));
+  expect(dialogText()).toContain(NOT_IMPLEMENTED);
+  fireEvent.click(radio('Expires'));
+  expect(dialogText()).not.toContain(HOLD);
+  cancel();
+  await openDialog();
+  expect(dialogText()).toContain(HOLD);
+});
