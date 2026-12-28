@@ -6,7 +6,7 @@ import ContentLayout from '@cloudscape-design/components/content-layout';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import type { ReactNode } from 'react';
+import { useCallback, useEffect, useRef, type ReactNode } from 'react';
 
 import type { AreaConnection } from '../../../../components/emulator-line';
 import { NameText } from '../../../../components/name-text';
@@ -77,18 +77,31 @@ function SpecializedDistribution({ id, config }: { id: string; config: Distribut
   );
 }
 
+/** Reports the form once, when a read of the distribution first shows it. */
+function ShownForm({ onShown, children }: { onShown: (form: HTMLElement) => void; children: ReactNode }) {
+  const form = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (form.current !== null) onShown(form.current);
+  }, [onShown]);
+  return <div ref={form}>{children}</div>;
+}
+
 function EditConfig({
   connection,
   id,
   endpoint,
   arn,
+  onShown,
   onReload,
+  onRetry,
 }: {
   connection: AreaConnection;
   id: string;
   endpoint: string;
   arn: string | undefined;
+  onShown: (form: HTMLElement) => void;
   onReload: () => void;
+  onRetry: (refresh: () => void) => void;
 }) {
   const read = useDistributionConfig(endpoint, id);
   if (read.failure !== undefined) {
@@ -98,7 +111,7 @@ function EditConfig({
           failure={read.failure}
           connection={connection}
           resource="distribution configuration"
-          onRetry={read.refresh}
+          onRetry={() => onRetry(read.refresh)}
         />
       </EditReadState>
     );
@@ -125,12 +138,38 @@ function EditConfig({
     );
   }
 
-  return <DistributionForm connection={connection} edit={{ id, arn, config, etag, onReload }} />;
+  return (
+    <ShownForm onShown={onShown}>
+      <DistributionForm connection={connection} edit={{ id, arn, config, etag, onReload }} />
+    </ShownForm>
+  );
 }
 
 function EditDistributionView({ connection, id }: { connection: AreaConnection; id: string }) {
   const endpoint = connection.engineOrigin;
   const read = useDistribution(endpoint, id);
+  const reloading = useRef(false);
+
+  // After an explicit reload the control that asked for it is gone. Focus that went with it moves to the area's content
+  // target; focus the user has placed elsewhere since stays.
+  const handleShown = useCallback((form: HTMLElement) => {
+    if (!reloading.current) return;
+    reloading.current = false;
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    const target = form.closest<HTMLElement>('.aws-area-content');
+    // The target is still named by the loading state's `h1`, which is gone; the form's takes over its id.
+    const name = target?.getAttribute('aria-labelledby');
+    const heading = form.querySelector('h1');
+    if (name && heading !== null && document.getElementById(name) === null) heading.id = name;
+    target?.focus();
+  }, []);
+
+  // A failed reload ends there; its "Retry" is a read of its own.
+  function handleRetry(refresh: () => void) {
+    reloading.current = false;
+    refresh();
+  }
+
   if (read.failure !== undefined) {
     return (
       <EditReadState id={id}>
@@ -138,7 +177,7 @@ function EditDistributionView({ connection, id }: { connection: AreaConnection; 
           failure={read.failure}
           connection={connection}
           resource="distribution"
-          onRetry={read.refresh}
+          onRetry={() => handleRetry(read.refresh)}
         />
       </EditReadState>
     );
@@ -160,7 +199,12 @@ function EditDistributionView({ connection, id }: { connection: AreaConnection; 
       id={id}
       endpoint={endpoint}
       arn={read.value.distribution.ARN}
-      onReload={read.refresh}
+      onShown={handleShown}
+      onReload={() => {
+        reloading.current = true;
+        read.refresh();
+      }}
+      onRetry={handleRetry}
     />
   );
 }
