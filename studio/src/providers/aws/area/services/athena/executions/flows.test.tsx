@@ -454,12 +454,19 @@ describe('one execution', () => {
     expect(page()).not.toContain('FAILED');
   });
 
-  it('reads nothing at an address that names no execution', async () => {
-    const view = renderAthena(athena, `${QUERY_EXECUTIONS_PATH}/item/e1`, pages);
+  it.each([
+    ['no group', undefined],
+    ['its group', 'a'],
+    ['its group, the name kept exactly', '.. B&c'],
+  ])('reads nothing at an address that names no execution, and leads back to the list of %s', async (_, group) => {
+    const list = listPath(QUERY_EXECUTIONS_PATH, group);
+    const view = renderAthena(athena, list.replace(QUERY_EXECUTIONS_PATH, `${QUERY_EXECUTIONS_PATH}/item/e1`), pages);
     await says('This address names no query execution.');
     expect(athena.sent).toEqual([]);
-    await act(async () => fireEvent.click(screen.getByRole('link', { name: 'Query executions' })));
-    expect(view.address()).toBe(QUERY_EXECUTIONS_PATH);
+    const back = screen.getByRole('link', { name: 'Query executions' });
+    expect(back).toHaveAttribute('href', list);
+    await act(async () => fireEvent.click(back));
+    expect(view.address()).toBe(list);
   });
 });
 
