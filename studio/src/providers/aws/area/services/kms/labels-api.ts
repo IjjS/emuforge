@@ -29,6 +29,7 @@ export async function listKeyTags(
   keyId: string,
   marker: string | undefined,
   signal: AbortSignal,
+  region?: string,
 ): Promise<TokenPage<KeyTag>> {
   const answer = await sendKms(
     endpoint,
@@ -36,6 +37,7 @@ export async function listKeyTags(
     (client, abortSignal) =>
       client.send(new ListResourceTagsCommand({ KeyId: keyId, Marker: marker }), { abortSignal }),
     signal,
+    region,
   );
   const items = (answer.Tags ?? []).flatMap(({ TagKey, TagValue }) =>
     TagKey === undefined ? [] : [{ name: TagKey, value: TagValue ?? '' }],
@@ -43,36 +45,39 @@ export async function listKeyTags(
   return answer.Truncated && answer.NextMarker ? { items, next: answer.NextMarker } : { items };
 }
 
-export function createAlias(endpoint: string, alias: string, keyId: string, signal: AbortSignal) {
+export function createAlias(endpoint: string, alias: string, keyId: string, signal: AbortSignal, region?: string) {
   return sendKms(
     endpoint,
     LABEL_OPERATIONS.createAlias,
     (client, abortSignal) =>
       client.send(new CreateAliasCommand({ AliasName: alias, TargetKeyId: keyId }), { abortSignal }),
     signal,
+    region,
   );
 }
 
-export function updateAlias(endpoint: string, alias: string, targetId: string, signal: AbortSignal) {
+export function updateAlias(endpoint: string, alias: string, targetId: string, signal: AbortSignal, region?: string) {
   return sendKms(
     endpoint,
     LABEL_OPERATIONS.updateAlias,
     (client, abortSignal) =>
       client.send(new UpdateAliasCommand({ AliasName: alias, TargetKeyId: targetId }), { abortSignal }),
     signal,
+    region,
   );
 }
 
-export function deleteAlias(endpoint: string, alias: string, signal: AbortSignal) {
+export function deleteAlias(endpoint: string, alias: string, signal: AbortSignal, region?: string) {
   return sendKms(
     endpoint,
     LABEL_OPERATIONS.deleteAlias,
     (client, abortSignal) => client.send(new DeleteAliasCommand({ AliasName: alias }), { abortSignal }),
     signal,
+    region,
   );
 }
 
-export function tagKey(endpoint: string, keyId: string, tag: KeyTag, signal: AbortSignal) {
+export function tagKey(endpoint: string, keyId: string, tag: KeyTag, signal: AbortSignal, region?: string) {
   return sendKms(
     endpoint,
     LABEL_OPERATIONS.tag,
@@ -81,14 +86,16 @@ export function tagKey(endpoint: string, keyId: string, tag: KeyTag, signal: Abo
         abortSignal,
       }),
     signal,
+    region,
   );
 }
 
-export function untagKey(endpoint: string, keyId: string, name: string, signal: AbortSignal) {
+export function untagKey(endpoint: string, keyId: string, name: string, signal: AbortSignal, region?: string) {
   return sendKms(
     endpoint,
     LABEL_OPERATIONS.untag,
     (client, abortSignal) => client.send(new UntagResourceCommand({ KeyId: keyId, TagKeys: [name] }), { abortSignal }),
     signal,
+    region,
   );
 }
