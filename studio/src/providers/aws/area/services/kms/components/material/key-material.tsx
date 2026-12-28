@@ -27,20 +27,22 @@ import type { MaterialPlace } from './material-change';
 
 const TITLE = 'Key material';
 
-/** A returned word with its date below, each only when it was returned. */
-function WordAndDate({ word, date }: { word: string | undefined; date: Date | undefined }) {
-  if (word === undefined && date === undefined) return <>–</>;
+/** A returned word with a second one below, each only when it was returned. */
+function WordAndBelow({ word, below }: { word: string | undefined; below: string | undefined }) {
+  if (word === undefined && below === undefined) return <>–</>;
   return (
     <>
       <ValueText kind="fixed" value={word} />
-      {date !== undefined && (
+      {below !== undefined && (
         <Box variant="small" display="block">
-          <ValueText kind="fixed" value={creationDateText(date)} />
+          <ValueText kind="fixed" value={below} />
         </Box>
       )}
     </>
   );
 }
+
+const dateText = (date: Date | undefined) => (date === undefined ? undefined : creationDateText(date));
 
 /** The records of a symmetric key's imported material, each row as it was returned. */
 function MaterialRecords({
@@ -114,23 +116,20 @@ function MaterialRecords({
           },
           {
             id: 'state',
-            header: 'Material state',
-            cell: ({ KeyMaterialState }) => <ValueText kind="fixed" value={KeyMaterialState} none="–" />,
-          },
-          {
-            id: 'import',
-            header: 'Import state',
-            cell: ({ ImportState }) => <ValueText kind="fixed" value={ImportState} none="–" />,
+            header: 'State',
+            cell: ({ KeyMaterialState, ImportState }) => <WordAndBelow word={KeyMaterialState} below={ImportState} />,
           },
           {
             id: 'expiration',
             header: 'Expiration',
-            cell: ({ ExpirationModel, ValidTo }) => <WordAndDate word={ExpirationModel} date={ValidTo} />,
+            cell: ({ ExpirationModel, ValidTo }) => <WordAndBelow word={ExpirationModel} below={dateText(ValidTo)} />,
           },
           {
             id: 'rotation',
             header: 'Rotation',
-            cell: ({ RotationType, RotationDate }) => <WordAndDate word={RotationType} date={RotationDate} />,
+            cell: ({ RotationType, RotationDate }) => (
+              <WordAndBelow word={RotationType} below={dateText(RotationDate)} />
+            ),
           },
         ]}
         pagination={

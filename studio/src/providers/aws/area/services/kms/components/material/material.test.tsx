@@ -215,10 +215,10 @@ const table = () =>
   content()
     .findAllTables()
     .find((each) => each.findHeaderSlot()?.getElement().textContent?.includes('Key material'));
-/** The rows of the records: ID, description, material state, import state, expiration and rotation. */
+/** The rows of the records: ID, description, material state with the import state, expiration and rotation. */
 const rows = () =>
   (table()?.findRows() ?? []).map((_, index) =>
-    [1, 2, 3, 4, 5, 6].map(
+    [1, 2, 3, 4, 5].map(
       (column) =>
         table()
           ?.findBodyCell(index + 1, column)
@@ -302,12 +302,11 @@ describe('the material records of a key', () => {
     const { records, calls } = open(held);
     await waitFor(() =>
       expect(rows()).toEqual([
-        [M1, 'First', 'NON_CURRENT', 'IMPORTED', '–', '–'],
+        [M1, 'First', 'NON_CURRENTIMPORTED', '–', '–'],
         [
           M2,
           'Second',
-          'CURRENT',
-          'IMPORTED',
+          'CURRENTIMPORTED',
           `KEY_MATERIAL_EXPIRES${creationDateText(new Date(EXPIRY * 1000))}`,
           `ON_DEMAND${creationDateText(new Date(ROTATED * 1000))}`,
         ],
@@ -315,7 +314,7 @@ describe('the material records of a key', () => {
     );
     fireEvent.click(pageButton('Next page of key material'));
     await waitFor(() =>
-      expect(rows()).toEqual([[M3, '–', 'PENDING_ROTATION', 'IMPORTED', 'KEY_MATERIAL_DOES_NOT_EXPIRE', '–']]),
+      expect(rows()).toEqual([[M3, '–', 'PENDING_ROTATIONIMPORTED', 'KEY_MATERIAL_DOES_NOT_EXPIRE', '–']]),
     );
     const asked = { KeyId: KEY, IncludeKeyMaterial: 'ALL_KEY_MATERIAL', Limit: MATERIAL_PAGE_SIZE };
     expect(records()).toEqual([
@@ -371,15 +370,15 @@ describe('the material records of a key', () => {
       metadata: {},
       materials: [row(M1, 'CURRENT'), row(M1, 'CURRENT')],
       shown: [
-        [M1, 'CURRENT', 'IMPORTED'],
-        [M1, 'CURRENT', 'IMPORTED'],
+        [M1, 'CURRENTIMPORTED'],
+        [M1, 'CURRENTIMPORTED'],
       ],
     },
     {
       what: 'a row without an ID',
       metadata: { ...EMPTY, KeyState: 'PendingImport' },
       materials: [row(undefined, 'NON_CURRENT', { ImportState: 'PENDING_IMPORT' })],
-      shown: [['–', 'NON_CURRENT', 'PENDING_IMPORT']],
+      shown: [['–', 'NON_CURRENTPENDING_IMPORT']],
     },
     {
       what: 'expired material that is still listed as current',
@@ -390,11 +389,11 @@ describe('the material records of a key', () => {
         ValidTo: 1_700_000_000,
       },
       materials: [row(M1, 'CURRENT', { ExpirationModel: 'KEY_MATERIAL_EXPIRES', ValidTo: 1_700_000_000 })],
-      shown: [[M1, 'CURRENT', 'IMPORTED']],
+      shown: [[M1, 'CURRENTIMPORTED']],
     },
   ])('shows $what as returned and the state DescribeKey gives', async ({ metadata, materials, shown }) => {
     open(world(metadata, materials));
-    await waitFor(() => expect(rows().map(([id, , state, imported]) => [id, state, imported])).toEqual(shown));
+    await waitFor(() => expect(rows().map(([id, , state]) => [id, state])).toEqual(shown));
     expect(status()).toBe('KeyState' in metadata ? metadata.KeyState : 'Enabled');
   });
 });
