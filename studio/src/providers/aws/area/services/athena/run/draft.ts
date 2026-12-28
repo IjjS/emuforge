@@ -29,9 +29,9 @@ export interface RunDraft {
   age: string;
 }
 
-export const runDraft = (sql = ''): RunDraft => ({
+export const runDraft = (sql = '', parameters: readonly string[] = []): RunDraft => ({
   sql,
-  parameters: [],
+  parameters,
   result: resultDraft(),
   reuse: undefined,
   age: '',
@@ -77,6 +77,26 @@ function reuseConfiguration({ reuse, age }: RunDraft): ResultReuseConfiguration 
   return {
     ResultReuseByAgeConfiguration: { Enabled: reuse === 'Yes', ...(age !== '' && { MaxAgeInMinutes: Number(age) }) },
   };
+}
+
+const summary = (parts: readonly (string | undefined)[]) =>
+  parts.filter((part) => part !== undefined).join(' · ') || 'Not set';
+
+/** The output settings that are set, in one line. */
+export function outputSummary({ result }: RunDraft): string {
+  const { OutputLocation, ExpectedBucketOwner, AclConfiguration } = resultConfiguration(result) ?? {};
+  return summary([
+    OutputLocation,
+    ExpectedBucketOwner && `Bucket owner ${ExpectedBucketOwner}`,
+    AclConfiguration?.S3AclOption,
+    result.mode,
+    result.key && `KMS key ${result.key}`,
+  ]);
+}
+
+/** The reuse settings that are set, in one line. */
+export function reuseSummary({ reuse, age }: RunDraft): string {
+  return summary([reuse, age === '' ? undefined : `Maximum age ${age} minutes`]);
 }
 
 interface RunPlace {

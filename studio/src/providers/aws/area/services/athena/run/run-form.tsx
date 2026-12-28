@@ -1,3 +1,4 @@
+import Alert from '@cloudscape-design/components/alert';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import Form from '@cloudscape-design/components/form';
@@ -13,25 +14,39 @@ import { optional } from '../../../components/choice-select';
 import { DiscardDialog } from '../../../components/discard-dialog';
 import { DocumentField } from '../../../components/document-field';
 import { useAnnouncer } from '../../../components/failure-states';
+import { NameText } from '../../../components/name-text';
+import { workGroupStatus } from '../groups/requests';
 import { itemPath, listPath, QUERY_EXECUTIONS_PATH } from '../paths';
 import { useAthenaWrite, useWorkGroup } from '../queries';
 import { FixedField } from '../results/controls';
 import { ResultFields } from '../results/result-fields';
 import { NOT_SET } from '../results/settings';
-import { DEFAULT_DATA_CATALOG } from '../shared/catalogs';
-import { useQueryContext, type QueryContextChoice } from '../shared/query-context';
 import { QueryContextFields } from '../shared/query-context-fields';
 import type { WorkGroupScope } from '../shared/scope';
 import { ScopeField } from '../shared/scope-field';
 import { useAthenaPage, type QueryDraft } from '../shared/visit';
-import { AGE_RULE, isRunnable, REUSE_OPTIONS, runDraft, runDraftChanged, runErrors, runInput } from './draft';
-import type { RunDraft, RunErrors } from './draft';
+import { DatabaseReference } from './database-reference';
+import {
+  AGE_RULE,
+  isRunnable,
+  outputSummary,
+  REUSE_OPTIONS,
+  reuseSummary,
+  runDraft,
+  runDraftChanged,
+  runErrors,
+  runInput,
+  type RunDraft,
+  type RunErrors,
+} from './draft';
 import { GroupOutput } from './group-output';
+import { OptionalSection } from './optional-section';
 import { ParameterRows } from './parameter-rows';
 import { ReviewDialog } from './review-dialog';
 import { RunRefusal } from './run-refusal';
-import { CHOOSE_DATABASE, SavedDatabase } from './saved-database';
+import { loadedContext, useRunContext, type RunContext } from './run-context';
 import { START_QUERY_EXECUTION, startQueryExecution, type QueryRunInput } from './start-query-execution';
+import { StatementSql } from './statement-sql';
 
 const NO_ERRORS: RunErrors = { parameters: [], result: {} };
 
@@ -39,17 +54,17 @@ const WIDE = { default: 12, m: 8 };
 const NARROW = { default: 12, m: 4 };
 
 /** Why nothing can be reviewed yet, whatever the fields hold. */
-function blockedBy(scope: WorkGroupScope, context: QueryContextChoice, isSaved: boolean): string | undefined {
+function blockedBy(scope: WorkGroupScope, context: RunContext): string | undefined {
   if (scope.state === 'resolving') return 'Wait for the work groups to load.';
   if (scope.state !== 'listed') return 'Choose a work group first.';
-  if (isSaved && !context.verified) return CHOOSE_DATABASE;
-  if (!context.settled) return 'Wait for the check of the database, or choose another.';
+  if (context.loaded?.guidance !== undefined) return context.loaded.guidance;
+  if (!context.settled) return 'Wait for the check of the catalog and database, or choose others.';
   return undefined;
 }
 
 interface RunFormProps {
   scope: WorkGroupScope;
-  /** The query handed over from a saved one. The form opens with it and sends nothing. */
+  /** The query handed over from a saved one or an execution. The form opens with it and sends nothing. */
   handed: QueryDraft | undefined;
 }
 
@@ -58,12 +73,10 @@ export function RunForm({ scope, handed }: RunFormProps) {
   const { visit } = useAthenaPage();
   const navigate = useNavigate();
   const [announcement, announce] = useAnnouncer();
-  const [initial] = useState(() => runDraft(handed?.sql));
+  const [initial] = useState(() => runDraft(handed?.sql, handed?.kind === 'execution' ? handed.parameters : undefined));
   const [draft, setDraft] = useState(initial);
-  const [start] = useState(() =>
-    handed?.kind === 'named' ? { catalog: DEFAULT_DATA_CATALOG, database: handed.database } : undefined,
-  );
-  const context = useQueryContext(start);
+  const context = useRunContext(handed);
+  const { loaded } = context;
   const group = useWorkGroup(scope.group?.Name ?? '', scope.group !== undefined);
   const write = useAthenaWrite({
     operation: START_QUERY_EXECUTION,
@@ -76,6 +89,7 @@ export function RunForm({ scope, handed }: RunFormProps) {
   const [discarding, setDiscarding] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const refusal = useRef<HTMLDivElement>(null);
+  const contextFields = useRef<HTMLDivElement>(null);
 
   const { failure } = write;
   // A refusal closes the dialog, and what was reviewed has to be reviewed again.
@@ -87,7 +101,8 @@ export function RunForm({ scope, handed }: RunFormProps) {
   const isUnavailable = failure?.kind === 'not-implemented';
   const blocked = isUnavailable
     ? `The emulator does not implement ${START_QUERY_EXECUTION}.`
-    : blockedBy(scope, context, start !== undefined);
+    : blockedBy(scope, context);
+  const isDisabled = workGroupStatus(group.value?.State ?? scope.group?.State ?? '') === 'disabled';
   const back = listPath(QUERY_EXECUTIONS_PATH, scope.group?.Name ?? scope.requested);
   const change = (part: Partial<RunDraft>) => setDraft({ ...draft, ...part });
 
@@ -121,8 +136,19 @@ export function RunForm({ scope, handed }: RunFormProps) {
     });
   }
 
+  function handleClear() {
+    // The button goes with the database, so the focus moves on to the fields.
+    contextFields.current?.querySelector('button')?.focus();
+    loaded?.clear?.();
+  }
+
   function handleCancel() {
-    const isChanged = runDraftChanged(draft, initial) || catalog !== start?.catalog || database !== start?.database;
+    const opened = loadedContext(handed);
+    const isChanged =
+      runDraftChanged(draft, initial) ||
+      catalog !== opened.catalog ||
+      // A loaded database that is only waiting for its catalog was not changed.
+      (database ?? loaded?.name) !== opened.database;
     if (isChanged) setDiscarding(true);
     else void navigate(back);
   }
@@ -154,6 +180,10 @@ export function RunForm({ scope, handed }: RunFormProps) {
                     value={draft.sql}
                     onChange={(sql) => change({ sql })}
                   />
+                  {handed?.kind === 'statement' && handed.definition && (
+                    // Another visit starts with it hidden, also where the entry is kept.
+                    <StatementSql key={visit.id} sql={handed.definition} workGroup={handed.workGroup} />
+                  )}
                   <ParameterRows
                     parameters={draft.parameters}
                     errors={errors.parameters}
@@ -164,24 +194,37 @@ export function RunForm({ scope, handed }: RunFormProps) {
               <Container header={<Header variant="h2">Context</Header>}>
                 <SpaceBetween size="l">
                   <ScopeField scope={scope} />
+                  {scope.group !== undefined && isDisabled && (
+                    <Alert type="warning">
+                      Work group <NameText name={scope.group.Name} /> is disabled. The emulator can refuse this query.
+                    </Alert>
+                  )}
                   {scope.group !== undefined && <GroupOutput group={group} />}
-                  {start !== undefined && <SavedDatabase name={start.database} verified={context.verified} />}
-                  <QueryContextFields context={context} required={start !== undefined} />
+                  {loaded !== undefined && (
+                    <DatabaseReference
+                      label={loaded.label}
+                      name={loaded.name}
+                      guidance={loaded.guidance}
+                      onClear={loaded.clear && handleClear}
+                    />
+                  )}
+                  <div ref={contextFields}>
+                    <QueryContextFields context={context} required={loaded !== undefined} />
+                  </div>
                 </SpaceBetween>
               </Container>
-              <Container
-                header={
-                  <Header
-                    variant="h2"
-                    description="Choose an output location or use a work group with result storage configured. Work group settings can override your output settings."
-                  >
-                    Output settings
-                  </Header>
-                }
+              <OptionalSection
+                title="Output settings - optional"
+                summary={outputSummary(draft)}
+                failing={Object.keys(errors.result).length > 0}
               >
                 <ResultFields draft={draft.result} errors={errors.result} onChange={(result) => change({ result })} />
-              </Container>
-              <Container header={<Header variant="h2">Result reuse</Header>}>
+              </OptionalSection>
+              <OptionalSection
+                title="Result reuse - optional"
+                summary={reuseSummary(draft)}
+                failing={errors.reuse !== undefined || errors.age !== undefined}
+              >
                 <SpaceBetween size="l">
                   <FixedField
                     label="Reuse results"
@@ -205,7 +248,7 @@ export function RunForm({ scope, handed }: RunFormProps) {
                     />
                   </FormField>
                 </SpaceBetween>
-              </Container>
+              </OptionalSection>
             </Grid>
             {failure !== undefined && (
               <div ref={refusal}>

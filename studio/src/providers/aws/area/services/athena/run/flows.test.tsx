@@ -688,6 +688,312 @@ describe('a saved query in the editor', () => {
   });
 });
 
+describe('a copy of an execution in the editor', () => {
+  const COPY = { kind: 'execution', workGroup: 'b', sql: SQL } as const;
+  const RESOLVE = 'Choose a catalog to resolve this database or clear it.';
+  const REPLACE = 'Choose a listed catalog and database or clear this database.';
+  const original = () => screen.queryByText('Original database')?.parentElement?.textContent;
+  const blockedWith = (guidance: string) => {
+    expect(original()).toBe(`Original databasesales${guidance}`);
+    expect(isBlocked()).toBe(true);
+  };
+  const run = async (context?: object) => {
+    await ready();
+    expect(athena.asks(START)).toEqual([]);
+    await confirm();
+    expect(started()).toStrictEqual([
+      { QueryString: SQL, WorkGroup: 'b', ...(context && { QueryExecutionContext: context }) },
+    ]);
+  };
+
+  it('opens with exactly what the execution returned, and runs only what was reviewed', async () => {
+    const parameters = [" 'x y'", '1', " 'x y'"];
+    await openSaved({ ...COPY, catalog: 'AwsDataCatalog', database: 'sales', parameters });
+    expect(sql()).toBe(SQL);
+    expect(flashText()).toBe('Query loaded into editor.');
+    await ready();
+    expect(choiceField('Work group').shown()).toContain('b');
+    expect(parameters.map((_, at) => input(`Parameter ${String(at + 1)}`).getInputValue())).toEqual(parameters);
+    expect(original()).toBe('Original databasesales');
+    await review();
+    await closeReview();
+    expect(athena.asks(START)).toEqual([]);
+    await type('Parameter 2', '2');
+    await confirm();
+    expect(started()).toStrictEqual([
+      {
+        QueryString: SQL,
+        WorkGroup: 'b',
+        QueryExecutionContext: { Catalog: 'AwsDataCatalog', Database: 'sales' },
+        ExecutionParameters: [" 'x y'", '2', " 'x y'"],
+      },
+    ]);
+    expect(athena.asks(START)[0]?.ClientRequestToken).toBeTruthy();
+  });
+
+  it('leaves out a context and parameters that were not returned', async () => {
+    await openSaved(COPY);
+    expect(original()).toBeUndefined();
+    expect(screen.queryByText('Parameter 1')).toBeNull();
+    await run();
+  });
+
+  it('checks a catalog that came alone, and sends it alone', async () => {
+    const answers = athena.hold(CATALOGS);
+    await openSaved({ ...COPY, catalog: 'away' });
+    expect(choiceField('Data catalog').shown()).toContain('away');
+    expect(isBlocked()).toBe(true);
+    await answers(0, Response.json({ DataCatalogsSummary: [{ CatalogName: 'x' }], NextToken: 't1' }));
+    expect(isBlocked()).toBe(true);
+    await answers(1, Response.json({ DataCatalogsSummary: [{ CatalogName: 'away' }] }));
+    await run({ Catalog: 'away' });
+    expect(athena.asks(DATABASES)).toEqual([]);
+  });
+
+  it('runs nothing in a lone catalog that is gone, until it is left out', async () => {
+    await openSaved({ ...COPY, catalog: 'gone' });
+    await waitFor(() => expect(choiceField('Data catalog').error()).toBe('Data catalog gone not found.'));
+    expect(isBlocked()).toBe(true);
+    await choiceField('Data catalog').choose('');
+    await run();
+  });
+
+  it('takes no catalog for granted for a database that came alone, and finds it on a later page', async () => {
+    await openSaved({ ...COPY, database: 'sales' });
+    await waitFor(() => expect(choiceField('Work group').shown()).toContain('b'));
+    blockedWith(RESOLVE);
+    expect(choiceField('Data catalog').shown()).toBe('Choose a data catalog');
+    expect(choiceField('Database').isLocked()).toBe(true);
+    await writeSql('SELECT 2');
+    await writeSql(SQL);
+    blockedWith(RESOLVE);
+    await press('Review query');
+    expect(dialog()).toBeNull();
+    expect(athena.asks(DATABASES)).toEqual([]);
+
+    const answers = athena.hold(DATABASES);
+    await choiceField('Data catalog').choose('AwsDataCatalog');
+    blockedWith(REPLACE);
+    await answers(0, Response.json({ DatabaseList: [{ Name: 'Sales' }], NextToken: 't1' }));
+    blockedWith(REPLACE);
+    await answers(1, Response.json({ DatabaseList: [{ Name: 'sales' }] }));
+    await waitFor(() => expect(original()).toBe('Original databasesales'));
+    expect(choiceField('Database').shown()).toContain('sales');
+    await run({ Catalog: 'AwsDataCatalog', Database: 'sales' });
+  });
+
+  it('keeps the name through a failed search, and goes on after Retry', async () => {
+    const held = present(athena.handlers[DATABASES], DATABASES);
+    athena.handlers[DATABASES] = () => refused('MetadataException', 'No metastore.');
+    await openSaved({ ...COPY, database: 'sales' });
+    await choiceField('Data catalog').choose('AwsDataCatalog');
+    await says(/No metastore\./);
+    blockedWith(REPLACE);
+    athena.handlers[DATABASES] = held;
+    await press('Retry');
+    await run({ Catalog: 'AwsDataCatalog', Database: 'sales' });
+  });
+
+  it.each([
+    ['came alone', undefined],
+    ['came with a catalog', 'away'],
+  ])('takes a listed replacement for a database that %s and is not there', async (_what, catalog) => {
+    await openSaved({ ...COPY, catalog, database: 'sales' });
+    if (catalog === undefined) await choiceField('Data catalog').choose('away');
+    await waitFor(() => expect(athena.asks(DATABASES)).toHaveLength(1));
+    await waitFor(() => expect(document.body.textContent).not.toContain('Checking'));
+    blockedWith(REPLACE);
+    await choiceField('Database').choose('other');
+    await run({ Catalog: 'away', Database: 'other' });
+  });
+
+  it('looks for the name in every catalog that is chosen', async () => {
+    await openSaved({ ...COPY, database: 'sales' });
+    await choiceField('Data catalog').choose('away');
+    await waitFor(() => expect(choiceField('Database').error()).toBe('Choose a database for away.'));
+    blockedWith(REPLACE);
+    await choiceField('Data catalog').choose('AwsDataCatalog');
+    await run({ Catalog: 'AwsDataCatalog', Database: 'sales' });
+  });
+
+  it.each<[string, { catalog?: string }, () => Promise<unknown>, object | undefined]>([
+    ['before a catalog is chosen', {}, () => press('Clear database'), undefined],
+    [
+      'and a catalog chosen after it',
+      {},
+      async () => {
+        await press('Clear database');
+        await choiceField('Data catalog').choose('AwsDataCatalog');
+      },
+      { Catalog: 'AwsDataCatalog' },
+    ],
+    [
+      'after a catalog is chosen',
+      {},
+      async () => {
+        await choiceField('Data catalog').choose('away');
+        await press('Clear database');
+      },
+      { Catalog: 'away' },
+    ],
+    ['with its catalog', { catalog: 'AwsDataCatalog' }, () => press('Clear database'), { Catalog: 'AwsDataCatalog' }],
+  ])('goes on without the database once it is cleared %s', async (_what, given, clear, context) => {
+    await openSaved({ ...COPY, ...given, database: 'sales' });
+    await clear();
+    expect(original()).toBeUndefined();
+    await run(context);
+  });
+
+  it('moves the focus on when the database is cleared, and asks before that is discarded', async () => {
+    await openSaved({ ...COPY, database: 'sales' });
+    await press('Clear database');
+    expect(document.activeElement).toBe(choiceField('Data catalog').select.findTrigger().getElement());
+    await press('Cancel');
+    await says('Discard what you entered?');
+  });
+
+  it('leaves at once while nothing of it was changed', async () => {
+    const view = await openSaved({ ...COPY, database: 'sales', parameters: ['1'] });
+    await waitFor(() => expect(choiceField('Work group').shown()).toContain('b'));
+    await press('Cancel');
+    expect(view.address()).toBe(listPath(QUERY_EXECUTIONS_PATH, 'b'));
+  });
+});
+
+describe('the SQL of a prepared statement', () => {
+  const definition = ' DELETE FROM t\n\tWHERE id = ? ';
+  const command = 'EXECUTE "Of:Mine"';
+  const STATEMENT: QueryDraft = { kind: 'statement', workGroup: 'a', sql: command, definition };
+  const shown = () => [...document.querySelectorAll('*')].some(({ textContent }) => textContent === definition);
+
+  it('is read on request above the parameters, and is not what runs', async () => {
+    await openSaved(STATEMENT);
+    await ready();
+    expect(document.body.textContent).not.toContain('DELETE');
+    await press('Show SQL');
+    expect(shown()).toBe(true);
+    const place = button('Hide SQL').compareDocumentPosition(screen.getByText('Parameters'));
+    expect(place).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(sql()).toBe(command);
+    await press('Add parameter');
+    await type('Parameter 1', '7');
+    expect((await review()).textContent).not.toContain('DELETE');
+    await closeReview();
+    await confirm();
+    expect(started()).toStrictEqual([{ QueryString: command, WorkGroup: 'a', ExecutionParameters: ['7'] }]);
+  });
+
+  it('is hidden again on another visit, and names the group it is from', async () => {
+    await openSaved(STATEMENT);
+    await ready();
+    await press('Show SQL');
+    await press('Hide SQL');
+    expect(shown()).toBe(false);
+    await press('Show SQL');
+    await choiceField('Work group').choose('b');
+    await ready();
+    expect(sql()).toBe(command);
+    expect(shown()).toBe(false);
+    expect(document.body.textContent).toContain('Saved in work group a.');
+  });
+
+  it('is not offered where none was handed over', async () => {
+    await openSaved({ kind: 'statement', workGroup: 'a', sql: command });
+    expect(screen.queryByRole('button', { name: 'Show SQL' })).toBeNull();
+  });
+});
+
+describe('the optional settings', () => {
+  const section = (title: string) =>
+    present(
+      createWrapper()
+        .findAllExpandableSections()
+        .find((each) => each.findHeaderText()?.getElement().textContent === title),
+      title,
+    );
+  const OUTPUT = 'Output settings - optional';
+  const RESULT_REUSE = 'Result reuse - optional';
+  const isOpen = (title: string) => section(title).findExpandedContent() !== null;
+  const summary = (title: string) => section(title).findHeaderDescription()?.getElement().textContent;
+  const toggle = (title: string) => act(async () => section(title).findExpandButton().click());
+
+  it('are closed, and say in a line what is set in them', async () => {
+    await open();
+    await ready();
+    for (const title of [OUTPUT, RESULT_REUSE]) {
+      expect(isOpen(title)).toBe(false);
+      expect(summary(title)).toBe('Not set');
+      await toggle(title);
+      expect(isOpen(title)).toBe(true);
+    }
+    await choiceField('Output bucket').choose('out');
+    await type('Output prefix', 'my runs/');
+    await type('Expected bucket owner', '000000000000');
+    await choiceField('Object ownership').choose('BUCKET_OWNER_FULL_CONTROL');
+    await choiceField('Encryption mode').choose('SSE_S3');
+    await choiceField(REUSE).choose('No');
+    await type(AGE, '0');
+    await toggle(OUTPUT);
+    await toggle(RESULT_REUSE);
+    expect([isOpen(OUTPUT), isOpen(RESULT_REUSE)]).toEqual([false, false]);
+    expect(summary(OUTPUT)).toBe('s3://out/my runs/ · Bucket owner 000000000000 · BUCKET_OWNER_FULL_CONTROL · SSE_S3');
+    expect(summary(RESULT_REUSE)).toBe('No · Maximum age 0 minutes');
+  });
+
+  it.each([
+    [OUTPUT, 'Expected bucket owner', '12', '000000000000'],
+    [RESULT_REUSE, AGE, '10081', ''],
+  ])('open over an error in %s, and stay open once it is corrected', async (title, label, wrong, right) => {
+    await open();
+    await ready();
+    await writeSql('SELECT 1');
+    await toggle(title);
+    await type(label, wrong);
+    await toggle(title);
+    expect(isOpen(title)).toBe(false);
+    await press('Review query');
+    expect(dialog()).toBeNull();
+    expect(isOpen(title)).toBe(true);
+    await toggle(title);
+    expect(isOpen(title)).toBe(true);
+    expect(section(title).getElement().contains(document.activeElement)).toBe(true);
+    await type(label, right);
+    expect(fieldError(label)).toBeUndefined();
+    expect(isOpen(title)).toBe(true);
+  });
+});
+
+describe('a disabled work group', () => {
+  const WARNING = 'Work group a is disabled. The emulator can refuse this query.';
+  const warning = () => createWrapper().findAlert()?.getElement().textContent;
+
+  it('is pointed out without holding the query back', async () => {
+    athena.handlers[GROUPS] = paged('WorkGroups', [
+      [
+        { Name: 'a', State: 'DISABLED' },
+        { Name: 'b', State: 'ENABLED' },
+      ],
+    ]);
+    athena.hold(GROUP);
+    await open();
+    await ready();
+    expect(warning()).toBe(WARNING);
+    await writeSql('SELECT 1');
+    await confirm();
+    expect(started()).toEqual([{ QueryString: 'SELECT 1', WorkGroup: 'a' }]);
+  });
+
+  it('is known from its latest read', async () => {
+    let State = 'DISABLED';
+    athena.handlers[GROUP] = () => Response.json({ WorkGroup: { Name: 'a', State } });
+    await open();
+    await waitFor(() => expect(warning()).toBe(WARNING));
+    State = 'ENABLED';
+    await press('Refresh work group settings');
+    await waitFor(() => expect(warning()).toBeUndefined());
+  });
+});
+
 describe('Cancel', () => {
   it('leaves at once for the history of the group while nothing was entered', async () => {
     const view = await open();
