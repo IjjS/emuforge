@@ -264,11 +264,29 @@ async function openDialog() {
 const TYPES = ['Default import', 'New material', 'Existing material'];
 const offeredTypes = () =>
   TYPES.filter((name) => inDialog().queryByRole('radio', { name: new RegExp(`^${name}`) }) !== null);
-const radio = (name: string) => inDialog().getByRole<HTMLInputElement>('radio', { name: new RegExp(`^${name}`) });
+const OPTIONS = {
+  default: 'Default import',
+  new: 'New material',
+  existing: 'Existing material',
+  never: 'Does not expire',
+  expires: 'Expires',
+};
+type Option = keyof typeof OPTIONS;
+
+/** The option of the value `value`, which also reads as it should. */
+function radio(value: Option) {
+  const [input] = dialog()
+    .findContent()
+    .findAllRadioGroups()
+    .flatMap((group) => group.findInputByValue(value)?.getElement() ?? []);
+  if (!input) throw new Error(`Missing option ${value}`);
+  expect(input).toHaveAccessibleName(expect.stringMatching(new RegExp(`^${OPTIONS[value]}`)));
+  return input;
+}
 const settled = () => waitFor(() => expect(dialogText()).not.toContain('Reading the key again…'));
 
-async function chooseType(name: string) {
-  fireEvent.click(radio(name));
+async function chooseType(value: Exclude<Option, 'never' | 'expires'>) {
+  fireEvent.click(radio(value));
   await settled();
 }
 
@@ -388,7 +406,7 @@ describe('which keys take an import', () => {
     const { calls, imports } = open(held);
     await openDialog();
     expect(offeredTypes()).toEqual(types);
-    if (types.length > 0) expect(radio('Default import').checked).toBe(true);
+    if (types.length > 0) expect(radio('default').checked).toBe(true);
     expect(dialogText()).toContain(
       `Prepare the import token and wrapped key material outside Studio using GetParametersForImport for this key in ${WEST}. Select both binary files. Never select an unwrapped key.`,
     );
@@ -440,7 +458,7 @@ describe('what the import is of', () => {
     );
     await openDialog();
     held.materials[0] = row(M1, 'CURRENT', { KeyMaterialDescription: 'Renamed', ...expiring(VALID_TO + DAY) });
-    await chooseType('Existing material');
+    await chooseType('existing');
     expect(versions().findTrigger().getElement()).toHaveTextContent(M1);
     expect(field(DESCRIPTION)).toHaveValue('Renamed');
     expect(field(DATE)).toHaveValue('2027-01-28');
@@ -462,13 +480,13 @@ describe('what the import is of', () => {
     expect(records().length).toBeGreaterThan(before);
     act(() => versions().selectOptionByValue(M3));
     expect(field(DESCRIPTION)).toHaveValue('Third');
-    expect(radio('Does not expire').checked).toBe(true);
+    expect(radio('never').checked).toBe(true);
   });
 
   it('keeps a current version that is not listed, marks it and sends nothing for it', async () => {
     const { imports } = open(holding([row(M2, 'NON_CURRENT')], { CurrentKeyMaterialId: M1 }));
     await openDialog();
-    await chooseType('Existing material');
+    await chooseType('existing');
     chooseFiles();
     expect(versions().findTrigger().getElement()).toHaveTextContent(M1);
     expect(dialogText()).toContain("Not in the emulator's list. Choose another version.");
@@ -486,7 +504,7 @@ describe('what the import is of', () => {
   it('withdraws a chosen version that is gone when the choices open again', async () => {
     const { held, imports } = open(holding([row(M1, 'CURRENT'), row(M2, 'NON_CURRENT')]));
     await openDialog();
-    await chooseType('Existing material');
+    await chooseType('existing');
     await chooseVersion(M2);
     chooseFiles();
     await waitFor(() => expect(isUsable(submitButton())).toBe(true));
@@ -503,7 +521,7 @@ describe('what the import is of', () => {
   it('asks for another type when the key has no version to update any more', async () => {
     const { held, imports } = open(holding([row(M1, 'CURRENT')]));
     await openDialog();
-    await chooseType('Existing material');
+    await chooseType('existing');
     chooseFiles();
     held.metadata = { KeyState: 'PendingImport' };
     held.materials = [];
@@ -512,7 +530,7 @@ describe('what the import is of', () => {
       expect(dialogText()).toContain('Existing material is no longer available for this key. Choose another.'),
     );
     expect(offeredTypes()).toEqual(['Default import', 'New material']);
-    expect(TYPES.slice(0, 2).map((name) => radio(name).checked)).toEqual([false, false]);
+    expect((['default', 'new'] as const).map((value) => radio(value).checked)).toEqual([false, false]);
     expect(isUsable(submitButton())).toBe(false);
     expect(imports()).toHaveLength(0);
   });
@@ -520,23 +538,23 @@ describe('what the import is of', () => {
   it('clears what belongs to one version when the type changes, and keeps an entered expiration otherwise', async () => {
     open(holding([row(M1, 'CURRENT', { KeyMaterialDescription: 'First', ...expiring(VALID_TO) })]));
     await openDialog();
-    fireEvent.click(radio('Expires'));
+    fireEvent.click(radio('expires'));
     enter(DATE, '2027-03-04');
     enter(TIME, '05:06:07');
-    await chooseType('New material');
+    await chooseType('new');
     expect(field(DATE)).toHaveValue('2027-03-04');
     expect(field(TIME)).toHaveValue('05:06:07');
     expect(field(DESCRIPTION)).toHaveValue('');
     enter(DESCRIPTION, 'Typed for a new version');
 
-    await chooseType('Existing material');
+    await chooseType('existing');
     expect(field(DESCRIPTION)).toHaveValue('First');
     expect(field(DATE)).toHaveValue('2027-01-27');
     enter(DESCRIPTION, 'Typed for the first');
-    await chooseType('New material');
+    await chooseType('new');
     expect(field(DESCRIPTION)).toHaveValue('');
-    expect(radio('Does not expire').checked).toBe(true);
-    await chooseType('Default import');
+    expect(radio('never').checked).toBe(true);
+    await chooseType('default');
     expect(inDialog().queryByRole('textbox', { name: DESCRIPTION })).toBeNull();
   });
 
@@ -553,7 +571,7 @@ describe('what the import is of', () => {
     held.materials = [row(M1, 'CURRENT'), row(M2, 'PENDING_ROTATION')];
     chooseFiles();
     expect(inDialog().queryByRole('checkbox')).toBeNull();
-    await chooseType('New material');
+    await chooseType('new');
     const replace = () => inDialog().getByRole('checkbox', { name: `Replace pending material ${M2}` });
     expect(replace()).not.toBeChecked();
     expect(isUsable(submitButton())).toBe(false);
@@ -568,12 +586,12 @@ describe('what the import is of', () => {
   it('drops the confirmation when another version is pending', async () => {
     const { held } = open(holding([row(M1, 'CURRENT'), row(M2, 'PENDING_ROTATION')]));
     await openDialog();
-    await chooseType('New material');
+    await chooseType('new');
     fireEvent.click(inDialog().getByRole('checkbox'));
     await waitFor(() => expect(isUsable(submitButton())).toBe(true));
     held.materials = [row(M1, 'CURRENT'), row(M3, 'PENDING_ROTATION')];
-    await chooseType('Default import');
-    await chooseType('New material');
+    await chooseType('default');
+    await chooseType('new');
     expect(inDialog().getByRole('checkbox', { name: `Replace pending material ${M3}` })).not.toBeChecked();
     expect(isUsable(submitButton())).toBe(false);
   });
@@ -618,7 +636,7 @@ describe('what is checked before the request', () => {
   ])('refuses $what and keeps the files', async ({ date, time, said }) => {
     const { imports } = open(waiting());
     await openDialog();
-    fireEvent.click(radio('Expires'));
+    fireEvent.click(radio('expires'));
     enter(DATE, date);
     enter(TIME, time);
     chooseFiles();
@@ -643,10 +661,10 @@ describe('the description of a version', () => {
       .flatMap((each) => each.findError()?.getElement().textContent ?? []);
 
   it.each([
-    { what: 'a comma', type: 'New material', entered: 'One, two', said: RULE },
-    { what: 'a letter outside the set', type: 'New material', entered: 'caf\u00e9', said: RULE },
-    { what: '257 characters', type: 'New material', entered: 'a'.repeat(257), said: RULE },
-    { what: 'no text in place of the one there is', type: 'Existing material', entered: '', said: 'not removed' },
+    { what: 'a comma', type: 'new' as const, entered: 'One, two', said: RULE },
+    { what: 'a letter outside the set', type: 'new' as const, entered: 'caf\u00e9', said: RULE },
+    { what: '257 characters', type: 'new' as const, entered: 'a'.repeat(257), said: RULE },
+    { what: 'no text in place of the one there is', type: 'existing' as const, entered: '', said: 'not removed' },
   ])('is refused with $what before anything is sent', async ({ type, entered, said }) => {
     const { imports } = open(holding([row(M1, 'CURRENT', { KeyMaterialDescription: 'First', ...NEVER })]));
     await openDialog();
@@ -670,7 +688,7 @@ describe('the description of a version', () => {
   it('is not checked when the emulator gave it and it stays', async () => {
     const { imports } = open(holding([row(M1, 'CURRENT', { KeyMaterialDescription: 'One, two', ...NEVER })]));
     await openDialog();
-    await chooseType('Existing material');
+    await chooseType('existing');
     chooseFiles();
     await submit();
     await waitFor(() => expect(imports()).toHaveLength(1));
@@ -681,7 +699,7 @@ describe('the description of a version', () => {
 it('takes no day the month does not have', async () => {
   open(waiting());
   await openDialog();
-  fireEvent.click(radio('Expires'));
+  fireEvent.click(radio('expires'));
   enter(DATE, '2027-02-30');
   expect(field(DATE)).not.toHaveValue('2027-02-30');
 });
@@ -702,7 +720,7 @@ describe('the request', () => {
       what: 'a default import that expires in a second',
       held: () => waiting({ KeySpec: 'RSA_2048' }),
       prepare: () => {
-        fireEvent.click(radio('Expires'));
+        fireEvent.click(radio('expires'));
         enter(DATE, '2026-12-28');
         enter(TIME, '10:20:31');
       },
@@ -712,7 +730,7 @@ describe('the request', () => {
       what: 'a default import that expires after exactly 365 days',
       held: waiting,
       prepare: () => {
-        fireEvent.click(radio('Expires'));
+        fireEvent.click(radio('expires'));
         enter(DATE, '2027-12-28');
         enter(TIME, '10:20:30');
       },
@@ -722,9 +740,9 @@ describe('the request', () => {
       what: 'a default import after a date was entered and withdrawn',
       held: waiting,
       prepare: () => {
-        fireEvent.click(radio('Expires'));
+        fireEvent.click(radio('expires'));
         enter(DATE, '2027-01-02');
-        fireEvent.click(radio('Does not expire'));
+        fireEvent.click(radio('never'));
       },
       input: { ...asked, ...never },
     },
@@ -744,7 +762,7 @@ describe('the request', () => {
       what: 'a new version with a description',
       held: waiting,
       prepare: async () => {
-        await chooseType('New material');
+        await chooseType('new');
         enter(DESCRIPTION, 'From the vault');
       },
       input: { ...asked, ...never, ImportType: 'NEW_KEY_MATERIAL', KeyMaterialDescription: 'From the vault' },
@@ -752,20 +770,20 @@ describe('the request', () => {
     {
       what: 'a new version without one',
       held: symmetric,
-      prepare: () => chooseType('New material'),
+      prepare: () => chooseType('new'),
       input: { ...asked, ...never, ImportType: 'NEW_KEY_MATERIAL' },
     },
     {
       what: 'an update that changes nothing else',
       held: symmetric,
-      prepare: () => chooseType('Existing material'),
+      prepare: () => chooseType('existing'),
       input: { ...asked, ...never, ImportType: 'EXISTING_KEY_MATERIAL', KeyMaterialId: M1 },
     },
     {
       what: 'an update with another description',
       held: symmetric,
       prepare: async () => {
-        await chooseType('Existing material');
+        await chooseType('existing');
         enter(DESCRIPTION, 'Second: a/b_c.d-e');
       },
       input: {
@@ -888,9 +906,9 @@ describe('where the files go', () => {
       refusing && operation === 'ImportKeyMaterial' ? given() : undefined,
     );
     await openDialog();
-    await chooseType('New material');
+    await chooseType('new');
     enter(DESCRIPTION, 'Kept');
-    fireEvent.click(radio('Expires'));
+    fireEvent.click(radio('expires'));
     enter(DATE, '2027-03-04');
     enter(TIME, '05:06:07');
     chooseFiles();
@@ -900,7 +918,7 @@ describe('where the files go', () => {
     expect(page.imports()).toHaveLength(1);
     expect(chosenFiles()).toBe(0);
     expect(notice()).toBeNull();
-    expect(radio('New material').checked).toBe(true);
+    expect(radio('new').checked).toBe(true);
     expect([DESCRIPTION, DATE, TIME].map((name) => (field(name) as HTMLInputElement).value)).toEqual([
       'Kept',
       '2027-03-04',
@@ -932,10 +950,10 @@ describe('where the files go', () => {
     chooseFiles();
     expect(isUsable(submitButton())).toBe(false);
     fireEvent.click(submitButton());
-    await chooseType('New material');
+    await chooseType('new');
     expect(dialogText()).not.toContain(NOT_IMPLEMENTED);
     expect(isUsable(submitButton())).toBe(true);
-    await chooseType('Default import');
+    await chooseType('default');
     expect(isUsable(submitButton())).toBe(false);
     expect(page.imports()).toHaveLength(1);
   });
@@ -1121,7 +1139,7 @@ it('says beside a 501 how long its choices stay unavailable, also when the dialo
   await submit();
   await waitFor(() => expect(dialogText()).toContain(HOLD));
   expect(dialogText()).toContain(NOT_IMPLEMENTED);
-  fireEvent.click(radio('Expires'));
+  fireEvent.click(radio('expires'));
   expect(dialogText()).not.toContain(HOLD);
   cancel();
   await openDialog();
