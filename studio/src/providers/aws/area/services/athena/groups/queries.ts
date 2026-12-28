@@ -1,4 +1,6 @@
+import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { useAthenaListing, useAthenaRead, useAthenaWrite, WORK_GROUP_LISTS, workGroupRead } from '../queries';
+import { findScopeGroup } from '../shared/work-groups';
 import {
   DELETE_WORK_GROUP,
   deleteWorkGroup,
@@ -11,6 +13,20 @@ import {
   untagResource,
   workGroupArn,
 } from './requests';
+
+/**
+ * Whether the group is known to be gone. A refused read of it does not tell, whatever it says, so the whole list is
+ * read after one. `false` while that is not settled, and when the list cannot be read.
+ */
+export function useIsWorkGroupAbsent(name: string, failure: RequestFailure | undefined): boolean {
+  const refused = failure?.kind === 'other';
+  const listed = useAthenaRead({
+    key: [...WORK_GROUP_LISTS, 'scope', name],
+    enabled: refused,
+    read: (endpoint, signal) => findScopeGroup(endpoint, name, signal),
+  });
+  return refused && !listed.loading && !listed.reading && listed.failure === undefined && listed.value === undefined;
+}
 
 /** The group's ARN, from the account the engine signs for. */
 export function useWorkGroupArn(name: string) {

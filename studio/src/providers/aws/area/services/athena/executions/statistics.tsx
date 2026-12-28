@@ -190,9 +190,9 @@ function Statistics({ statistics }: { statistics: QueryRuntimeStatistics }) {
   );
 }
 
-export function RuntimeStatistics({ id }: { id: string }) {
+export function RuntimeStatistics({ id, pending }: { id: string; pending: boolean }) {
   const [open, setOpen] = useState(false);
-  const { value, failure, loading, reading, refresh } = useQueryRuntimeStatistics(id, open);
+  const { value, failure, loading, reading, refresh } = useQueryRuntimeStatistics(id, pending, open);
   return (
     <OnDemand
       title="Runtime statistics"

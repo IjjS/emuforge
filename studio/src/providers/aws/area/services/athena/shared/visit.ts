@@ -12,7 +12,25 @@ export type QueryDraft =
       /** The saved database, under the default catalog. The editor verifies the pair before it runs anything. */
       database: string;
     }
-  | { kind: 'statement'; workGroup: string; sql: string };
+  | {
+      kind: 'statement';
+      workGroup: string;
+      /** The `EXECUTE` command, which is what the editor edits and sends. */
+      sql: string;
+      /** The SQL the statement was saved with, to be read beside the command on request. It is never sent. */
+      definition?: string | undefined;
+    }
+  | {
+      /** A copy of a query that ran, with only what its read returned. What is absent here stays absent. */
+      kind: 'execution';
+      workGroup: string;
+      sql: string;
+      catalog?: string | undefined;
+      /** It can come without a catalog. The editor then has it resolved or cleared, and takes no catalog for granted. */
+      database?: string | undefined;
+      /** In order, repeats included. */
+      parameters?: readonly string[] | undefined;
+    };
 
 /**
  * One visit to an Athena page: one address, its query included, on one target. Another query, another target and a

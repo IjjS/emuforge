@@ -35,6 +35,10 @@ export function GroupOutput({ group }: { group: AthenaRead<WorkGroupDetail> }) {
           onClick={refresh}
         />
       </SpaceBetween>
+      <Box color="text-body-secondary">
+        Choose an output location or use a work group with result storage configured. Work group settings can override
+        your output settings.
+      </Box>
       {loading && <StatusIndicator type="loading">Loading work group settings…</StatusIndicator>}
       {failure !== undefined && <AthenaReadFailure failure={failure} things="work group settings" onRetry={refresh} />}
       {value !== undefined && (

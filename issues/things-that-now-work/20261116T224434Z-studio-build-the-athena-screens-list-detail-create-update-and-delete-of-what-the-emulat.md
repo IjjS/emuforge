@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: owner
 Issue-Key: studio|athena|service-screens
-Issue-Check-Ids:
+Issue-Check-Ids: studio.athena-run-query studio.athena-manage-work-group
 Issue-Commit: a90c718db39c8be1555ceb5aa4d341463e7341fb
 
 # Build the Athena screens: list, detail, create, update and delete of what the emulator holds
