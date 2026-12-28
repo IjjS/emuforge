@@ -354,6 +354,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -400,6 +401,26 @@ describe('the related keys of a regional key', () => {
       expect(panel()?.getElement()).toHaveTextContent(arnIn(region));
       expect(calls('DescribeKey', region).map(({ input }) => input)).toEqual([{ KeyId: KEY }]);
     }
+  });
+
+  it.each([
+    { what: 'wider than its view', scrollWidth: 700, overflows: true },
+    { what: 'as wide as its view', scrollWidth: 300, overflows: false },
+  ])('keeps whole ARNs and says when a table $what scrolls', async ({ scrollWidth, overflows }) => {
+    const widthOf = (width: number) =>
+      function (this: Element) {
+        return this.querySelector(':scope > table') ? width : 0;
+      };
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(widthOf(300));
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(widthOf(scrollWidth));
+    open(world([CAPE]));
+    await openPanel();
+    const hint = 'Scroll sideways to see all columns.';
+    expect(panel()?.findHeaderSlot()?.getElement().textContent?.includes(hint)).toBe(overflows);
+    expect(screen.getByRole('table', { name: /^Related keys/ })).toHaveAccessibleName(
+      overflows ? `Related keys. ${hint}` : 'Related keys',
+    );
+    for (const region of [WEST, CAPE]) expect(panel()?.getElement()).toHaveTextContent(arnIn(region));
   });
 
   it('links a replica to its primary and leaves the changes to it', async () => {
@@ -563,6 +584,26 @@ describe('creating a replica', () => {
     await submit(CREATE);
     await waitFor(() => expect(dialogText()).toContain('Invalid JSON.'));
     expect(calls('ReplicateKey')).toHaveLength(0);
+  });
+
+  it('says which material the replica of an EXTERNAL primary waits for', async () => {
+    const { calls } = open(world([], { [WEST]: { Origin: 'EXTERNAL' } }));
+    await openPanel();
+    await openDialog(CREATE);
+    const note = `The replica starts in PendingImport. To use it, import the same key material as the primary in ${WEST}, wrapped for `;
+    expect(dialogText()).toContain(`${note}the replica's Region.`);
+    await choose(CAPE);
+    await waitFor(() => expect(dialogText()).toContain(`${note}${CAPE}.`));
+    expect(calls('ReplicateKey')).toHaveLength(0);
+  });
+
+  it.each(['AWS_KMS', undefined])('says nothing of an import for a primary of origin %s', async (Origin) => {
+    open(world([], { [WEST]: { Origin } }));
+    await openPanel();
+    await openDialog(CREATE);
+    await choose(CAPE);
+    expect(dialogText()).not.toContain('PendingImport');
+    expect(dialogText()).not.toContain('key material');
   });
 
   it('takes no Region that a related key took after it was chosen', async () => {

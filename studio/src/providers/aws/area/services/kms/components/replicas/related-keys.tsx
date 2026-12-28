@@ -6,7 +6,7 @@ import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Table from '@cloudscape-design/components/table';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import type { AreaConnection } from '../../../../components/emulator-line';
 import { useFollow } from '../../../../components/use-follow';
@@ -23,6 +23,7 @@ import { CREATE_REPLICA, CreateReplicaDialog } from './create-replica-dialog';
 import type { KeyPlace } from './regional-change';
 
 const TITLE = 'Related keys';
+const OVERFLOW_HINT = 'Scroll sideways to see all columns.';
 
 type RelatedState = ReturnType<typeof useRelatedKeyStates>[number];
 
@@ -87,6 +88,25 @@ export function RelatedKeys({
     connectionFailure(connection, KMS_OPERATIONS.describeKey),
   );
   const primary = isPrimary(metadata);
+  const items = primary && others.length === 0 ? [] : keys;
+  const hasRows = items.length > 0;
+  const section = useRef<HTMLDivElement>(null);
+  const [overflows, setOverflows] = useState(false);
+  const showOverflow = hasRows && overflows;
+
+  useLayoutEffect(() => {
+    const table = section.current?.querySelector('table');
+    const scrollPane = table?.parentElement;
+    if (!hasRows || !table || !scrollPane) return;
+    const measure = () => setOverflows(scrollPane.scrollWidth > scrollPane.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(table);
+    observer.observe(scrollPane);
+    return () => observer.disconnect();
+  }, [hasRows]);
+
   if (keys.length === 0) return null;
 
   const primaryRegion = keys.find(({ role }) => role === 'primary')?.region;
@@ -124,68 +144,70 @@ export function RelatedKeys({
 
   return (
     <>
-      <Table<RelatedKey>
-        variant="container"
-        ariaLabels={{ tableLabel: TITLE }}
-        trackBy="arn"
-        wrapLines
-        items={primary && others.length === 0 ? [] : keys}
-        empty={
-          <Box textAlign="center" color="inherit">
-            No replicas yet.
-          </Box>
-        }
-        header={
-          <Header
-            variant="h2"
-            description="Each Region has its own key, with its own state, description, tags and policy."
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                {action(CHANGE_PRIMARY, 'promote')}
-                {action(CREATE_REPLICA, 'replicate')}
-              </SpaceBetween>
-            }
-          >
-            <span ref={heading} tabIndex={-1}>
-              {TITLE}
-            </span>
-          </Header>
-        }
-        columnDefinitions={[
-          {
-            id: 'region',
-            header: 'Region',
-            isRowHeader: true,
-            cell: ({ region, keyId }) =>
-              region === home ? (
-                <>
-                  <ValueText kind="fixed" value={region} />
-                  <Box variant="small" display="block">
-                    This key
-                  </Box>
-                </>
-              ) : (
-                <Link href={keyPath(keyId, region)} onFollow={handleFollow}>
-                  <ValueText kind="fixed" value={region} />
-                </Link>
-              ),
-          },
-          { id: 'role', header: 'Role', cell: ({ role }) => (role === 'primary' ? 'Primary' : 'Replica') },
-          {
-            id: 'status',
-            header: 'Status',
-            cell: ({ arn, region }) => {
-              const state = states[others.findIndex((other) => other.arn === arn)];
-              return state === undefined ? (
-                <KeyState state={metadata.KeyState} />
-              ) : (
-                <RelatedKeyState region={region} state={state} connection={connection} retryRegion={retryRegion} />
-              );
+      <div ref={section}>
+        <Table<RelatedKey>
+          variant="container"
+          ariaLabels={{ tableLabel: showOverflow ? `${TITLE}. ${OVERFLOW_HINT}` : TITLE }}
+          trackBy="arn"
+          wrapLines
+          items={items}
+          empty={
+            <Box textAlign="center" color="inherit">
+              No replicas yet.
+            </Box>
+          }
+          header={
+            <Header
+              variant="h2"
+              description={`Each Region has its own key, with its own state, description, tags and policy.${showOverflow ? ` ${OVERFLOW_HINT}` : ''}`}
+              actions={
+                <SpaceBetween direction="horizontal" size="xs">
+                  {action(CHANGE_PRIMARY, 'promote')}
+                  {action(CREATE_REPLICA, 'replicate')}
+                </SpaceBetween>
+              }
+            >
+              <span ref={heading} tabIndex={-1}>
+                {TITLE}
+              </span>
+            </Header>
+          }
+          columnDefinitions={[
+            {
+              id: 'region',
+              header: 'Region',
+              isRowHeader: true,
+              cell: ({ region, keyId }) =>
+                region === home ? (
+                  <>
+                    <ValueText kind="fixed" value={region} />
+                    <Box variant="small" display="block">
+                      This key
+                    </Box>
+                  </>
+                ) : (
+                  <Link href={keyPath(keyId, region)} onFollow={handleFollow}>
+                    <ValueText kind="fixed" value={region} />
+                  </Link>
+                ),
             },
-          },
-          { id: 'arn', header: 'ARN', minWidth: '24ch', cell: ({ arn }) => <ValueText kind="address" value={arn} /> },
-        ]}
-      />
+            { id: 'role', header: 'Role', cell: ({ role }) => (role === 'primary' ? 'Primary' : 'Replica') },
+            {
+              id: 'status',
+              header: 'Status',
+              cell: ({ arn, region }) => {
+                const state = states[others.findIndex((other) => other.arn === arn)];
+                return state === undefined ? (
+                  <KeyState state={metadata.KeyState} />
+                ) : (
+                  <RelatedKeyState region={region} state={state} connection={connection} retryRegion={retryRegion} />
+                );
+              },
+            },
+            { id: 'arn', header: 'ARN', minWidth: '24ch', cell: ({ arn }) => <ValueText kind="address" value={arn} /> },
+          ]}
+        />
+      </div>
       {dialog === 'replicate' && <CreateReplicaDialog {...dialogProps} />}
       {dialog === 'promote' && <ChangePrimaryDialog {...dialogProps} />}
     </>

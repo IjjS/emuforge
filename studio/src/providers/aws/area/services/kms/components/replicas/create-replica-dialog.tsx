@@ -1,3 +1,4 @@
+import Alert from '@cloudscape-design/components/alert';
 import FormField from '@cloudscape-design/components/form-field';
 import type { SelectProps } from '@cloudscape-design/components/select';
 import SpaceBetween from '@cloudscape-design/components/space-between';
@@ -5,6 +6,7 @@ import { useRef, useState } from 'react';
 
 import { ChoiceSelect } from '../../../../components/choice-select';
 import type { ChoiceSource } from '../../../../components/use-paged-choices';
+import { ValueText } from '../../../../components/value-text';
 import { listRoutingRegions, type RoutingRegion } from '../../../../lib/ec2-regions';
 import { relatedKeys, REPLICA_OPERATIONS } from '../../replica-api';
 import { regionSource } from '../../region';
@@ -16,6 +18,17 @@ import { useSourceRead } from './use-source-read';
 
 export const CREATE_REPLICA = 'Create replica';
 export const REPLICA_SETTINGS = 'The replica has its own description, tags and policy.';
+
+/** What is left to do for a replica of imported material, which KMS creates without any. */
+function ReplicaImportNote({ primary, replica }: { primary: string; replica: string | undefined }) {
+  return (
+    <Alert type="info">
+      The replica starts in <ValueText kind="fixed" value="PendingImport" />. To use it, import the same key material as
+      the primary in <ValueText kind="fixed" value={primary} />, wrapped for{' '}
+      {replica === undefined ? "the replica's Region" : <ValueText kind="fixed" value={replica} />}.
+    </Alert>
+  );
+}
 
 /** The unoccupied Regions and the initial settings of a new replica, blank on each opening. */
 export function CreateReplicaDialog({
@@ -104,6 +117,7 @@ export function CreateReplicaDialog({
             onChange={setDestination}
           />
         </FormField>
+        {metadata.Origin === 'EXTERNAL' && <ReplicaImportNote primary={place.home} replica={destination?.name} />}
         <InitialSettingsFields
           ref={settings}
           value={draft}
