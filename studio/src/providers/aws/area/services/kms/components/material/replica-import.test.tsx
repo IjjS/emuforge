@@ -601,6 +601,22 @@ describe('the import', () => {
     expect(calls('RotateKeyOnDemand')).toHaveLength(0);
   });
 
+  it.each(FLOWS)('$action says how to prepare the files and never breaks a Region', async ({ action, held }) => {
+    open(held());
+    await offers(action);
+    const whole = (part: HTMLElement) =>
+      [...part.querySelectorAll('p .aws-area-value-whole')].map((each) => each.textContent);
+    const guidance = whole(content().getElement());
+    expect(guidance).toContain(WEST);
+    await openDialog(action);
+    const inside = whole(dialog().getElement());
+    expect(inside.slice(0, guidance.length)).toEqual(guidance);
+    expect(inside).toContain('RSAES_PKCS1_V1_5');
+    expect(dialogText()).toContain(`GetParametersForImport for this key in ${WEST}.`);
+    expect(dialogText()).toContain('Wrapping algorithms that import');
+    expect(inDialog().getByRole('button', { name: 'Copy Key ID' })).toBeVisible();
+  });
+
   it('stages with a description and offers none for a default import', async () => {
     const { imports } = open(nextPending());
     await openDialog(STAGE);
@@ -817,6 +833,7 @@ describe('a refused import', () => {
     chooseFiles();
     await submit(action);
     await waitFor(() => expect(dialogText()).toContain(`${NOT_IMPLEMENTED} for these choices.`));
+    chooseFiles();
     expect(isUsable(submitButton(action))).toBe(false);
     fireEvent.click(inDialog().getByRole('radio', { name: /^Expires/ }));
     expect(isUsable(submitButton(action))).toBe(true);

@@ -1,5 +1,4 @@
 import type { KeyMetadata } from '@aws-sdk/client-kms';
-import Box from '@cloudscape-design/components/box';
 import Checkbox from '@cloudscape-design/components/checkbox';
 import FormField from '@cloudscape-design/components/form-field';
 import Input, { type InputProps } from '@cloudscape-design/components/input';
@@ -20,10 +19,11 @@ import { ChangeDialog } from '../replicas/change-dialog';
 import { checkExpiry, expiryDraftOf, NO_EXPIRY, type ExpiryDraft, type ExpiryErrors } from './expiry';
 import { ExpiryFields, type ExpiryFieldsRef } from './expiry-fields';
 import { ImportFailure } from './import-failure';
+import { ImportGuidance } from './import-guidance';
 import { replicaImportChange, type MaterialPlace } from './material-change';
 import { PackageFields, type PackageFieldsRef } from './package-fields';
-import { importGuidance, REPLICA_ACTIONS, type OfferedImport, type ReplicaAction } from './replica-actions';
-import { TargetValues } from './replica-target';
+import { REPLICA_ACTIONS, type OfferedImport, type ReplicaAction } from './replica-actions';
+import { ActionGuidance, TargetValues } from './replica-target';
 import { usePreparedPackage } from './use-prepared-package';
 import { importOf, type ReplicaMaterialRead } from './use-replica-material';
 
@@ -190,17 +190,14 @@ export function ReplicaImportDialog({
     >
       <SpaceBetween size="l">
         {offered !== undefined && (
-          <>
+          <SpaceBetween size="m">
             <TargetValues target={offered.target} current={metadata.CurrentKeyMaterialId} />
-            <Box variant="p">{importGuidance(action, offered.target, home)}</Box>
-          </>
+            <ActionGuidance action={action} target={offered.target} home={home} />
+          </SpaceBetween>
         )}
-        <Box variant="p">
-          Prepare the import token and wrapped key material outside Studio using GetParametersForImport for this key in{' '}
-          {home}. Select both binary files. Never select an unwrapped key.
-        </Box>
+        <ImportGuidance keyId={place.source.keyId} region={home} />
         {offered !== undefined && !withdrawn && (
-          <>
+          <SpaceBetween size="l">
             {action === 'stage' && (
               <FormField
                 label="Material description - optional"
@@ -239,7 +236,7 @@ export function ReplicaImportDialog({
               </Checkbox>
             )}
             <PackageFields ref={packageFields} prepared={prepared} disabled={pending} />
-          </>
+          </SpaceBetween>
         )}
         {shownFailure !== undefined && <ImportFailure failure={shownFailure} endpoint={connection.engineOrigin} />}
       </SpaceBetween>
