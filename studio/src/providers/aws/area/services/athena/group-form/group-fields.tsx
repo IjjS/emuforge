@@ -22,30 +22,36 @@ import { MonitoringFields } from '../advanced/monitoring-fields';
 import { Section } from '../groups/settings';
 import { Pairs } from '../groups/values';
 import { FixedField } from '../results/controls';
-import { ResultFields } from '../results/result-fields';
 import type { WorkGroupDetail } from '../shared/work-groups';
 import { DESCRIPTION_RULE, groupDraft, NAME_RULE, STATES, type GroupDraft, type GroupErrors } from './draft';
+import { EncryptionFields, OutputFields } from './output-fields';
 import { ContentFields, ManagedFields, QueryControlFields, TextField } from './setting-fields';
 
 const TAG_GUIDANCE = 'Use 1 to 128 characters for a key, each key once, and up to 256 for a value.';
 
 interface OptionalSectionProps {
   title: string;
-  /** The group holds settings of this section. */
-  saved: boolean;
+  /** What can be set here, readable while the section is closed. */
+  contents: string;
+  /** What the group holds of this section, on an edit. */
+  saved: readonly unknown[];
   /** A setting here differs from what the form opened with, as every one with an error does. */
   changed: boolean;
   children: ReactNode;
 }
 
-/** Settings most groups go without. The section cannot be closed over a change, so nothing is sent unseen. */
-function OptionalSection({ title, saved, changed, children }: OptionalSectionProps) {
-  const [open, setOpen] = useState(saved || changed);
+/**
+ * Settings a group can go without. It opens with what the group holds, and cannot be closed over a change, so nothing is
+ * sent unseen.
+ */
+function OptionalSection({ title, contents, saved, changed, children }: OptionalSectionProps) {
+  const [open, setOpen] = useState(changed || saved.some((setting) => setting !== undefined));
   if (changed && !open) setOpen(true);
   return (
     <ExpandableSection
       variant="container"
       headerText={title}
+      headerDescription={contents}
       headingTagOverride="h2"
       expanded={open}
       onChange={({ detail }) => setOpen(changed || detail.expanded)}
@@ -110,9 +116,16 @@ function DetailFields({ saved, draft, onChange, errors }: GroupFieldsProps) {
 export function GroupFields({ saved, draft, onChange, errors }: GroupFieldsProps) {
   const configuration = saved?.Configuration;
   const { settings, advanced } = draft;
-  const { advanced: start } = groupDraft(saved);
+  const start = groupDraft(saved);
+  const { advanced: startAdvanced, settings: startSettings } = start;
   const change = (part: Partial<GroupDraft>) => onChange({ ...draft, ...part });
   const changeAdvanced = (part: Partial<AdvancedDraft>) => change({ advanced: { ...advanced, ...part } });
+  const result = {
+    saved: configuration?.ResultConfiguration,
+    draft: draft.result,
+    errors: errors?.result ?? {},
+    onChange: (next: typeof draft.result) => change({ result: next }),
+  };
   const own = {
     saved: configuration,
     draft: settings,
@@ -133,42 +146,77 @@ export function GroupFields({ saved, draft, onChange, errors }: GroupFieldsProps
         />
       )}
       <Section title="Query results">
-        <Subsection title="Result location">
-          <ResultFields
-            saved={configuration?.ResultConfiguration}
-            draft={draft.result}
-            errors={errors?.result ?? {}}
-            onChange={(result) => change({ result })}
-          />
-        </Subsection>
-        <Subsection title="Managed storage">
-          <ManagedFields
-            saved={configuration?.ManagedQueryResultsConfiguration}
-            draft={settings.managed}
-            onChange={(managed) => change({ settings: { ...settings, managed } })}
-          />
-        </Subsection>
-      </Section>
-      <Section title="Query controls">
-        <QueryControlFields {...own} />
-      </Section>
-      <Section title="Engine and access">
-        <EngineVersionField
-          saved={configuration?.EngineVersion}
-          value={advanced.engineVersion}
-          onChange={(engineVersion) => changeAdvanced({ engineVersion })}
-        />
-        <ExecutionRoleField
-          saved={configuration?.ExecutionRole}
-          value={advanced.role}
-          onChange={(role) => changeAdvanced({ role })}
-        />
-        <ContentFields {...own} />
+        <OutputFields {...result} />
       </Section>
       <OptionalSection
+        title="Result encryption"
+        contents="Encryption mode and KMS key"
+        saved={[configuration?.ResultConfiguration?.EncryptionConfiguration]}
+        changed={!same([draft.result.mode, draft.result.key], [start.result.mode, start.result.key])}
+      >
+        <EncryptionFields {...result} />
+      </OptionalSection>
+      <OptionalSection
+        title="Managed storage"
+        contents="Managed query results and their key"
+        saved={[configuration?.ManagedQueryResultsConfiguration]}
+        changed={!same(settings.managed, startSettings.managed)}
+      >
+        <ManagedFields
+          saved={configuration?.ManagedQueryResultsConfiguration}
+          draft={settings.managed}
+          onChange={(managed) => change({ settings: { ...settings, managed } })}
+        />
+      </OptionalSection>
+      <OptionalSection
+        title="Query controls"
+        contents="Scan limit, enforcement, metrics, requester pays and minimum encryption"
+        saved={[
+          configuration?.BytesScannedCutoffPerQuery,
+          configuration?.EnforceWorkGroupConfiguration,
+          configuration?.PublishCloudWatchMetricsEnabled,
+          configuration?.RequesterPaysEnabled,
+          configuration?.EnableMinimumEncryptionConfiguration,
+        ]}
+        changed={!same([settings.cutoff, settings.switches], [startSettings.cutoff, startSettings.switches])}
+      >
+        <QueryControlFields {...own} />
+      </OptionalSection>
+      <OptionalSection
+        title="Engine and access"
+        contents="Engine version, execution role, customer content key and additional configuration"
+        saved={[
+          configuration?.EngineVersion,
+          configuration?.ExecutionRole,
+          configuration?.CustomerContentEncryptionConfiguration,
+          configuration?.AdditionalConfiguration,
+        ]}
+        changed={
+          !same(
+            [advanced.engineVersion, advanced.role, settings.contentKey, settings.additional],
+            [startAdvanced.engineVersion, startAdvanced.role, startSettings.contentKey, startSettings.additional],
+          )
+        }
+      >
+        <SpaceBetween size="l">
+          <EngineVersionField
+            saved={configuration?.EngineVersion}
+            value={advanced.engineVersion}
+            onChange={(engineVersion) => changeAdvanced({ engineVersion })}
+          />
+          <ExecutionRoleField
+            saved={configuration?.ExecutionRole}
+            value={advanced.role}
+            onChange={(role) => changeAdvanced({ role })}
+          />
+          <ContentFields {...own} />
+        </SpaceBetween>
+      </OptionalSection>
+      <OptionalSection
         title="Engine configuration"
-        saved={configuration?.EngineConfiguration !== undefined}
-        changed={!same(advanced.engine, start.engine)}
+        contents="DPU sizes, Spark properties and classifications"
+        saved={[configuration?.EngineConfiguration]}
+        changed={!same(advanced.engine, startAdvanced.engine)}
       >
         <EngineFields
           saved={configuration?.EngineConfiguration}
@@ -179,8 +227,9 @@ export function GroupFields({ saved, draft, onChange, errors }: GroupFieldsProps
       </OptionalSection>
       <OptionalSection
         title="Monitoring"
-        saved={configuration?.MonitoringConfiguration !== undefined}
-        changed={!same(advanced.monitoring, start.monitoring)}
+        contents="Logs to CloudWatch Logs, managed storage and S3"
+        saved={[configuration?.MonitoringConfiguration]}
+        changed={!same(advanced.monitoring, startAdvanced.monitoring)}
       >
         <MonitoringFields
           saved={configuration?.MonitoringConfiguration}
@@ -191,11 +240,9 @@ export function GroupFields({ saved, draft, onChange, errors }: GroupFieldsProps
       </OptionalSection>
       <OptionalSection
         title="Identity and access grants"
-        saved={
-          configuration?.IdentityCenterConfiguration !== undefined ||
-          configuration?.QueryResultsS3AccessGrantsConfiguration !== undefined
-        }
-        changed={!same([advanced.identity, advanced.grants], [start.identity, start.grants])}
+        contents="Identity Center and S3 access grants"
+        saved={[configuration?.IdentityCenterConfiguration, configuration?.QueryResultsS3AccessGrantsConfiguration]}
+        changed={!same([advanced.identity, advanced.grants], [startAdvanced.identity, startAdvanced.grants])}
       >
         <SpaceBetween size="l">
           {saved === undefined ? (
