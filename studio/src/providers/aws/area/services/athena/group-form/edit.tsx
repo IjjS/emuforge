@@ -105,7 +105,8 @@ function EditWorkGroup({ name }: { name: string }) {
   if (editing === undefined && value !== undefined && value !== left) {
     setEditing({ saved: value, draft: groupDraft(value) });
   }
-  useLoadedPageTitle(editing && `${EDIT_WORK_GROUP_TITLE} ${nameIdentity(name)}`);
+  const title = `${EDIT_WORK_GROUP_TITLE} ${nameIdentity(name)}`;
+  useLoadedPageTitle(editing && title);
   const changed = editing !== undefined && isChanged(editing.draft, editing.saved);
 
   function reopen() {
@@ -132,7 +133,7 @@ function EditWorkGroup({ name }: { name: string }) {
           />
         }
       >
-        {EDIT_WORK_GROUP_TITLE}
+        {title}
       </Header>
       {editing === undefined ? (
         <PendingGroup failure={failure} refresh={read.refresh} />

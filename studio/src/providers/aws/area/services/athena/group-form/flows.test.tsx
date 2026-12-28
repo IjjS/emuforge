@@ -167,13 +167,19 @@ async function openEdit(configuration?: WorkGroupConfiguration, more?: Input) {
 const create = () => press('Create work group');
 const save = () => press('Save changes');
 
+// A request leaves some time after its submission, once it is signed. Wait for what it leads to before reading it.
+const flashed = (text: string) => waitFor(() => expect(flashText()).toBe(text));
+const created = (name: string) => flashed(`Work group ${name} created.`);
+const updated = () => flashed('Work group reports updated.');
+const asked = (operation: string, times: number) => waitFor(() => expect(athena.asks(operation)).toHaveLength(times));
+
 describe('a new work group', () => {
   it.each(['.', '..', 'a'])('is sent by its name alone: %s', async (name) => {
     const view = await openCreate();
     await type(name, 'Name');
     await create();
+    await created(name);
     expect(athena.asks(CREATE)).toStrictEqual([{ Name: name }]);
-    await waitFor(() => expect(flashText()).toBe(`Work group ${name} created.`));
     expect(view.address()).toBe(itemPath(WORK_GROUPS_PATH, name));
   });
 
@@ -190,6 +196,7 @@ describe('a new work group', () => {
       await type(value, 'Value - optional', at);
     }
     await create();
+    await created('daily');
     expect(athena.asks(CREATE)).toStrictEqual([
       {
         Name: 'daily',
@@ -224,6 +231,7 @@ describe('a new work group', () => {
     await choose('Customer content key', keyArn('one'));
     await type(' {"a": 1}', 'Additional configuration');
     await create();
+    await created('daily');
     expect(athena.asks(CREATE)).toStrictEqual([
       {
         Name: 'daily',
@@ -266,10 +274,11 @@ describe('a new work group', () => {
     await choose('Identity Center instance', INSTANCE);
     await choose('Use S3 access grants', 'No');
     await create();
-    expect(athena.asks(CREATE)).toEqual([]);
     expect(errorOf('Authentication type')).toBe('Choose an authentication type.');
+    expect(athena.asks(CREATE)).toEqual([]);
     await choose('Authentication type', 'DIRECTORY_IDENTITY');
     await create();
+    await created('daily');
     expect(athena.asks(CREATE)).toStrictEqual([
       {
         Name: 'daily',
@@ -333,6 +342,7 @@ describe('a new work group', () => {
     await type('x'.repeat(128), 'Additional configuration');
     await press('Remove tag 1');
     await create();
+    await created('a');
     expect(athena.asks(CREATE)).toHaveLength(1);
   });
 });
@@ -381,6 +391,16 @@ const FULL: WorkGroupConfiguration = {
   },
 };
 
+const OPTIONAL = [
+  'Result encryption',
+  'Managed storage',
+  'Query controls',
+  'Engine and access',
+  'Engine configuration',
+  'Monitoring',
+  'Identity and access grants',
+];
+
 type Edit = [what: string, change: () => Promise<unknown>, changes: Input];
 
 const updates = (ConfigurationUpdates: Input): Input => ({ ConfigurationUpdates });
@@ -393,6 +413,7 @@ describe('an edit of a work group', () => {
     athena.handlers[GET] = () => groupOf(FULL, { Name: name });
     renderAthena(athena, editPath(WORK_GROUPS_PATH, name), pages);
     await screen.findByRole('button', { name: 'Save changes' });
+    screen.getByRole('heading', { level: 1, name: `Edit work group ${name}` });
     expect(athena.asks(GET)).toEqual([{ WorkGroup: name }]);
     const facts = createWrapper()
       .findAllKeyValuePairs()
@@ -505,6 +526,7 @@ describe('an edit of a work group', () => {
     await openEdit(FULL);
     await change();
     await save();
+    await updated();
     expect(athena.asks(UPDATE)).toStrictEqual([{ WorkGroup: 'reports', ...changes }]);
   });
 
@@ -515,6 +537,7 @@ describe('an edit of a work group', () => {
     await choose('Managed query results', 'Yes');
     await choose('Managed storage key', keyArn('one'));
     await save();
+    await updated();
     expect(athena.asks(UPDATE)).toStrictEqual([
       {
         WorkGroup: 'reports',
@@ -550,7 +573,7 @@ describe('an edit of a work group', () => {
     ]);
     const boxes = screen.getAllByRole('checkbox', { name: /^Remove / });
     expect(boxes).toHaveLength(2);
-    within(region('Result location')).getByRole('checkbox', { name: /^Remove expected bucket owner/ });
+    screen.getByRole('checkbox', { name: /^Remove expected bucket owner/ });
     screen.getByRole('checkbox', { name: /^Remove scan limit/ });
 
     await type('', 'Additional configuration');
@@ -585,6 +608,30 @@ describe('an edit of a work group', () => {
     await type('c', 'Description - optional');
     await type('a\nb', 'Description - optional');
     expect(isOff('Save changes')).toBe(true);
+  });
+
+  it('opens the sections that hold a setting, and no other', async () => {
+    const open = () => OPTIONAL.filter((title) => button(title).getAttribute('aria-expanded') === 'true');
+    const view = await openCreate();
+    expect(open()).toEqual([]);
+    // A field in trouble is never behind a closed section.
+    await type('1', 'Scan limit per query');
+    await create();
+    expect(errorOf('Scan limit per query')).toBe('Enter whole bytes, at least 10,000,000.');
+    expect(open()).toEqual(['Query controls']);
+
+    const edit = async (configuration: WorkGroupConfiguration) => {
+      await view.go(LIST);
+      athena.handlers[GET] = () => groupOf(configuration);
+      await view.go(EDIT);
+      await screen.findByRole('button', { name: 'Save changes' });
+    };
+    await edit({ ResultConfiguration: { OutputLocation: 's3://out/' } });
+    expect(open()).toEqual([]);
+    await edit({ RequesterPaysEnabled: false, AdditionalConfiguration: 'one' });
+    expect(open()).toEqual(['Query controls', 'Engine and access']);
+    await edit(FULL);
+    expect(open()).toEqual(OPTIONAL);
   });
 
   it('keeps a changed section open', async () => {
@@ -705,11 +752,12 @@ describe('a pending write', () => {
     const form = present(document.querySelector('form'), 'the form');
     await create();
     await act(async () => fireEvent.submit(form));
-    expect(athena.asks(CREATE)).toHaveLength(1);
+    await asked(CREATE, 1);
     expect(isOff('Cancel')).toBe(true);
     expect(flashText()).toBe('');
     await view.go(LIST);
     await answer(0, Response.json({}));
+    expect(athena.asks(CREATE)).toHaveLength(1);
     expect(view.address()).toBe(LIST);
     expect(flashText()).toBe('');
   });
@@ -719,6 +767,7 @@ describe('a pending write', () => {
     const view = await openEdit({});
     await type('new', 'Description - optional');
     await save();
+    await asked(UPDATE, 1);
     await view.go(LIST);
     await view.go(EDIT);
     await screen.findByRole('button', { name: 'Save changes' });
@@ -827,6 +876,7 @@ describe('the read of an edit', () => {
     await view.go(editPath(WORK_GROUPS_PATH, 'other'));
     await screen.findByText('Loading work group…');
     expect(body()).not.toMatch(/Daily|mine/);
+    await asked(GET, 2);
     await view.switchTarget('second');
     await answer(0, groupOf({}, { Name: 'other', Description: 'late' }));
     await screen.findByText('Loading work group…');
