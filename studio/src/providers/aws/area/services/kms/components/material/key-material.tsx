@@ -5,14 +5,15 @@ import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import Table from '@cloudscape-design/components/table';
-import { useState, type ReactNode } from 'react';
+import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import Table, { type TableProps } from '@cloudscape-design/components/table';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import type { AreaConnection } from '../../../../components/emulator-line';
 import { ReadFailure } from '../../../../components/failure-states';
 import { creationDateText } from '../../../../components/format-date';
 import { ValueText } from '../../../../components/value-text';
-import { importRefusal, takesPrimaryMaterial } from '../../import-api';
+import { IMPORT_NOT_IMPLEMENTED, importRefusal, importsKeySpec, takesPrimaryMaterial } from '../../import-api';
 import {
   hasMaterialRecords,
   holdsImportedMaterial,
@@ -34,6 +35,8 @@ import { ReplicaTarget } from './replica-target';
 import type { ReplicaMaterialRead } from './use-replica-material';
 
 const TITLE = 'Key material';
+const COMPACT_TABLE_WIDTH = 480;
+const OVERFLOW_HINT = 'Scroll sideways to see all columns.';
 
 /** A returned word with a second one below, each only when it was returned. */
 function WordAndBelow({ word, below }: { word: string | undefined; below: string | undefined }) {
@@ -52,6 +55,15 @@ function WordAndBelow({ word, below }: { word: string | undefined; below: string
 
 const dateText = (date: Date | undefined) => (date === undefined ? undefined : creationDateText(date));
 
+const materialState = ({ KeyMaterialState, ImportState }: MaterialRecord) => (
+  <WordAndBelow word={KeyMaterialState} below={ImportState} />
+);
+const STATE_COLUMN: TableProps.ColumnDefinition<MaterialRecord> = {
+  id: 'state',
+  header: 'State',
+  cell: materialState,
+};
+
 /** The records of a symmetric key's imported material, each row as it was returned. */
 function MaterialRecords({
   connection,
@@ -65,6 +77,9 @@ function MaterialRecords({
   actions: ReactNode;
 }) {
   const { keyId, region } = place.source;
+  const section = useRef<HTMLDivElement>(null);
+  const [compact, setCompact] = useState(false);
+  const [overflows, setOverflows] = useState(false);
   const [retried, setRetried] = useState(false);
   const { heading, retryRegion } = useRotationRetryFocus();
   const offline = connectionFailure(connection, MATERIAL_OPERATIONS.list);
@@ -73,21 +88,45 @@ function MaterialRecords({
   const recovery =
     failure === undefined ? undefined : readFailureState(failure, connection, `key material (${failure.operation})`);
 
+  const hasRows = failure === undefined && (records.items?.length ?? 0) > 0;
+  const showOverflow = hasRows && overflows;
+
+  useLayoutEffect(() => {
+    const table = section.current?.querySelector('table');
+    const scrollPane = table?.parentElement;
+    if (!table || !scrollPane) return;
+    const measure = () => {
+      const width = scrollPane.clientWidth;
+      setCompact(width > 0 && width <= COMPACT_TABLE_WIDTH);
+      setOverflows(scrollPane.scrollWidth > width);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(table);
+    observer.observe(scrollPane);
+    return () => observer.disconnect();
+  }, [compact, hasRows]);
+
   return (
-    <>
+    <div ref={section}>
       <div className="aws-area-announcer" role="status" aria-label="Key material read status" aria-atomic="true">
         {recovery === undefined ? '' : `${recovery.firstText}.`}
       </div>
       {/* Records can repeat an ID or have none, so no value of a row tells it apart. */}
       <Table<MaterialRecord>
         variant="container"
-        ariaLabels={{ tableLabel: TITLE }}
+        ariaLabels={{ tableLabel: showOverflow ? `${TITLE}. ${OVERFLOW_HINT}` : TITLE }}
         wrapLines
         items={failure === undefined ? (records.items ?? []) : []}
         loading={failure === undefined && records.loading}
         loadingText="Loading key material…"
         header={
-          <Header variant="h2" description="Material records and key status are reported separately." actions={actions}>
+          <Header
+            variant="h2"
+            description={`Material records and key status are reported separately.${showOverflow ? ` ${OVERFLOW_HINT}` : ''}`}
+            actions={actions}
+          >
             <span ref={heading} tabIndex={-1}>
               {TITLE}
             </span>
@@ -113,20 +152,22 @@ function MaterialRecords({
         columnDefinitions={[
           {
             id: 'id',
-            header: 'Material ID',
+            header: compact ? 'Material ID and state' : 'Material ID',
             minWidth: '24ch',
-            cell: ({ KeyMaterialId }) => <ValueText kind="name" value={KeyMaterialId} none="–" />,
+            cell: (record) => (
+              <>
+                <ValueText kind="name" value={record.KeyMaterialId} none="–" />
+                {compact && <div>{materialState(record)}</div>}
+              </>
+            ),
           },
           {
             id: 'description',
             header: 'Description',
             cell: ({ KeyMaterialDescription }) => <ValueText kind="text" value={KeyMaterialDescription} none="–" />,
           },
-          {
-            id: 'state',
-            header: 'State',
-            cell: ({ KeyMaterialState, ImportState }) => <WordAndBelow word={KeyMaterialState} below={ImportState} />,
-          },
+          // A narrow table has the state with the ID, where it shows without scrolling.
+          ...(compact ? [] : [STATE_COLUMN]),
           {
             id: 'expiration',
             header: 'Expiration',
@@ -156,7 +197,7 @@ function MaterialRecords({
           )
         }
       />
-    </>
+    </div>
   );
 }
 
@@ -253,8 +294,17 @@ export function KeyMaterial({
               </Header>
             }
           >
-            KMS keeps no material records for this key spec. The key status and key configuration show what it returns
-            of the imported material.
+            {importsKeySpec(metadata) ? (
+              'KMS keeps no material records for this key spec. The key status and key configuration show what it returns of the imported material.'
+            ) : (
+              <>
+                <StatusIndicator type="info">{IMPORT_NOT_IMPLEMENTED}.</StatusIndicator>
+                <Box variant="p">
+                  The emulator imports no material for the key spec <ValueText kind="fixed" value={metadata.KeySpec} />,
+                  so this key cannot get any.
+                </Box>
+              </>
+            )}
           </Container>
         )}
       </SpaceBetween>
