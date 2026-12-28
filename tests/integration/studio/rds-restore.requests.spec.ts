@@ -1,17 +1,7 @@
 import { test, expect, ownEmulatorStudio, type StudioCode } from './support/request-check';
 import { makeKey } from './support/form-choices';
 import { directKms } from './support/aws-clients-general';
-import {
-  Recovery,
-  children,
-  load,
-  need,
-  pairs,
-  refused,
-  value,
-  texts,
-  type snapshot,
-} from './services/rds/recovery';
+import { Recovery, children, load, need, pairs, refused, value, texts, type snapshot } from './services/rds/recovery';
 import { db, makeSubnet, makeGroup, makeOption } from './services/rds/groups';
 import { RdsNetwork, ZONE_B } from './services/rds/choices';
 import { rdsPrefix, restingInstance, instanceDirect, rds } from './services/rds/rds';
@@ -43,7 +33,16 @@ async function restore(g: Recovery, studio: StudioCode, source: Snapshot, settin
   expect(value(row, 'Engine')).toBe(source.engine);
   expect(id).not.toBe(source.sourceId);
   const tags = await g.tags(need(value(row, 'DBInstanceArn')));
-  expect(tags).toEqual(settings.tags ?? (await g.tags(need(source.arn))));
+  // An automated snapshot's own tag list can be empty even when its restored database inherits tags.
+  // Compare each minimal restore with a direct restore of that very snapshot, with the same omissions.
+  if (Object.keys(settings).length === 0) {
+    const control = id + '-control';
+    await g.call('RestoreDBInstanceFromDBSnapshot', { DBInstanceIdentifier: control, DBSnapshotIdentifier: source.id });
+    expect(await restingInstance(g.ctx, g.port, control)).not.toBeNull();
+    expect(tags).toEqual(await g.tags(need(value(await g.database(control), 'DBInstanceArn'))));
+  } else {
+    expect(tags).toEqual(settings.tags ?? (await g.tags(need(source.arn))));
+  }
   for (const key of Object.keys(flags) as (keyof typeof flags)[]) {
     if (settings[key] !== undefined) expect(value(row, flags[key])).toBe(String(settings[key]));
   }

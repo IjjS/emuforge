@@ -4,7 +4,7 @@ import { makeKey } from './support/form-choices';
 import { Recovery, children, date, load, need, pages, texts, value, type PageMode } from './services/rds/recovery';
 import { makeOption, placement } from './services/rds/groups';
 import { RdsNetwork, defaultVpcId } from './services/rds/choices';
-import { rdsPrefix, parseXml, type Xml } from './services/rds/rds';
+import { rds, rdsPrefix, parseXml, type Xml } from './services/rds/rds';
 import { first } from './services/rds/rds-requests';
 
 async function versions(g: Recovery) {
@@ -133,6 +133,22 @@ test('studio.rds-request-db-restore-options', async ({ ctx, studio }) => {
   await makeOption(g, g.prefix + '-mysql', 'mysql', '8.0');
   for (const { engine, metadata } of await versions(g)) {
     const major = need(metadata.major);
+    // The member engine may have no option group catalogue. Check that refusal against the same direct filters.
+    if (engine === 'aurora-postgresql') {
+      const direct = await rds(ctx, g.port, 'DescribeOptionGroups', {
+        EngineName: engine,
+        MajorEngineVersion: major,
+        MaxRecords: '20',
+      });
+      if (direct.status !== 200) {
+        expect(direct.status).toBeGreaterThanOrEqual(400);
+        expect(direct.status).toBeLessThan(500);
+        await expect(api.listRestoreOptionGroups(e, engine, major, undefined, s)).rejects.toMatchObject({
+          failure: { code: need(direct.code) },
+        });
+        continue;
+      }
+    }
     const rows = await pages(
       g,
       'all',

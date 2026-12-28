@@ -32,7 +32,13 @@ export function need<T>(v: T | undefined | null): T {
 }
 export const children = (node: Xml, name: string) => xmlField(node, name)?.children ?? [];
 export const texts = (node: Xml, name: string) => children(node, name).map((x) => x.text);
-export const date = (v: string | undefined) => (v ? new Date(v) : undefined);
+// SDK timestamps round sub-millisecond precision. Parsing the entire string as a Date truncates it.
+export function date(raw: string | undefined) {
+  if (!raw) return undefined;
+  const fraction = /\.\d+(?=Z|[+-])/.exec(raw)?.[0];
+  if (!fraction) return new Date(raw);
+  return new Date(Date.parse(raw.replace(fraction, '')) + Math.round(Number(fraction) * 1000));
+}
 export const pairs = [
   { key: 'project', value: 'red' },
   { key: 'owner', value: '' },
