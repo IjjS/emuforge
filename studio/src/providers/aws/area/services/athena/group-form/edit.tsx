@@ -27,6 +27,16 @@ import { useUpdateWorkGroup } from './queries';
 import { EDIT_WORK_GROUP_TITLE } from './titles';
 import { WriteForm } from './write-form';
 
+/** The way back to the list, from an address whose group cannot be edited. */
+function WorkGroupsLink() {
+  const follow = useFollow();
+  return (
+    <Link href={listPath(WORK_GROUPS_PATH)} onFollow={follow}>
+      {WORK_GROUPS_TITLE}
+    </Link>
+  );
+}
+
 /** The group's place while there is nothing of it to edit. */
 function PendingGroup({ failure, refresh }: Pick<AthenaRead<WorkGroupDetail>, 'failure' | 'refresh'>) {
   return (
@@ -36,7 +46,10 @@ function PendingGroup({ failure, refresh }: Pick<AthenaRead<WorkGroupDetail>, 'f
           <StatusIndicator type="loading">Loading work group…</StatusIndicator>
         </Box>
       ) : (
-        <AthenaReadFailure failure={failure} things="work group" onRetry={refresh} />
+        <SpaceBetween size="s" alignItems="center">
+          <AthenaReadFailure failure={failure} things="work group" onRetry={refresh} />
+          <WorkGroupsLink />
+        </SpaceBetween>
       )}
     </Container>
   );
@@ -157,16 +170,13 @@ function EditWorkGroup({ name }: { name: string }) {
 }
 
 function UnnamedWorkGroup() {
-  const follow = useFollow();
   return (
     <SpaceBetween size="l">
       <Header variant="h1">{EDIT_WORK_GROUP_TITLE}</Header>
       <Container>
         <SpaceBetween size="s">
           <Box>This address names no work group.</Box>
-          <Link href={listPath(WORK_GROUPS_PATH)} onFollow={follow}>
-            {WORK_GROUPS_TITLE}
-          </Link>
+          <WorkGroupsLink />
         </SpaceBetween>
       </Container>
     </SpaceBetween>
