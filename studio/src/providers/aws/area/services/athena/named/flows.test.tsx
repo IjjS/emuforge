@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { present } from '../../../../../../test/home-test-kit';
+import { PageTitleContext } from '../../../components/page-resources';
 import { matchesPattern, patternParams } from '../../../screen-paths';
 import {
   editPath,
@@ -355,6 +356,15 @@ describe('names with white space', () => {
     expect(athena.asks(DELETE)).toEqual([]);
   });
 
+  it('gives the frame the stored name for the title, which it makes readable itself', async () => {
+    const report = vi.fn();
+    const titled: Pages = (at) => <PageTitleContext value={report}>{pages(at)}</PageTitleContext>;
+    const view = renderAthena(athena, itemPath(NAMED_QUERIES_PATH, 'q-3', 'a'), titled);
+    await waitFor(() => expect(report).toHaveBeenLastCalledWith('daily  sales'));
+    await view.go(editPath(NAMED_QUERIES_PATH, 'q-3', 'a'));
+    await waitFor(() => expect(report).toHaveBeenLastCalledWith('Edit named query daily  sales'));
+  });
+
   it('keeps the exact name in an edit of the SQL', async () => {
     athena.handlers[UPDATE] = () => Response.json({});
     open(editPath(NAMED_QUERIES_PATH, 'q-3', 'a'));
@@ -434,6 +444,17 @@ describe('the detail of a named query', () => {
     await says('first');
     expect(pageText()).not.toContain('secret_column');
     expect(athena.sent.map(({ operation }) => operation)).toEqual([GET, GET, GET]);
+  });
+
+  it('closes the SQL when only the group of the address changes', async () => {
+    const view = open(ONE);
+    await says('first');
+    await press('Show SQL');
+    expect(pageText()).toContain(SQL);
+    await view.go(itemPath(NAMED_QUERIES_PATH, 'q-1', 'b'));
+    await waitFor(() => expect(athena.asks(GET)).toHaveLength(2));
+    await says('first');
+    expect(pageText()).not.toContain('secret_column');
   });
 
   it('hands the saved SQL, group and database to the editor and runs nothing', async () => {
