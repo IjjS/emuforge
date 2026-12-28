@@ -160,6 +160,7 @@ export function Tags({
           title={edit.kind === 'add' ? 'Add tag' : 'Edit tag'}
           submit={edit.kind === 'add' ? 'Add tag' : 'Save tag'}
           disabled={name === '' || action.disabled(LABEL_OPERATIONS.tag)}
+          disconnected={action.disconnected}
           pending={action.pending}
           onDismiss={handleClose}
           onSubmit={() => {
@@ -195,6 +196,7 @@ export function Tags({
           }
           word="remove"
           disabled={action.disabled(LABEL_OPERATIONS.untag)}
+          disconnected={action.disconnected}
           pending={action.pending}
           onDismiss={handleClose}
           onConfirm={() => {

@@ -19,13 +19,9 @@ export function useAccessAction(connection: AreaConnection, writesEnabled: boole
     // A missing key closes the portal for this write even if the key returns before settlement.
     if (keyMissing) dialogClosed.current = true;
   }, [keyMissing]);
+  const disconnected = endpoint === undefined || connection.result?.kind !== 'connected';
   const disabled = (operation: string) =>
-    !writesEnabled ||
-    keyMissing ||
-    pending !== undefined ||
-    endpoint === undefined ||
-    connection.result?.kind !== 'connected' ||
-    unavailable.has(operation);
+    !writesEnabled || keyMissing || pending !== undefined || disconnected || unavailable.has(operation);
 
   async function run(
     operation: string,
@@ -66,5 +62,5 @@ export function useAccessAction(connection: AreaConnection, writesEnabled: boole
     onSaved();
   }
 
-  return { disabled, failure, pending, run, unavailable, clearFailure: () => setFailure(undefined) };
+  return { disabled, disconnected, failure, pending, run, unavailable, clearFailure: () => setFailure(undefined) };
 }

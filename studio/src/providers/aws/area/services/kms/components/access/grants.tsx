@@ -286,6 +286,7 @@ export function Grants({
         <AccessDialog
           title="Create grant"
           submitLabel="Create grant"
+          disconnected={action.disconnected}
           pending={action.pending === operations.createGrant}
           disabled={action.disabled(operations.createGrant) || keyRefusesGrants}
           onDismiss={() => setDraft(undefined)}
@@ -309,6 +310,7 @@ export function Grants({
         <AccessDialog
           title="Revoke grant"
           submitLabel="Revoke grant"
+          disconnected={action.disconnected}
           pending={action.pending === operations.revokeGrant}
           disabled={action.disabled(operations.revokeGrant) || revoking.confirmation !== REVOKE_WORD}
           onSubmit={handleRevoke}

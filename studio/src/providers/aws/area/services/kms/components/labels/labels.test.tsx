@@ -624,6 +624,51 @@ describe('key labels', () => {
     },
   );
 
+  it.each([
+    { title: 'Create alias', submit: 'Create alias', opener: 'Create alias', type: undefined },
+    { title: 'Delete alias', submit: 'Delete alias', opener: `Delete alias ${alias}`, type: 'delete' },
+    { title: 'Add tag', submit: 'Add tag', opener: 'Add tag', type: 'team' },
+    { title: 'Edit tag', submit: 'Save tag', opener: 'Edit tag environment', type: undefined },
+    { title: 'Remove tag', submit: 'Remove tag', opener: 'Remove tag environment', type: 'remove' },
+  ])('keeps the focus on the submit of "$title" and Escape over a lost connection', async (action) => {
+    send.mockImplementation(async (command: unknown) => {
+      if (command instanceof ListResourceTagsCommand) return tagPage('environment', 'development');
+      if (command instanceof ListAliasesCommand) return aliasPage(alias);
+      return {};
+    });
+    const update = open();
+    await waitFor(() => labelRow('Tags', 'environment'));
+    await waitFor(() => labelRow('Aliases', alias));
+    fireEvent.click(screen.getByRole('button', { name: action.opener }));
+    const { modal, content, footer } = await labelModal(action.title);
+    const [field] = within(content.getElement()).getAllByRole('textbox');
+    if (field === undefined) throw new Error(`Expected a field in ${action.title}.`);
+    if (action.type !== undefined) fireEvent.change(field, { target: { value: action.type } });
+    const submit = footer.getByRole('button', { name: action.submit });
+    expect(submit).toBeEnabled();
+    act(() => submit.focus());
+    const sent = send.mock.calls.length;
+
+    update({ currentConnection: offlineConnection });
+    expect(submit).toHaveFocus();
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    expect(submit).toHaveAccessibleDescription('Not connected. Reconnect to submit.');
+    const reasons = footer.getAllByText('Not connected. Reconnect to submit.');
+    expect(reasons.some((reason) => !submit.contains(reason))).toBe(true);
+    fireEvent.click(submit);
+    expect(send.mock.calls).toHaveLength(sent);
+
+    update({});
+    expect(submit).toHaveFocus();
+    expect(submit).toBeEnabled();
+    expect(submit).not.toHaveAttribute('aria-disabled');
+    expect(footer.queryByText('Not connected. Reconnect to submit.')).not.toBeInTheDocument();
+
+    update({ currentConnection: offlineConnection });
+    fireEvent.keyDown(submit, { key: 'Escape', keyCode: 27 });
+    await waitFor(() => expect(modal).not.toBeInTheDocument());
+  });
+
   it.each([{ currentKey: targetId }, { targetGeneration: 1 }])(
     'preserves a removal 501 across reconnect and clears it on scope change %o',
     async (nextScope) => {

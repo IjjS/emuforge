@@ -942,6 +942,63 @@ describe('KMS key access', () => {
     expect(submit).toBeEnabled();
   });
 
+  it.each([
+    {
+      title: 'Create grant',
+      submit: 'Create grant',
+      openDialog: async () => {
+        await openGrantDialog();
+      },
+    },
+    {
+      title: 'Edit key policy',
+      submit: 'Save policy',
+      openDialog: async () => {
+        expect(await screen.findByText(OLD_POLICY)).toBeVisible();
+        fireEvent.click(screen.getByRole('button', { name: 'Edit key policy' }));
+      },
+    },
+    {
+      title: 'Revoke grant',
+      submit: 'Revoke grant',
+      openDialog: async () => {
+        const { content } = await openRevocation();
+        fireEvent.change(content.getByRole('textbox'), { target: { value: 'revoke' } });
+      },
+    },
+  ])('keeps the focus on the submit of "$title" and Escape over a lost connection', async (action) => {
+    send.mockImplementation(async (command: unknown) => {
+      if (command instanceof ListGrantsCommand) return { Grants: [grant] };
+      return fallback(command);
+    });
+    const update = open();
+    await action.openDialog();
+    const { element, footer } = await modalSections(action.title);
+    const submit = footer.getByRole('button', { name: action.submit });
+    expect(submit).toBeEnabled();
+    act(() => submit.focus());
+    const sent = send.mock.calls.length;
+
+    update({ connection: offline });
+    expect(submit).toHaveFocus();
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    expect(submit).toHaveAccessibleDescription('Not connected. Reconnect to submit.');
+    const reasons = footer.getAllByText('Not connected. Reconnect to submit.');
+    expect(reasons.some((reason) => !submit.contains(reason))).toBe(true);
+    fireEvent.click(submit);
+    expect(send.mock.calls).toHaveLength(sent);
+
+    update({ connection: online });
+    expect(submit).toHaveFocus();
+    expect(submit).toBeEnabled();
+    expect(submit).not.toHaveAttribute('aria-disabled');
+    expect(footer.queryByText('Not connected. Reconnect to submit.')).not.toBeInTheDocument();
+
+    update({ connection: offline });
+    fireEvent.keyDown(submit, { key: 'Escape', keyCode: 27 });
+    await waitFor(() => expect(element).not.toBeInTheDocument());
+  });
+
   it('keeps Enter focus on the protected revoke confirmation and sends a single write', async () => {
     const response = deferred<undefined>();
     send.mockImplementation(async (command: unknown) => {
