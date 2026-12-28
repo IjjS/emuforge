@@ -114,6 +114,7 @@ function NamedQuery({ id }: { id: string }) {
   const workGroup = query?.workGroup ?? workGroupFrom(address);
   const { sql, database } = query ?? {};
   const cannotDelete = unavailableReason(remove.failure);
+  const cannotRead = unavailableReason(failure);
   const reading = 'The named query is not loaded.';
   const cannotOpen =
     query === undefined
@@ -134,7 +135,8 @@ function NamedQuery({ id }: { id: string }) {
                 ariaLabel="Refresh"
                 loading={read.reading}
                 loadingText={read.loading ? '' : 'Refreshing named query'}
-                disabled={failure?.kind === 'not-implemented'}
+                disabled={cannotRead !== undefined}
+                disabledReason={cannotRead}
                 onClick={read.refresh}
               />
               <Button
