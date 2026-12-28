@@ -146,6 +146,13 @@ export function broughtUpByEnd(pageAt: number): boolean {
   return window.scrollY < pageAt && window.scrollY >= scrollHeight - clientHeight - 1;
 }
 
+/** Whether the whole of `target` can be seen: below the bars and above the window's end. */
+export function isClearOfBars(target: Element): boolean {
+  const seen = seenArea();
+  const { top, bottom } = target.getBoundingClientRect();
+  return top >= seen.top && bottom <= seen.bottom;
+}
+
 /** Moves the page by the least that takes `target` out from under the bars or the window's end; not when it is clear. */
 export function clearOfBars(field: HTMLElement, target: Element) {
   if (!onPage(field)) return;
@@ -164,6 +171,17 @@ export function listInSight(field: HTMLElement): boolean {
   const seen = seenArea();
   const { top, bottom, left, right } = list.getBoundingClientRect();
   return top >= seen.top && bottom <= seen.bottom && left >= 0 && right <= document.documentElement.clientWidth;
+}
+
+/** Resolves once the open list of `field` has ended the move with which it comes into its place. */
+export async function listAtRest(field: HTMLElement): Promise<void> {
+  const options = field.querySelector('[role="listbox"]');
+  // A document without a layout has no animations to ask for.
+  const animations = (field as Partial<HTMLElement>).getAnimations?.call(field, { subtree: true }) ?? [];
+  const moves = animations.filter(
+    ({ effect }) => effect instanceof KeyframeEffect && effect.target?.contains(options) === true,
+  );
+  await Promise.allSettled(moves.map((move) => move.finished));
 }
 
 /** The list of `field` and the choice the keyboard is on in it, if it is on one. */
@@ -234,14 +252,24 @@ export function choiceInSight(field: HTMLElement): boolean {
 }
 
 /**
+ * Whether what an open list without choices says goes past its end, over the page below. The list keeps the height it
+ * opened with, while the words take more room in a narrower window and their box does in a higher one.
+ */
+export function wordsSpill(field: HTMLElement): boolean {
+  const list = field.querySelector('[role="listbox"]')?.closest('[role="dialog"]');
+  if (list === null || list === undefined || list.querySelector('[role="option"]') !== null) return false;
+  // The heights are rounded to whole pixels, each on its own.
+  return list.scrollHeight > list.clientHeight + 1;
+}
+
+/**
  * Whether what stands around the choices of the open list takes more of it than they do, while they need more room; of a
- * list without choices, whether what it says goes past its end, over the page below.
+ * list without choices, whether what it says goes past its end.
  */
 export function choicesCrowded(field: HTMLElement): boolean {
   const options = field.querySelector('[role="listbox"]');
   const list = options?.closest('[role="dialog"]');
   if (options === null || list === null || list === undefined) return false;
-  // The heights are rounded to whole pixels, each on its own.
-  if (options.querySelector('[role="option"]') === null) return list.scrollHeight > list.clientHeight + 1;
+  if (options.querySelector('[role="option"]') === null) return wordsSpill(field);
   return options.scrollHeight > options.clientHeight && options.clientHeight < list.clientHeight / 2;
 }
