@@ -120,7 +120,7 @@ function NewNamedQuery() {
       }}
     >
       {(showErrors) => (
-        <>
+        <SpaceBetween size="l">
           <Container header={<Header variant="h2">Work group and database</Header>}>
             <SpaceBetween size="l">
               <ScopeField scope={scope} />
@@ -141,7 +141,7 @@ function NewNamedQuery() {
               onChange={setText}
             />
           </Container>
-        </>
+        </SpaceBetween>
       )}
     </WriteForm>
   );

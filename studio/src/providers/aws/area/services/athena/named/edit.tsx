@@ -2,11 +2,13 @@ import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { CopyValue } from '../../../components/copy-value';
 import { DiscardDialog } from '../../../components/discard-dialog';
+import { nameIdentity } from '../../../components/name-identity';
 import { NameText } from '../../../components/name-text';
 import { useLoadedPageTitle } from '../../../components/page-resources';
 import type { ScreenPageProps } from '../../../screens';
@@ -46,7 +48,8 @@ function EditNamedQuery({ id }: { id: string }) {
   const [askDiscard, setAskDiscard] = useState(false);
   const textFields = useRef<QueryTextFieldsRef>(null);
   if (editing === undefined && value !== undefined && value !== left) setEditing(open(value));
-  useLoadedPageTitle(editing && `${EDIT_NAMED_QUERY_TITLE} ${namedQueryTitle(id, editing.query.name)}`);
+  const subject = editing && namedQueryTitle(id, editing.query.name);
+  useLoadedPageTitle(subject && `${EDIT_NAMED_QUERY_TITLE} ${subject}`);
 
   const changed = editing !== undefined && !sameText(editing.text, editing.start);
 
@@ -61,7 +64,7 @@ function EditNamedQuery({ id }: { id: string }) {
     const errors = textErrors(text);
     const detail = itemPath(NAMED_QUERIES_PATH, id, query.workGroup ?? workGroupFrom(address));
     return (
-      <>
+      <SpaceBetween size="l">
         <Container header={<Header variant="h2">Fixed when it was created</Header>}>
           <KeyValuePairs
             columns={3}
@@ -108,31 +111,33 @@ function EditNamedQuery({ id }: { id: string }) {
             </Container>
           )}
         </WriteForm>
-      </>
+      </SpaceBetween>
     );
   }
 
   return (
     <>
-      <Header
-        variant="h1"
-        actions={
-          <Button
-            iconName="refresh"
-            ariaLabel="Refresh"
-            loading={editing === undefined && read.reading}
-            loadingText=""
-            disabled={update.pending || read.failure?.kind === 'not-implemented'}
-            onClick={() => {
-              if (changed) setAskDiscard(true);
-              else reopen();
-            }}
-          />
-        }
-      >
-        {EDIT_NAMED_QUERY_TITLE}
-      </Header>
-      {editing === undefined ? <QueryPending failure={read.failure} refresh={read.refresh} /> : form(editing)}
+      <SpaceBetween size="l">
+        <Header
+          variant="h1"
+          actions={
+            <Button
+              iconName="refresh"
+              ariaLabel="Refresh"
+              loading={editing === undefined && read.reading}
+              loadingText=""
+              disabled={update.pending || read.failure?.kind === 'not-implemented'}
+              onClick={() => {
+                if (changed) setAskDiscard(true);
+                else reopen();
+              }}
+            />
+          }
+        >
+          {subject ? `${EDIT_NAMED_QUERY_TITLE} ${nameIdentity(subject)}` : EDIT_NAMED_QUERY_TITLE}
+        </Header>
+        {editing === undefined ? <QueryPending failure={read.failure} refresh={read.refresh} /> : form(editing)}
+      </SpaceBetween>
       <DiscardDialog
         visible={askDiscard}
         onAnswer={(answer) => {

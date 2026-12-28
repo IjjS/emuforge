@@ -213,7 +213,7 @@ describe('each built page, opened by its address', () => {
     [itemPath(NAMED_QUERIES_PATH, 'q-1', 'a'), 'two\\u0020\\u0020words', [queries], 'two\\u0020\\u0020words'],
     [
       editPath(NAMED_QUERIES_PATH, 'q-1', 'a'),
-      'Edit named query',
+      'Edit named query two\\u0020\\u0020words',
       [queries, ['q-1', itemPath(NAMED_QUERIES_PATH, 'q-1', 'a')]],
       'Edit named query two\\u0020\\u0020words',
     ],

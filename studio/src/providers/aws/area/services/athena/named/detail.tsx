@@ -124,60 +124,62 @@ function NamedQuery({ id }: { id: string }) {
 
   return (
     <>
-      <Header
-        variant="h1"
-        actions={
-          <SpaceBetween direction="horizontal" size="xs">
-            <Button
-              iconName="refresh"
-              ariaLabel="Refresh"
-              loading={read.reading}
-              loadingText={read.loading ? '' : 'Refreshing named query'}
-              disabled={failure?.kind === 'not-implemented'}
-              onClick={read.refresh}
-            />
-            <Button
-              disabled={query === undefined || cannotDelete !== undefined}
-              disabledReason={query === undefined ? reading : cannotDelete}
-              onClick={() => {
-                remove.clear();
-                setDeleting(query);
-              }}
-            >
-              Delete
-            </Button>
-            <Button
-              disabled={query === undefined}
-              disabledReason={reading}
-              href={editPath(NAMED_QUERIES_PATH, id, workGroup)}
-              onFollow={follow}
-            >
-              Edit
-            </Button>
-            <Button
-              variant="primary"
-              disabled={cannotOpen !== undefined}
-              disabledReason={cannotOpen}
-              onClick={() => {
-                if (sql === undefined || database === undefined || workGroup === undefined) return;
-                visit.openInEditor({ kind: 'named', workGroup, sql, database });
-              }}
-            >
-              Open in query editor
-            </Button>
+      <SpaceBetween size="l">
+        <Header
+          variant="h1"
+          actions={
+            <SpaceBetween direction="horizontal" size="xs">
+              <Button
+                iconName="refresh"
+                ariaLabel="Refresh"
+                loading={read.reading}
+                loadingText={read.loading ? '' : 'Refreshing named query'}
+                disabled={failure?.kind === 'not-implemented'}
+                onClick={read.refresh}
+              />
+              <Button
+                disabled={query === undefined || cannotDelete !== undefined}
+                disabledReason={query === undefined ? reading : cannotDelete}
+                onClick={() => {
+                  remove.clear();
+                  setDeleting(query);
+                }}
+              >
+                Delete
+              </Button>
+              <Button
+                disabled={query === undefined}
+                disabledReason={reading}
+                href={editPath(NAMED_QUERIES_PATH, id, workGroup)}
+                onFollow={follow}
+              >
+                Edit
+              </Button>
+              <Button
+                variant="primary"
+                disabled={cannotOpen !== undefined}
+                disabledReason={cannotOpen}
+                onClick={() => {
+                  if (sql === undefined || database === undefined || workGroup === undefined) return;
+                  visit.openInEditor({ kind: 'named', workGroup, sql, database });
+                }}
+              >
+                Open in query editor
+              </Button>
+            </SpaceBetween>
+          }
+        >
+          <NameText name={query?.name} none={<ValueText kind="name" value={id} />} />
+        </Header>
+        {query === undefined ? (
+          <QueryPending failure={failure} refresh={read.refresh} />
+        ) : (
+          <SpaceBetween size="l">
+            <QueryDetails query={query} />
+            <SavedSql sql={sql} />
           </SpaceBetween>
-        }
-      >
-        <NameText name={query?.name} none={<ValueText kind="name" value={id} />} />
-      </Header>
-      {query === undefined ? (
-        <QueryPending failure={failure} refresh={read.refresh} />
-      ) : (
-        <>
-          <QueryDetails query={query} />
-          <SavedSql sql={sql} />
-        </>
-      )}
+        )}
+      </SpaceBetween>
       <DeleteQueryDialog
         visible={deleting !== undefined}
         id={id}

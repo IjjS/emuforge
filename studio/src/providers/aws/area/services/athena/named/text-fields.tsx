@@ -76,7 +76,7 @@ export function QueryTextFields({ ref, start, text, errors, onChange }: QueryTex
       </FormField>
       <DocumentField
         label="SQL"
-        description={`1 to ${upTo(MAX_SQL)}, saved exactly as entered. Saving does not check or run it.`}
+        description={`1 to ${upTo(MAX_SQL)}. Saved as entered. It is not run when saved.`}
         errorText={errors.sql}
         rows={12}
         textareaRef={sql}
