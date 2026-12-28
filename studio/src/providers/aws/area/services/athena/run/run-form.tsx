@@ -24,8 +24,8 @@ import { NOT_SET } from '../results/settings';
 import { QueryContextFields } from '../shared/query-context-fields';
 import type { WorkGroupScope } from '../shared/scope';
 import { ScopeField } from '../shared/scope-field';
+import { PRIMARY_WORK_GROUP } from '../shared/work-groups';
 import { useAthenaPage, type QueryDraft } from '../shared/visit';
-import { DatabaseReference } from './database-reference';
 import {
   AGE_RULE,
   isRunnable,
@@ -41,6 +41,7 @@ import {
   type RunErrors,
 } from './draft';
 import { GroupOutput } from './group-output';
+import { LoadedName } from './loaded-name';
 import { OptionalSection } from './optional-section';
 import { ParameterRows } from './parameter-rows';
 import { ReviewDialog } from './review-dialog';
@@ -58,6 +59,7 @@ const NARROW = { default: 12, s: 4 };
 function blockedBy(scope: WorkGroupScope, context: RunContext): string | undefined {
   if (scope.state === 'resolving') return 'Wait for the work groups to load.';
   if (scope.state !== 'listed') return 'Choose a work group first.';
+  if (context.loadedCatalog?.guidance !== undefined) return context.loadedCatalog.guidance;
   if (context.loaded?.guidance !== undefined) return context.loaded.guidance;
   if (!context.settled) return 'Wait for the check of the catalog and database, or choose others.';
   return undefined;
@@ -65,19 +67,21 @@ function blockedBy(scope: WorkGroupScope, context: RunContext): string | undefin
 
 interface RunFormProps {
   scope: WorkGroupScope;
+  /** The group in the address the form was opened at. The form's own field can have moved it to another since. */
+  origin: string | undefined;
   /** The query handed over from a saved one or an execution. The form opens with it and sends nothing. */
   handed: QueryDraft | undefined;
 }
 
 /** A new query. It stays while its own field changes the work group. */
-export function RunForm({ scope, handed }: RunFormProps) {
+export function RunForm({ scope, origin, handed }: RunFormProps) {
   const { visit } = useAthenaPage();
   const navigate = useNavigate();
   const [announcement, announce] = useAnnouncer();
   const [initial] = useState(() => runDraft(handed?.sql, handed?.kind === 'execution' ? handed.parameters : undefined));
   const [draft, setDraft] = useState(initial);
   const context = useRunContext(handed);
-  const { loaded } = context;
+  const { loaded, loadedCatalog } = context;
   const group = useWorkGroup(scope.group?.Name ?? '', scope.group !== undefined);
   const write = useAthenaWrite({
     operation: START_QUERY_EXECUTION,
@@ -104,7 +108,8 @@ export function RunForm({ scope, handed }: RunFormProps) {
     ? `The emulator does not implement ${START_QUERY_EXECUTION}.`
     : blockedBy(scope, context);
   const isDisabled = workGroupStatus(group.value?.State ?? scope.group?.State ?? '') === 'disabled';
-  const back = listPath(QUERY_EXECUTIONS_PATH, scope.group?.Name ?? scope.requested);
+  const isMoved = (scope.requested ?? PRIMARY_WORK_GROUP) !== (origin ?? PRIMARY_WORK_GROUP);
+  const back = listPath(QUERY_EXECUTIONS_PATH, isMoved ? origin : (scope.group?.Name ?? scope.requested));
   const change = (part: Partial<RunDraft>) => setDraft({ ...draft, ...part });
 
   useEffect(() => {
@@ -144,7 +149,7 @@ export function RunForm({ scope, handed }: RunFormProps) {
   }
 
   function handleCancel() {
-    if (runDraftChanged(draft, initial) || context.changed) setDiscarding(true);
+    if (isMoved || runDraftChanged(draft, initial) || context.changed) setDiscarding(true);
     else void navigate(back);
   }
 
@@ -196,8 +201,9 @@ export function RunForm({ scope, handed }: RunFormProps) {
                     </Alert>
                   )}
                   {scope.group !== undefined && <GroupOutput group={group} />}
+                  {loadedCatalog !== undefined && <LoadedName {...loadedCatalog} />}
                   {loaded !== undefined && (
-                    <DatabaseReference
+                    <LoadedName
                       label={loaded.label}
                       name={loaded.name}
                       guidance={loaded.guidance}
@@ -205,7 +211,10 @@ export function RunForm({ scope, handed }: RunFormProps) {
                     />
                   )}
                   <div ref={contextFields}>
-                    <QueryContextFields context={context} required={loaded !== undefined} />
+                    <QueryContextFields
+                      context={context}
+                      required={loaded !== undefined || loadedCatalog !== undefined}
+                    />
                   </div>
                 </SpaceBetween>
               </Container>
