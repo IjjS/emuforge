@@ -56,10 +56,13 @@ function revealBelowStickyBreadcrumbs(target: HTMLElement) {
 function KeyDetails({
   action,
   metadata,
+  home,
   statusNote,
 }: {
   action: LifecycleAction;
   metadata: ReadKey;
+  /** The Region the key is read and changed in. */
+  home: string;
   statusNote: string | undefined;
 }) {
   const deletion =
@@ -69,7 +72,7 @@ function KeyDetails({
   return (
     <Container
       header={
-        <Header variant="h2" actions={<Lifecycle action={action} metadata={metadata} />}>
+        <Header variant="h2" actions={<Lifecycle action={action} metadata={metadata} region={home} />}>
           Key metadata
         </Header>
       }
@@ -384,6 +387,7 @@ function KeyVisit({
                             confirmingChange && !action.confirmingState ? { ...action, confirmingState: true } : action
                           }
                           metadata={metadata as ReadKey}
+                          home={home}
                           statusNote={statusNote}
                         />
                         <KeyConfiguration metadata={metadata} />
