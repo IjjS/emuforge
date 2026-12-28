@@ -325,7 +325,13 @@ export async function complete(g: Given) {
   behavior.FunctionAssociations = rows({ EventType: 'viewer-response', FunctionARN });
   const path = config.CacheBehaviors!.Items![0];
   path.CachePolicyId = policy.Id;
-  path.ForwardedValues = { QueryString: true, Cookies: { Forward: 'all' } };
+  config.CacheBehaviors = rows(path, {
+    PathPattern: '/legacy/*',
+    TargetOriginId: second.Id,
+    ViewerProtocolPolicy: 'redirect-to-https',
+    ForwardedValues: { QueryString: true, Cookies: { Forward: 'all' } },
+    MinTTL: 0,
+  });
   associations(config, fn.published);
   for (const b of [behavior, path]) delete b.LambdaFunctionAssociations!.Items![1].IncludeBody;
   return config;
