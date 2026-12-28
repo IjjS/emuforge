@@ -318,6 +318,43 @@ describe('the review of a run', () => {
     }
   });
 
+  it.each([
+    ['enforces its settings', true, true, 'Yes'],
+    ['enforces its settings over no output settings', true, false, 'Yes'],
+    ['does not enforce its settings', false, true, 'No'],
+    ['returned no enforcement', undefined, true, 'No value returned'],
+  ])('says when the group %s', async (_what, enforced, withOutput, value) => {
+    athena.handlers[GROUP] = () =>
+      settings('a', enforced === undefined ? {} : { EnforceWorkGroupConfiguration: enforced });
+    await open();
+    await ready();
+    await writeSql(SQL);
+    if (withOutput) await type('Expected bucket owner', '123456789012');
+    const text = (await review()).textContent;
+    expect(text).toContain(`Enforce work group settings${value}`);
+    expect(text.includes('This work group enforces its settings over your output settings.')).toBe(
+      enforced === true && withOutput,
+    );
+    expect(text).toContain('Work group settings can override your output settings.');
+    await closeReview();
+    await confirm();
+    expect(started()).toEqual([
+      {
+        QueryString: SQL,
+        WorkGroup: 'a',
+        ...(withOutput && { ResultConfiguration: { ExpectedBucketOwner: '123456789012' } }),
+      },
+    ]);
+  });
+
+  it('says nothing of enforcement while the settings are not read', async () => {
+    athena.hold(GROUP);
+    await open();
+    await ready();
+    await writeSql(SQL);
+    expect((await review()).textContent).not.toContain('Enforce work group settings');
+  });
+
   it('leads to the execution in its group, whether or not the settings were read', async () => {
     athena.hold(GROUP);
     const view = await open();
@@ -883,6 +920,29 @@ describe('a copy of an execution in the editor', () => {
   });
 });
 
+describe('the hint on parameters', () => {
+  const STATEMENT = 'Add one parameter for each ? placeholder in the prepared statement SQL, in the order they appear.';
+  const NONE_RETURNED =
+    'The execution returned no parameters. If its SQL or prepared statement has ? placeholders, add one parameter for each, in the order they appear.';
+  const COPY = { kind: 'execution', workGroup: 'a', sql: 'EXECUTE "of"' } as const;
+
+  it.each<[string, QueryDraft, string | undefined]>([
+    ['a statement', { kind: 'statement', workGroup: 'a', sql: 'EXECUTE "of"', definition: "SELECT '?', ?" }, STATEMENT],
+    ['a copy without parameters', COPY, NONE_RETURNED],
+    ['a copy with none in its list', { ...COPY, parameters: [] }, NONE_RETURNED],
+    ['a copy with parameters', { ...COPY, parameters: ['1'] }, undefined],
+    ['a named query', NAMED, undefined],
+  ])('fits %s, and adds no row', async (_what, draft, hint) => {
+    await openSaved(draft);
+    await says('Enter one SQL expression per parameter, in order.');
+    for (const each of [STATEMENT, NONE_RETURNED]) {
+      expect(screen.queryByText(each) !== null).toBe(each === hint);
+    }
+    const given = draft.kind === 'execution' ? (draft.parameters ?? []) : [];
+    expect(screen.queryAllByRole('button', { name: /^Remove parameter/ })).toHaveLength(given.length);
+  });
+});
+
 describe('the SQL of a prepared statement', () => {
   const definition = ' DELETE FROM t\n\tWHERE id = ? ';
   const command = 'EXECUTE "Of:Mine"';
@@ -893,6 +953,9 @@ describe('the SQL of a prepared statement', () => {
     await openSaved(STATEMENT);
     await ready();
     expect(document.body.textContent).not.toContain('DELETE');
+    expect(document.body.textContent).toContain(
+      'For reference: only the text in the SQL field is submitted as the query.',
+    );
     await press('Show SQL');
     expect(shown()).toBe(true);
     const place = button('Hide SQL').compareDocumentPosition(screen.getByText('Parameters'));
