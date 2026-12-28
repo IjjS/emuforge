@@ -1,7 +1,7 @@
 import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
+import Icon from '@cloudscape-design/components/icon';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import StatusIndicator from '@cloudscape-design/components/status-indicator';
 
 import { NameText } from '../../../components/name-text';
 
@@ -22,8 +22,12 @@ export function DatabaseReference({ label, name, guidance, onClear }: DatabaseRe
         <Box variant="awsui-key-label">{label}</Box>
         <NameText name={name} />
         {guidance !== undefined && (
-          <Box>
-            <StatusIndicator type="warning">{guidance}</StatusIndicator>
+          // A status indicator would break its words anywhere in the narrow column.
+          <Box color="text-status-warning">
+            <Box variant="span" color="inherit" margin={{ right: 'xxs' }}>
+              <Icon name="status-warning" />
+            </Box>
+            {guidance}
           </Box>
         )}
       </div>

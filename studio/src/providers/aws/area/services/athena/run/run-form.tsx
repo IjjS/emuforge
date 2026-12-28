@@ -50,8 +50,8 @@ import { StatementSql } from './statement-sql';
 
 const NO_ERRORS: RunErrors = { parameters: [], result: {} };
 
-const WIDE = { default: 12, m: 8 };
-const NARROW = { default: 12, m: 4 };
+const WIDE = { default: 12, s: 8 };
+const NARROW = { default: 12, s: 4 };
 
 /** Why nothing can be reviewed yet, whatever the fields hold. */
 function blockedBy(scope: WorkGroupScope, context: RunContext): string | undefined {
