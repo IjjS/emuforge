@@ -4,6 +4,7 @@ import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import Header from '@cloudscape-design/components/header';
 import Pagination from '@cloudscape-design/components/pagination';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table from '@cloudscape-design/components/table';
 import { useState, type ReactNode } from 'react';
 
@@ -11,6 +12,7 @@ import type { AreaConnection } from '../../../../components/emulator-line';
 import { ReadFailure } from '../../../../components/failure-states';
 import { creationDateText } from '../../../../components/format-date';
 import { ValueText } from '../../../../components/value-text';
+import { importRefusal } from '../../import-api';
 import {
   hasMaterialRecords,
   holdsImportedMaterial,
@@ -23,6 +25,7 @@ import { connectionFailure, readFailureState, useKeyMaterials } from '../../quer
 import type { KeyChanges } from '../../reconcile';
 import { useRotationRetryFocus } from '../rotation/use-rotation-retry-focus';
 import { DELETE_MATERIAL, DeleteMaterialDialog, KEY_ALONE } from './delete-material-dialog';
+import { IMPORT_MATERIAL, ImportMaterialDialog } from './import-material-dialog';
 import type { MaterialPlace } from './material-change';
 
 const TITLE = 'Key material';
@@ -170,7 +173,7 @@ export function KeyMaterial({
   /** Another change of the key itself is in flight or not read back yet. */
   busy: boolean;
 }) {
-  const [deleting, setDeleting] = useState(false);
+  const [open, setOpen] = useState<'import' | 'delete'>();
   if (!isExternal(metadata)) return null;
 
   const records = hasMaterialRecords(metadata);
@@ -179,28 +182,35 @@ export function KeyMaterial({
     : holdsImportedMaterial(metadata)
       ? undefined
       : 'KMS returns no imported material for this key.';
-  const blockedReason =
-    changes.held ??
-    stateReason ??
+  const waitReason =
     (busy ? 'Wait for Studio to confirm the current key state.' : undefined) ??
     (changes.disconnected ? 'Reconnect to the emulator to use this action.' : undefined);
+  const blockedReason = changes.held ?? stateReason ?? waitReason;
+  const importReason = changes.held ?? importRefusal(metadata) ?? waitReason;
   const unavailable =
     !records && changes.isUnavailable({ operation: MATERIAL_OPERATIONS.delete, configuration: KEY_ALONE });
   const openReason =
     blockedReason ?? (unavailable ? `Not implemented by the emulator (${MATERIAL_OPERATIONS.delete}).` : undefined);
 
-  const actions = (
+  const action = (label: string, dialog: 'import' | 'delete', disabledReason: string | undefined) => (
     <Button
-      disabled={openReason !== undefined}
-      {...(openReason === undefined ? {} : { disabledReason: openReason })}
+      disabled={disabledReason !== undefined}
+      {...(disabledReason === undefined ? {} : { disabledReason })}
       onClick={() => {
         changes.clearFailure();
-        setDeleting(true);
+        setOpen(dialog);
       }}
     >
-      {DELETE_MATERIAL}
+      {label}
     </Button>
   );
+  const actions = (
+    <SpaceBetween direction="horizontal" size="xs">
+      {action(DELETE_MATERIAL, 'delete', openReason)}
+      {action(IMPORT_MATERIAL, 'import', importReason)}
+    </SpaceBetween>
+  );
+  const dialogProps = { connection, metadata, place, changes, onDismiss: () => setOpen(undefined) };
 
   return (
     <>
@@ -218,16 +228,8 @@ export function KeyMaterial({
           the imported material.
         </Container>
       )}
-      {deleting && (
-        <DeleteMaterialDialog
-          connection={connection}
-          metadata={metadata}
-          place={place}
-          changes={changes}
-          blockedReason={blockedReason}
-          onDismiss={() => setDeleting(false)}
-        />
-      )}
+      {open === 'import' && <ImportMaterialDialog {...dialogProps} blockedReason={importReason} />}
+      {open === 'delete' && <DeleteMaterialDialog {...dialogProps} blockedReason={blockedReason} />}
     </>
   );
 }
