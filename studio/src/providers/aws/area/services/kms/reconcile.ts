@@ -71,7 +71,8 @@ export interface Participant {
 
 /**
  * Reads every participant with DescribeKey and shows each answer as it arrives. A key that is missing or could not be
- * read leaves the change unverified: another participant's answer never stands in for it.
+ * read leaves the change unverified: another participant's answer never stands in for it. A missing key settles that at
+ * once, whatever is still being read; an answer that follows is shown and changes nothing of what was returned.
  */
 export async function readParticipants<const P extends readonly Participant[]>(
   endpoint: string,
@@ -79,7 +80,12 @@ export async function readParticipants<const P extends readonly Participant[]>(
   signal: AbortSignal,
   judge: (...keys: { [K in keyof P]: KeyMetadata }) => Readback,
 ): Promise<Readback> {
-  const answers = await Promise.all(
+  const answered: UnverifiedRead[] = [];
+  let endEarly!: (readback: Readback) => void;
+  const missing = new Promise<Readback>((resolve) => {
+    endEarly = resolve;
+  });
+  const all = Promise.all(
     participants.map(async ({ keyId, region, observe }): Promise<KeyMetadata | UnverifiedRead> => {
       const operation = KMS_OPERATIONS.describeKey;
       const unverified = { operation, region: region ?? DEFAULT_REGION };
@@ -87,16 +93,23 @@ export async function readParticipants<const P extends readonly Participant[]>(
       try {
         const metadata = await describeKey(endpoint, keyId, signal, region);
         await show(metadata, signal);
-        return metadata ?? unverified;
+        if (metadata !== null) return metadata;
+        answered.push(unverified);
+        endEarly({ outcome: 'unverified', reads: [...answered] });
+        return unverified;
       } catch (error) {
         signal.throwIfAborted();
-        return { ...unverified, failure: failureOf(error, operation) };
+        const failed = { ...unverified, failure: failureOf(error, operation) };
+        answered.push(failed);
+        return failed;
       }
     }),
-  );
-  const reads = answers.filter((answer) => 'operation' in answer);
-  if (reads.length > 0) return { outcome: 'unverified', reads };
-  return judge(...(answers as { [K in keyof P]: KeyMetadata }));
+  ).then((answers): Readback => {
+    const reads = answers.filter((answer) => 'operation' in answer);
+    if (reads.length > 0) return { outcome: 'unverified', reads };
+    return judge(...(answers as { [K in keyof P]: KeyMetadata }));
+  });
+  return Promise.race([missing, all]);
 }
 
 /** "us-east-1 is Updating. us-west-2 is Creating.", an Enabled key left out. */

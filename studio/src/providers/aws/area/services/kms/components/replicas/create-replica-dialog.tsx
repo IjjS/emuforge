@@ -7,13 +7,14 @@ import { useRef, useState } from 'react';
 import { ChoiceSelect } from '../../../../components/choice-select';
 import type { ChoiceSource } from '../../../../components/use-paged-choices';
 import { ValueText } from '../../../../components/value-text';
-import { listRoutingRegions, type RoutingRegion } from '../../../../lib/ec2-regions';
+import { DESCRIBE_REGIONS, listRoutingRegions, type RoutingRegion } from '../../../../lib/ec2-regions';
 import { relatedKeys, REPLICA_OPERATIONS } from '../../replica-api';
 import { regionSource } from '../../region';
 import { checkInitialSettings, EMPTY_INITIAL_SETTINGS } from '../initial-settings/initial-settings';
 import { InitialSettingsFields, type InitialSettingsRef } from '../initial-settings/initial-settings-fields';
 import { ChangeDialog } from './change-dialog';
 import { replicaChange, type RegionalDialogProps } from './regional-change';
+import { useChoiceRead } from './use-choice-read';
 import { useSourceRead } from './use-source-read';
 
 export const CREATE_REPLICA = 'Create replica';
@@ -55,15 +56,15 @@ export function CreateReplicaDialog({
       ? 'Choose a Region for the replica.'
       : undefined;
 
-  const regions = regionSource(connection.engineOrigin);
+  const choices = useChoiceRead(connection.engineOrigin, DESCRIBE_REGIONS, async (at, signal) => {
+    const [all, current] = await Promise.all([listRoutingRegions(at, signal), source.read(at, signal)]);
+    const taken = new Set((current === null ? [] : relatedKeys(current)).map(({ region }) => region));
+    return { items: all.filter(({ name }) => name !== place.home && !taken.has(name)) };
+  });
   const destinations: ChoiceSource<RoutingRegion> = {
-    ...regions,
+    ...regionSource(connection.engineOrigin),
     key: ['kms', 'replica-destinations', place.source.keyId, place.home],
-    read: async (at, _text, _token, signal) => {
-      const [all, current] = await Promise.all([listRoutingRegions(at, signal), source.read(at, signal)]);
-      const taken = new Set((current === null ? [] : relatedKeys(current)).map(({ region }) => region));
-      return { items: all.filter(({ name }) => name !== place.home && !taken.has(name)) };
-    },
+    read: choices.read,
   };
 
   const configuration = JSON.stringify([destination?.name, draft.policyMode, draft.bypassLockoutCheck]);
@@ -92,6 +93,7 @@ export function CreateReplicaDialog({
       changes={changes}
       connection={connection}
       source={source}
+      held={destination === undefined ? undefined : { ...choices, things: 'Regions' }}
       blockedReason={
         blockedReason ??
         (unavailable
