@@ -70,6 +70,7 @@ function EditForm({ id, saved }: { id: StatementId; saved: StatementDetail }) {
         <>
           <KeyValuePairs
             columns={2}
+            minColumnWidth={260}
             items={[
               { label: 'Statement name', value: <NameText name={id.StatementName} /> },
               { label: 'Work group', value: <NameText name={id.WorkGroup} /> },

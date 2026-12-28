@@ -36,6 +36,7 @@ function StatementFields({ statement, workGroup }: { statement: StatementDetail;
     <Container header={<Header variant="h2">Details</Header>}>
       <KeyValuePairs
         columns={2}
+        minColumnWidth={260}
         items={[
           { label: 'Name', value: <CopyValue label="Name" kind="name" value={StatementName} /> },
           {
@@ -73,7 +74,7 @@ function StatementSql({ sql }: { sql: string | undefined }) {
       header={
         <Header
           variant="h2"
-          description="Saved as entered. Saving does not check whether it runs."
+          description="Saved as entered. It is not run when saved."
           actions={
             <Button ariaExpanded={shown} onClick={() => setShown(!shown)}>
               {shown ? 'Hide SQL' : 'Show SQL'}
@@ -136,33 +137,37 @@ function StatementView({ id }: { id: StatementId }) {
                 onClick={refresh}
                 disabled={failure?.kind === 'not-implemented'}
               />
+              {/* One child each: a fragment would count as one, and its buttons would touch. */}
               {statement !== undefined && (
-                <>
-                  <Button
-                    onClick={() => {
-                      // Kept for a dialog opened again only while it says that the emulator cannot delete.
-                      if (!unavailable) removal.clear();
-                      setConfirming(true);
-                    }}
-                  >
-                    Delete
-                  </Button>
-                  <Button href={editPath(PREPARED_STATEMENTS_PATH, StatementName, WorkGroup)} onFollow={follow}>
-                    Edit
-                  </Button>
-                  <Button
-                    variant="primary"
-                    onClick={() =>
-                      visit.openInEditor({
-                        kind: 'statement',
-                        workGroup: WorkGroup,
-                        sql: executeCommand(statement.StatementName),
-                      })
-                    }
-                  >
-                    Open in query editor
-                  </Button>
-                </>
+                <Button
+                  onClick={() => {
+                    // Kept for a dialog opened again only while it says that the emulator cannot delete.
+                    if (!unavailable) removal.clear();
+                    setConfirming(true);
+                  }}
+                >
+                  Delete
+                </Button>
+              )}
+              {statement !== undefined && (
+                <Button href={editPath(PREPARED_STATEMENTS_PATH, StatementName, WorkGroup)} onFollow={follow}>
+                  Edit
+                </Button>
+              )}
+              {statement !== undefined && (
+                <Button
+                  variant="primary"
+                  onClick={() =>
+                    visit.openInEditor({
+                      kind: 'statement',
+                      workGroup: WorkGroup,
+                      sql: executeCommand(statement.StatementName),
+                      definition: statement.QueryStatement,
+                    })
+                  }
+                >
+                  Open in query editor
+                </Button>
               )}
             </SpaceBetween>
           }
