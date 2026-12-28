@@ -1,0 +1,118 @@
+import FormField from '@cloudscape-design/components/form-field';
+import type { SelectProps } from '@cloudscape-design/components/select';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import { useRef, useState } from 'react';
+
+import { ChoiceSelect } from '../../../../components/choice-select';
+import type { ChoiceSource } from '../../../../components/use-paged-choices';
+import { listRoutingRegions, type RoutingRegion } from '../../../../lib/ec2-regions';
+import { relatedKeys, REPLICA_OPERATIONS } from '../../replica-api';
+import { regionSource } from '../../region';
+import { checkInitialSettings, EMPTY_INITIAL_SETTINGS } from '../initial-settings/initial-settings';
+import { InitialSettingsFields, type InitialSettingsRef } from '../initial-settings/initial-settings-fields';
+import { ChangeDialog } from './change-dialog';
+import { replicaChange, type RegionalDialogProps } from './regional-change';
+import { useSourceRead } from './use-source-read';
+
+export const CREATE_REPLICA = 'Create replica';
+export const REPLICA_SETTINGS = 'The replica has its own description, tags and policy.';
+
+/** The unoccupied Regions and the initial settings of a new replica, blank on each opening. */
+export function CreateReplicaDialog({
+  connection,
+  metadata,
+  place,
+  changes,
+  blockedReason,
+  onDismiss,
+}: RegionalDialogProps) {
+  const [destination, setDestination] = useState<RoutingRegion>();
+  const [draft, setDraft] = useState(EMPTY_INITIAL_SETTINGS);
+  const [tried, setTried] = useState(false);
+  const select = useRef<SelectProps.Ref>(null);
+  const settings = useRef<InitialSettingsRef>(null);
+  const source = useSourceRead(connection.engineOrigin, place.source);
+  const pending = changes.pending !== undefined;
+  const check = checkInitialSettings(draft);
+
+  const occupied = relatedKeys(metadata).some(({ region }) => region === destination?.name);
+  const destinationError = occupied
+    ? `A related key is already in ${destination?.name ?? ''}. Choose another Region.`
+    : tried && destination === undefined
+      ? 'Choose a Region for the replica.'
+      : undefined;
+
+  const regions = regionSource(connection.engineOrigin);
+  const destinations: ChoiceSource<RoutingRegion> = {
+    ...regions,
+    key: ['kms', 'replica-destinations', place.source.keyId, place.home],
+    read: async (at, _text, _token, signal) => {
+      const [all, current] = await Promise.all([listRoutingRegions(at, signal), source.read(at, signal)]);
+      const taken = new Set((current === null ? [] : relatedKeys(current)).map(({ region }) => region));
+      return { items: all.filter(({ name }) => name !== place.home && !taken.has(name)) };
+    },
+  };
+
+  const configuration = JSON.stringify([destination?.name, draft.policyMode, draft.bypassLockoutCheck]);
+  const unavailable = changes.isUnavailable({ operation: REPLICA_OPERATIONS.replicate, configuration });
+
+  const handleSubmit = (isOpen: () => boolean) => {
+    setTried(true);
+    if (destination === undefined || occupied) {
+      select.current?.focus();
+      return;
+    }
+    if (check.firstInvalid !== undefined) {
+      settings.current?.focusInvalid(check);
+      return;
+    }
+    void changes.submit(replicaChange(place, destination.name, configuration, check.settings), {
+      isOpen,
+      close: onDismiss,
+    });
+  };
+
+  return (
+    <ChangeDialog
+      title={CREATE_REPLICA}
+      size="large"
+      changes={changes}
+      connection={connection}
+      source={source}
+      blockedReason={
+        blockedReason ??
+        (unavailable
+          ? `Not implemented by the emulator (${REPLICA_OPERATIONS.replicate}) for these choices.`
+          : undefined)
+      }
+      onDismiss={onDismiss}
+      onSubmit={handleSubmit}
+    >
+      <SpaceBetween size="l">
+        <FormField label="Replica Region" description={REPLICA_SETTINGS} errorText={destinationError}>
+          <ChoiceSelect<RoutingRegion>
+            source={destinations}
+            connection={connection}
+            things="Regions"
+            none="No other Regions available."
+            placeholder="Choose a Region"
+            triggerVariant="option"
+            invalid={destinationError !== undefined}
+            held={pending ? 'The replica is being requested.' : undefined}
+            selectRef={select}
+            value={destination}
+            onChange={setDestination}
+          />
+        </FormField>
+        <InitialSettingsFields
+          ref={settings}
+          value={draft}
+          check={check}
+          showErrors={tried}
+          disabled={pending}
+          onChange={(change) => setDraft((current) => ({ ...current, ...change }))}
+        />
+      </SpaceBetween>
+    </ChangeDialog>
+  );
+}

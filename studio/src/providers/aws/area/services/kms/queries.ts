@@ -1,5 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import type { KeyMetadata } from '@aws-sdk/client-kms';
+import { useQueries, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 import { reportedServiceCode, type RequestFailure } from '../../../../../lib/aws/request';
 import type { AreaConnection } from '../../components/emulator-line';
@@ -19,6 +20,10 @@ export const KMS_KEYS = {
   list: ['kms', 'keys'],
   listIn: (region?: string) => ['kms', 'keys', region ?? DEFAULT_REGION],
   detail: panelKey('key'),
+  /** A key's row among the related keys of another Region. */
+  related: panelKey('related-key'),
+  /** The rows of every Region's key with this ID. */
+  relatedTo: (keyId: string) => ['kms', 'related-key', keyId],
   aliases: panelKey('aliases'),
   tags: panelKey('tags'),
   policyNames: panelKey('policy-names'),
@@ -50,8 +55,14 @@ let visits = 0;
 export function useKmsKey(endpoint: string | undefined, keyId: string, enabled: boolean, region?: string) {
   const [visit] = useState(() => (visits += 1));
   const [generation, setGeneration] = useState(0);
+  const queryKey = [...KMS_KEYS.detail(keyId, region), endpoint, visit, generation];
+  const show = useShownKey();
+  const shown = useRef(queryKey);
+  useLayoutEffect(() => {
+    shown.current = queryKey;
+  });
   const query = useQuery({
-    queryKey: [...KMS_KEYS.detail(keyId, region), endpoint, visit, generation],
+    queryKey,
     queryFn: ({ signal }) => describeKey(endpoint ?? noEndpoint(), keyId, signal, region),
     enabled: enabled && endpoint !== undefined,
     retry: false,
@@ -61,7 +72,52 @@ export function useKmsKey(endpoint: string | undefined, keyId: string, enabled: 
     key: query.isError ? undefined : query.data,
     failure: query.isError ? failureOf(query.error, KMS_OPERATIONS.describeKey) : undefined,
     refresh: () => setGeneration((current) => current + 1),
+    /** For another reader of the same regional key: called as its read starts, it gives what shows the answer here. */
+    observe: useCallback(() => show(shown.current), [show]),
   };
+}
+
+export type ShowKey = (metadata: KeyMetadata | null, signal: AbortSignal) => Promise<void>;
+
+/** Shows a DescribeKey answer read elsewhere in the query that holds the key, in place of a read still under way. */
+export function useShownKey(): (queryKey: QueryKey) => ShowKey {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (queryKey) => async (metadata, signal) => {
+      const exact = { queryKey, exact: true };
+      if (queryClient.getQueryCache().find(exact) === undefined) return;
+      await queryClient.cancelQueries(exact);
+      if (!signal.aborted) queryClient.setQueryData(queryKey, metadata);
+    },
+    [queryClient],
+  );
+}
+
+/** The related keys of other Regions, each described in its own. One that fails says nothing of the others. */
+export function useRelatedKeyStates(
+  endpoint: string | undefined,
+  keys: readonly { keyId: string; region: string }[],
+  offline: RequestFailure | undefined,
+) {
+  return useQueries({
+    queries: keys.map(({ keyId, region }) => ({
+      queryKey: [...KMS_KEYS.related(keyId, region), endpoint],
+      queryFn: ({ signal }: { signal: AbortSignal }) => describeKey(endpoint ?? noEndpoint(), keyId, signal, region),
+      enabled: endpoint !== undefined && offline === undefined,
+      retry: false,
+      gcTime: 0,
+    })),
+  }).map((query) => ({
+    /** `null` when KMS does not find the key in that Region. */
+    key: query.isError ? undefined : query.data,
+    failure: query.isError
+      ? failureOf(query.error, KMS_OPERATIONS.describeKey)
+      : query.data === undefined && !query.isFetching
+        ? offline
+        : undefined,
+    reading: query.isFetching,
+    retry: () => void query.refetch(),
+  }));
 }
 
 /** A connection failure reported by the frame before the page issues a read. */

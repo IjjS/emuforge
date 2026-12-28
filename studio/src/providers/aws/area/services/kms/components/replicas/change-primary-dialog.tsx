@@ -1,0 +1,135 @@
+import Box from '@cloudscape-design/components/box';
+import FormField from '@cloudscape-design/components/form-field';
+import SpaceBetween from '@cloudscape-design/components/space-between';
+import { useState } from 'react';
+
+import type { RequestFailure } from '../../../../../../../lib/aws/request';
+import { ChoiceSelect } from '../../../../components/choice-select';
+import type { ChoiceSource } from '../../../../components/use-paged-choices';
+import { failureOf } from '../../../../components/use-token-listing';
+import { describeKey, KMS_OPERATIONS } from '../../api';
+import { canBecomePrimary, relatedKeys, REPLICA_OPERATIONS, type RelatedKey } from '../../replica-api';
+import { ChangeDialog } from './change-dialog';
+import { primaryChange, type RegionalDialogProps } from './regional-change';
+import { useSourceRead } from './use-source-read';
+
+export const CHANGE_PRIMARY = 'Change primary Region';
+
+/** A replica as its own Region describes it. */
+interface ReplicaState extends RelatedKey {
+  state: string | undefined;
+  failure?: RequestFailure;
+}
+
+function stateText({ state, failure }: ReplicaState): string {
+  if (failure === undefined) return state ?? 'Not found';
+  return `${failure.operation} failed${failure.kind === 'other' ? ` (${failure.code})` : ''}`;
+}
+
+const isEligible = ({ state }: ReplicaState) => canBecomePrimary(state);
+
+/** The replicas of the key, each read in its Region as the choices open, and the confirmation of one. */
+export function ChangePrimaryDialog({
+  connection,
+  metadata,
+  place,
+  changes,
+  blockedReason,
+  onDismiss,
+}: RegionalDialogProps) {
+  const [chosen, setChosen] = useState<ReplicaState>();
+  const [latest, setLatest] = useState<readonly ReplicaState[]>();
+  const source = useSourceRead(connection.engineOrigin, place.source);
+  const pending = changes.pending !== undefined;
+
+  const replicas: ChoiceSource<ReplicaState> = {
+    key: ['kms', 'primary-candidates', place.source.keyId, place.home],
+    endpoint: connection.engineOrigin,
+    operation: KMS_OPERATIONS.describeKey,
+    filtering: 'local',
+    readAgainOnOpen: true,
+    read: async (at, _text, _token, signal) => {
+      const current = await source.read(at, signal);
+      const listed = current === null ? [] : relatedKeys(current).filter(({ role }) => role === 'replica');
+      let refused: unknown;
+      const states = await Promise.all(
+        listed.map(async (replica): Promise<ReplicaState> => {
+          try {
+            const answer = await describeKey(at, replica.keyId, signal, replica.region);
+            return { ...replica, state: answer?.KeyState };
+          } catch (error) {
+            signal.throwIfAborted();
+            refused ??= error;
+            return { ...replica, state: undefined, failure: failureOf(error, KMS_OPERATIONS.describeKey) };
+          }
+        }),
+      );
+      setLatest(states);
+      if (states.some(isEligible)) return { items: states };
+      // Without every answer, that no replica is Enabled is not known.
+      if (refused !== undefined) throw refused;
+      return { items: [] };
+    },
+    optionOf: (replica) => ({
+      value: replica.region,
+      label: replica.region,
+      description: `${stateText(replica)} · ${replica.arn}`,
+      ...(isEligible(replica) ? {} : { disabled: true, disabledReason: 'Only an Enabled replica can be the primary.' }),
+    }),
+  };
+
+  const related = chosen === undefined || relatedKeys(metadata).some(({ arn }) => arn === chosen.arn);
+  const value = latest?.find(({ arn }) => arn === chosen?.arn) ?? chosen;
+  const lost = value !== undefined && !(related && isEligible(value));
+  const destination = value === undefined || lost ? undefined : value.region;
+  const unavailable =
+    destination !== undefined &&
+    changes.isUnavailable({ operation: REPLICA_OPERATIONS.promote, configuration: destination });
+
+  return (
+    <ChangeDialog
+      title={CHANGE_PRIMARY}
+      changes={changes}
+      connection={connection}
+      source={source}
+      blockedReason={
+        blockedReason ??
+        (unavailable
+          ? `Not implemented by the emulator (${REPLICA_OPERATIONS.promote}) for this Region.`
+          : destination === undefined
+            ? 'Choose an Enabled replica.'
+            : undefined)
+      }
+      onDismiss={onDismiss}
+      onSubmit={(isOpen) => {
+        if (destination === undefined) return;
+        void changes.submit(primaryChange(place, destination), { isOpen, close: onDismiss });
+      }}
+    >
+      <SpaceBetween size="m">
+        <FormField
+          label="New primary Region"
+          errorText={lost ? `The replica in ${value.region} is no longer Enabled. Choose another Region.` : undefined}
+        >
+          <ChoiceSelect<ReplicaState>
+            source={replicas}
+            connection={connection}
+            things="replicas"
+            none="No enabled replicas available."
+            placeholder="Choose a replica"
+            triggerVariant="option"
+            invalid={lost}
+            held={pending ? 'The change is being requested.' : undefined}
+            value={value}
+            onChange={setChosen}
+          />
+        </FormField>
+        {destination !== undefined && (
+          <Box variant="p">
+            Make {destination} the primary and {place.home} a replica?
+          </Box>
+        )}
+      </SpaceBetween>
+    </ChangeDialog>
+  );
+}

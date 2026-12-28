@@ -10,7 +10,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Tabs from '@cloudscape-design/components/tabs';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
 import { CopyValue } from '../../../components/copy-value';
 import { ReadFailure } from '../../../components/failure-states';
@@ -27,9 +27,13 @@ import { Labels } from '../components/labels/labels';
 import { KeyState } from '../components/lifecycle/key-state';
 import { Lifecycle } from '../components/lifecycle/lifecycle';
 import { useLifecycleAction, type LifecycleAction } from '../components/lifecycle/use-lifecycle-action';
+import { ChangeNotice, changeAnnouncement } from '../components/replicas/change-notice';
+import type { KeyPlace } from '../components/replicas/regional-change';
+import { RelatedKeys } from '../components/replicas/related-keys';
 import { Rotation } from '../components/rotation/rotation';
 import { KEY_LIST_PATH, regionalPath } from '../paths';
-import { connectionFailure, KMS_KEYS, readFailureState, useKmsKey } from '../queries';
+import { connectionFailure, KMS_KEYS, readFailureState, useKmsKey, useShownKey } from '../queries';
+import { useKeyChanges } from '../reconcile';
 import { DEFAULT_REGION } from '../region';
 import { RegionSection } from '../region-field';
 import { useRegionScope } from '../region-scope';
@@ -139,6 +143,13 @@ function KeyVisit({
       retryRequested.current = false;
     };
   }, []);
+  const noticeHadFocus = useRef(false);
+  const captureNoticeFocus = useCallback((notice: HTMLDivElement | null) => {
+    if (notice === null) return;
+    return () => {
+      noticeHadFocus.current = notice.contains(notice.ownerDocument.activeElement);
+    };
+  }, []);
   const offline = connectionFailure(connection, KMS_OPERATIONS.describeKey);
   if (retriedConnection !== undefined && retriedConnection !== connection.result) setRetriedConnection(undefined);
   const attemptedRetry = retriedConnection !== undefined && retriedConnection === connection.result;
@@ -147,6 +158,24 @@ function KeyVisit({
   // A new query generation cannot confirm the write with a cached or already in-flight answer.
   const action = useLifecycleAction(connection, keyId, read.refresh, region);
   const confirmReadback = action.confirmReadback;
+  // An accepted regional change is held here, above the panels, which a missing key takes away.
+  const changes = useKeyChanges(connection);
+  const { outstanding } = changes;
+  const confirmingChange = outstanding?.phase === 'reading';
+  const home = region ?? DEFAULT_REGION;
+  const { engineOrigin } = connection;
+  const { observe } = read;
+  const showKey = useShownKey();
+  const place = useMemo<KeyPlace>(
+    () => ({
+      source: { keyId, region, observe },
+      home,
+      observeRelated: (relatedId, relatedRegion) => () =>
+        showKey([...KMS_KEYS.related(relatedId, relatedRegion), engineOrigin]),
+      refreshRelated: () => void queryClient.invalidateQueries({ queryKey: KMS_KEYS.relatedTo(keyId) }),
+    }),
+    [engineOrigin, home, keyId, observe, queryClient, region, showKey],
+  );
   useLayoutEffect(() => {
     if (read.key !== undefined) confirmReadback();
   }, [confirmReadback, read.key]);
@@ -196,17 +225,29 @@ function KeyVisit({
     if (focused instanceof HTMLButtonElement) revealBelowStickyBreadcrumbs(focused);
   }, [failure, read.key, refreshButton]);
 
+  useLayoutEffect(() => {
+    // A confirmed change takes its Refresh or Retry away.
+    if (outstanding !== undefined || !noticeHadFocus.current) return;
+    noticeHadFocus.current = false;
+    if (document.activeElement === document.body) refreshButton.current?.focus();
+  }, [outstanding, refreshButton]);
+
   const handleRefresh = () => {
-    if (refreshing) return;
+    if (refreshing || confirmingChange) return;
     if (offline !== undefined) setRetriedConnection(connection.result);
-    setRefreshing(true);
-    const endpoint = connection.engineOrigin;
-    // Keep the previous metadata mounted while this visit's query reads again.
-    const detail = { queryKey: [...KMS_KEYS.detail(keyId, region), endpoint] };
-    void queryClient
-      .cancelQueries(detail)
-      .then(() => queryClient.invalidateQueries(detail))
-      .finally(() => setRefreshing(false));
+    if (outstanding === undefined) {
+      setRefreshing(true);
+      // Keep the previous metadata mounted while this visit's query reads again.
+      const detail = { queryKey: [...KMS_KEYS.detail(keyId, region), connection.engineOrigin] };
+      void queryClient
+        .cancelQueries(detail)
+        .then(() => queryClient.invalidateQueries(detail))
+        .finally(() => setRefreshing(false));
+      place.refreshRelated();
+    } else {
+      // The readback of an outstanding change describes this key and its related keys again.
+      changes.resume();
+    }
     const panelReads = [
       KMS_KEYS.aliases(keyId, region),
       KMS_KEYS.tags(keyId, region),
@@ -232,7 +273,7 @@ function KeyVisit({
               ref={refreshButton}
               iconName="refresh"
               ariaLabel="Refresh"
-              loading={refreshing}
+              loading={refreshing || confirmingChange}
               loadingText="Refreshing key metadata"
               onClick={handleRefresh}
             />
@@ -245,7 +286,15 @@ function KeyVisit({
       <div className="aws-area-announcer" role="status" aria-atomic="true">
         {refreshing ? '' : metadataAnnouncement}
       </div>
+      <div className="aws-area-announcer" role="status" aria-label="Requested change status" aria-atomic="true">
+        {changeAnnouncement(outstanding)}
+      </div>
       <SpaceBetween size="l">
+        {outstanding !== undefined && (
+          <div ref={captureNoticeFocus}>
+            <ChangeNotice change={outstanding} connection={connection} onResume={handleRefresh} />
+          </div>
+        )}
         {failure !== undefined && (
           <div ref={captureRetryFocus}>
             <Container>
@@ -293,8 +342,21 @@ function KeyVisit({
                   content:
                     metadata !== undefined && metadata !== null ? (
                       <SpaceBetween size="l">
-                        <KeyDetails action={action} metadata={metadata as ReadKey} statusNote={statusNote} />
+                        <KeyDetails
+                          action={
+                            confirmingChange && !action.confirmingState ? { ...action, confirmingState: true } : action
+                          }
+                          metadata={metadata as ReadKey}
+                          statusNote={statusNote}
+                        />
                         <KeyConfiguration metadata={metadata} />
+                        <RelatedKeys
+                          connection={connection}
+                          metadata={metadata}
+                          place={place}
+                          changes={changes}
+                          busy={action.pending !== undefined || action.confirmingState}
+                        />
                       </SpaceBetween>
                     ) : null,
                 },
