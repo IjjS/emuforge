@@ -3,10 +3,18 @@ import { useCallback, useLayoutEffect, useRef, useState, type FocusEvent } from 
 /**
  * Keeps the keyboard in a dialog whose Retry goes as its read starts, or as the connection is lost. The dialog's status
  * takes the focus and holds it while the read goes on, has `failed` again or waits for the connection; the form takes
- * it, before the fields, once the dialog has `recovered`. A focus that was moved elsewhere in the meantime is left
- * where it is.
+ * it, before the fields, once the dialog is `ready` and `connected`. A focus that was moved elsewhere in the meantime is
+ * left where it is.
  */
-export function useDialogRetryFocus({ recovered, failed }: { recovered: boolean; failed: boolean }) {
+export function useDialogRetryFocus({
+  ready,
+  connected,
+  failed,
+}: {
+  ready: boolean;
+  connected: boolean;
+  failed: boolean;
+}) {
   const form = useRef<HTMLDivElement>(null);
   const status = useRef<HTMLDivElement>(null);
   /** From the removal of a focused Retry for as long as the status holds the focus in its place. */
@@ -33,17 +41,17 @@ export function useDialogRetryFocus({ recovered, failed }: { recovered: boolean;
     }
     const target = form.current;
     // A form without fields is nowhere to resume. The status then says why there are none.
-    if (!recovered || target === null || target.textContent === '') return;
+    if (!ready || !connected || target === null || target.textContent === '') return;
     // Focusable for this alone: a press between the fields is not to put the focus on their form.
     target.tabIndex = -1;
     target.focus({ preventScroll: true });
     target.scrollIntoView?.({ block: 'start', inline: 'nearest' });
   });
 
-  // A failure is taller than the line it takes the place of.
+  // A failure is taller than the line it takes the place of, and an answer can bring fields that push the status down.
   useLayoutEffect(() => {
-    if (failed && waiting.current) status.current?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
-  }, [failed]);
+    if ((failed || ready) && waiting.current) status.current?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+  }, [failed, ready]);
 
   return {
     /** Which of the two has the focus itself, and shows it. */

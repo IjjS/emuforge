@@ -1511,10 +1511,17 @@ describe('the focus of a Retry while the connection is lost', () => {
     expect(status(name)).toHaveTextContent('is not answering');
     expect(status(name)).toContainElement(retries()[0] as HTMLElement);
 
-    given = undefined;
+    const last = deferred();
+    given = () => last.promise;
     pressRetry();
+    await waitFor(() => expect(status(name)).toHaveTextContent('Reading the key again…'));
+    const reveal = vi.fn();
+    status(name).scrollIntoView = reveal;
+    await last.resolve(describeIn(held, WEST));
     await waitFor(() => expect(status(name)).toHaveTextContent(RECONNECT));
     expectFocusOnStatus(name);
+    // The answer can bring fields above it.
+    expect(reveal).toHaveBeenCalled();
     await page.reconnect();
     await waitFor(() => expect(form(name)).toHaveFocus());
     expectFocusOnForm(name);

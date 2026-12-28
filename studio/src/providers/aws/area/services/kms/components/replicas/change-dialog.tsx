@@ -80,7 +80,7 @@ export function ChangeDialog({
     status,
     statusEvents,
     retryRegion,
-  } = useDialogRetryFocus({ recovered: ready && !changes.disconnected, failed: failed !== undefined });
+  } = useDialogRetryFocus({ ready, connected: !changes.disconnected, failed: failed !== undefined });
   // The replicas are described by the operation that describes the key.
   const ofReplicas = source.failure === undefined && held?.things === 'replicas';
   const subject = ofReplicas ? held.things : (SUBJECTS[failed?.operation ?? ''] ?? 'key');
