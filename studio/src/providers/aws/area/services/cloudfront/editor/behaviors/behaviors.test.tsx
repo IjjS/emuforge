@@ -872,6 +872,11 @@ describe('stored cache policy', () => {
     return select('Cache policy', index).findTrigger().getElement();
   }
 
+  function loadMoreButton(index: number) {
+    const footer = select('Cache policy', index).findDropdownFooter()?.getElement();
+    return footer && createWrapper(footer).findButton()?.getElement();
+  }
+
   function policyReads() {
     return readChoices.mock.calls.filter(([operation]) => operation === 'ListCachePolicies').map(([, token]) => token);
   }
@@ -911,7 +916,8 @@ describe('stored cache policy', () => {
         for (const page of index === 1 ? later.keys() : []) {
           const shown = page === 0 ? 'cache-id' : `other-${page}`;
           await waitFor(() => expect(control.findDropdown().findOptionByValue(shown)).not.toBeNull());
-          fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+          await waitFor(() => expect(loadMoreButton(index)).toHaveAccessibleName('Load more'));
+          act(() => loadMoreButton(index)?.click());
         }
         await waitFor(() =>
           expect(control.findDropdown().findOptionByValue(id)?.findDescription()?.getElement()).toHaveTextContent(

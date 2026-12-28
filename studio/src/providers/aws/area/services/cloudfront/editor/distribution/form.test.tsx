@@ -244,7 +244,12 @@ async function chooseHeld(label: string, value: string, index?: number) {
 async function chooseCustomPolicy(index: number) {
   const control = select('Cache policy', index);
   await act(async () => control.openDropdown());
-  fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+  const loadMore = () => {
+    const footer = control.findDropdownFooter()?.getElement();
+    return footer && createWrapper(footer).findButton()?.getElement();
+  };
+  await waitFor(() => expect(loadMore()).toHaveAccessibleName('Load more'));
+  act(() => loadMore()?.click());
   await waitFor(() => expect(control.findDropdown().findOptionByValue(CUSTOM_POLICY)).not.toBeNull());
   act(() => control.selectOptionByValue(CUSTOM_POLICY));
 }
@@ -1235,18 +1240,20 @@ describe('a stale version', () => {
     expect(write).toHaveBeenCalledTimes(1);
   }
 
-  async function discardAnswer(answer: string) {
+  /** The dialog's answers in the order its footer shows them. */
+  const ANSWERS = ['Keep editing', 'Discard'] as const;
+
+  async function discardAnswer(answer: (typeof ANSWERS)[number]) {
     await waitFor(() =>
       expect(createWrapper().findModal()?.findHeader().getElement()).toHaveTextContent('Discard what you entered?'),
     );
     const answers = createWrapper().findModal()?.findFooter()?.findAllButtons() ?? [];
-    return present(
-      answers.find((item) => item.getElement().textContent === answer),
-      answer,
-    ).getElement();
+    const chosen = present(answers[ANSWERS.indexOf(answer)], answer).getElement();
+    expect(chosen).toHaveAccessibleName(answer);
+    return chosen;
   }
 
-  async function answerDiscard(answer: string) {
+  async function answerDiscard(answer: (typeof ANSWERS)[number]) {
     fireEvent.click(await discardAnswer(answer));
     expect(createWrapper().findModal()).toBeNull();
   }
