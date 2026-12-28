@@ -16,14 +16,17 @@ import {
   type ReadFailureState,
 } from '../../../components/failure-states';
 import { creationDateText } from '../../../components/format-date';
-import { usePageFlash } from '../../../components/page-flash';
+import { usePageFlash, type FlashItem } from '../../../components/page-flash';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { failureOf, usePageSignal, type TokenListing } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
-import { ACTION_OPERATIONS, type DbInstance } from '../api';
+import { ACTION_OPERATIONS, OPERATIONS, type DbInstance } from '../api';
+import { RdsReadFailure } from '../components/db-snapshot-read-failure';
 import { InstanceActions } from '../components/instance-actions';
 import { StatusValue } from '../components/status';
+import { refreshGuidance, useAcceptedOperation, useHeldAfterRestore } from '../db-snapshot-accepted';
+import { unsupportedControl } from '../db-snapshot-unsupported';
 import {
   clusterHref,
   CREATE_INSTANCE_PATH,
@@ -34,7 +37,7 @@ import {
   NONE,
 } from '../format';
 import { useInstanceAction, useInstanceListing } from '../queries';
-import { ACTION_LABELS, ACTION_RESULTS, actionTarget, type ActionTarget, type InstanceAction } from '../status';
+import { ACTION_LABELS, actionResultText, actionTarget, type ActionTarget, type InstanceAction } from '../status';
 
 // The DB instances, S1 (issue 573, design tasks 1 and 3): every DB instance of the emulator, a page of
 // `DescribeDBInstances` at a time on the API's markers, in the API's order, a cluster's members among them. For the
@@ -80,11 +83,15 @@ export function InstanceListPage({ connection }: { connection: AreaConnection })
   const [announcement, announce] = useAnnouncer();
   const [selectedId, setSelectedId] = useState<string>();
   const [pending, setPending] = useState(false);
+  const [deleteRefusal, setDeleteRefusal] = useState<FlashItem>();
+  const [deleteUnavailable, setDeleteUnavailable] = useState(false);
 
   const listing = useInstanceListing(connection.engineOrigin);
   const { items, refresh, currentPage, goToPage } = listing;
   const state = bodyState(listing, connection);
   const loaded = items !== undefined;
+  const [accepted, accept] = useAcceptedOperation(items);
+  const held = useHeldAfterRestore(listing.failure);
 
   const handleRetry = useCallback(() => {
     refresh();
@@ -117,28 +124,35 @@ export function InstanceListPage({ connection }: { connection: AreaConnection })
   const rows = items ?? [];
   const selected = rows.find((row) => row.id === selectedId);
 
-  const handleAction = (action: InstanceAction, target: ActionTarget) => {
+  const handleAction = (action: InstanceAction, target: ActionTarget, finalSnapshotName?: string) => {
     if (pending) {
       return;
     }
     const signal = pageSignal();
     setPending(true);
-    act(action, target.id, signal).then(
+    setDeleteRefusal(undefined);
+    act(action, target.id, signal, finalSnapshotName).then(
       () => {
         if (signal.aborted) return;
         setPending(false);
-        flash.show([{ type: 'success', content: `${ACTION_RESULTS[action]} ${target.id}` }]);
+        if (action === 'delete') accept(OPERATIONS.deleteDBInstance);
+        flash.show([{ type: 'success', content: actionResultText(action, target.id, finalSnapshotName) }]);
       },
       (error: unknown) => {
         if (signal.aborted) return;
         setPending(false);
-        flash.show([
-          actionFailureItem(
-            failureOf(error, ACTION_OPERATIONS[action]),
-            `${ACTION_LABELS[action]} DB instance ${target.id}`,
-            connection.engineOrigin,
-          ),
-        ]);
+        const failure = failureOf(error, ACTION_OPERATIONS[action]);
+        const item = actionFailureItem(
+          failure,
+          `${ACTION_LABELS[action]} DB instance ${target.id}`,
+          connection.engineOrigin,
+        );
+        if (action === 'delete' && failure.kind !== 'not-implemented') {
+          setDeleteRefusal(item);
+          return;
+        }
+        if (action === 'delete') setDeleteUnavailable(true);
+        flash.show([item]);
       },
     );
   };
@@ -220,7 +234,12 @@ export function InstanceListPage({ connection }: { connection: AreaConnection })
       </Box>
     );
   } else if (state.kind === 'failure') {
-    empty = <ReadFailure state={state.failure} onRetry={handleRetry} />;
+    const shown = {
+      state: state.failure,
+      guidance: refreshGuidance(accepted, INSTANCES_WORD),
+      onRetry: handleRetry,
+    };
+    empty = held === undefined ? <ReadFailure {...shown} /> : <RdsReadFailure failure={held} {...shown} />;
   }
 
   return (
@@ -250,10 +269,18 @@ export function InstanceListPage({ connection }: { connection: AreaConnection })
             counter={items === undefined ? undefined : counterText(items.length, listing.openEnd)}
             actions={
               <SpaceBetween direction="horizontal" size="xs">
-                <Button iconName="refresh" ariaLabel="Refresh" loading={listing.loading} onClick={refresh} />
+                <Button
+                  iconName="refresh"
+                  ariaLabel="Refresh"
+                  loading={listing.loading}
+                  {...unsupportedControl(held)}
+                  onClick={refresh}
+                />
                 <InstanceActions
                   instance={selected === undefined ? undefined : actionTarget(selected)}
                   pending={pending}
+                  deleteRefusal={deleteRefusal}
+                  deleteUnavailable={deleteUnavailable}
                   onAction={handleAction}
                 />
                 <Button variant="primary" href={CREATE_INSTANCE_PATH} onFollow={handleFollow}>

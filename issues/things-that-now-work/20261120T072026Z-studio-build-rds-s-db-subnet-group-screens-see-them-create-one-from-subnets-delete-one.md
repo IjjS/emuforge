@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|rds.subnet-groups|not-built
-Issue-Check-Ids:
+Issue-Check-Ids: studio.rds-request-subnet-group-vpcs studio.rds-request-subnet-group-subnets studio.rds-request-subnet-group-pages studio.rds-request-subnet-group-pages-next studio.rds-request-subnet-group-create studio.rds-request-subnet-group-create-tags studio.rds-request-subnet-group-delete
 Issue-Commit: 4fe827cf353b884942e2cae067a6fb063e5d2f0f
 
 # Build RDS's DB subnet group screens: see them, create one from subnets, delete one

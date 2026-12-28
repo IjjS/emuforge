@@ -422,7 +422,7 @@ describe('the DB instances list', () => {
     ['Reboot', 'available', 'RebootDBInstance'],
     ['Delete', 'available', 'DeleteDBInstance'],
   ] as const) {
-    it(`a refusal of "${name}" → the emulator's code and message in the flash, the dialog closed, the row as it was; a 501 → not implemented`, async () => {
+    it(`a refusal of "${name}" → the emulator's code and message, a delete's in its open dialog and any other's in the flash, the row as it was; a 501 → not implemented`, async () => {
       answer({ '': { instances: [instance('app-db', status)] } });
       vi.mocked(api.actOnInstance).mockRejectedValue(
         new RequestError({
@@ -444,11 +444,16 @@ describe('the DB instances list', () => {
         }
       };
       await press();
-      await waitFor(() => {
+      const refusal = await screen.findByText(/Instance app-db is not in available state\./);
+      expect(refusal).toHaveTextContent('InvalidDBInstanceState');
+      if (name === 'Delete') {
+        const dialog = screen.getByRole('dialog');
+        expect(dialog).toContainElement(refusal);
+        expect(flashes('error')).toEqual([]);
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      } else {
         expect(flashes('error')).toHaveLength(1);
-      });
-      expect(flashes('error')[0]).toContain('InvalidDBInstanceState');
-      expect(flashes('error')[0]).toContain('Instance app-db is not in available state.');
+      }
       expect(screen.queryByRole('dialog')).toBeNull();
       expect(rows()[0]?.[1]).toBe(status);
 

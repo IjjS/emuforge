@@ -34,6 +34,7 @@ beforeEach(() => {
         action,
         `<DBClusterSnapshots><DBClusterSnapshot>
         <DBClusterSnapshotIdentifier>external-snap</DBClusterSnapshotIdentifier>
+        <DBClusterSnapshotArn>arn:aws:rds:us-east-1:000000000000:cluster-snapshot:external-snap</DBClusterSnapshotArn>
         <DBClusterIdentifier>former-cluster</DBClusterIdentifier>
         <Engine>aurora-postgresql</Engine>
         <Status>available</Status>
@@ -62,7 +63,15 @@ describe('RDS cluster snapshot requests', () => {
     const signal = new AbortController().signal;
     const first = await listClusterSnapshots(ENDPOINT, undefined, signal);
     expect(first).toEqual({
-      items: [{ id: 'external-snap', sourceId: 'former-cluster', engine: 'aurora-postgresql', status: 'available' }],
+      items: [
+        {
+          id: 'external-snap',
+          arn: 'arn:aws:rds:us-east-1:000000000000:cluster-snapshot:external-snap',
+          sourceId: 'former-cluster',
+          engine: 'aurora-postgresql',
+          status: 'available',
+        },
+      ],
       next: 'continuation',
     });
     expect(await listClusterSnapshots(ENDPOINT, first.next, signal)).toEqual({ items: first.items });

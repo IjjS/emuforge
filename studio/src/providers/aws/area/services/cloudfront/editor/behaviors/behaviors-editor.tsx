@@ -37,13 +37,13 @@ import {
 import { BooleanField, HeldBehaviorField } from './behavior-fields';
 import { settings } from './fixed-options';
 import { ForwardingEditor, MethodsEditor } from './forwarding-editor';
+import { useStoredChoice } from './stored-choice';
 import { TrustEditor } from './trust-editor';
 import type { BehaviorErrors, PathBehaviorsErrors } from './validation';
 
 const PROTOCOLS = settings(['allow-all', 'https-only', 'redirect-to-https'] as const, 'as the viewer protocol policy');
 
 const RESOURCE_FIELDS = [
-  { field: 'CachePolicyId', label: 'Cache policy', source: cachePolicyChoices },
   { field: 'OriginRequestPolicyId', label: 'Origin request policy', source: originRequestPolicyChoices },
   { field: 'ResponseHeadersPolicyId', label: 'Response headers policy', source: responseHeadersPolicyChoices },
   { field: 'FieldLevelEncryptionId', label: 'Field-level encryption config', source: encryptionChoices },
@@ -77,6 +77,13 @@ function BehaviorFields<T extends DefaultCacheBehavior>({
     id === undefined || status === 'renamed'
       ? undefined
       : (targets.options.find(({ value }) => value === id) ?? { value: id, label: id, description });
+
+  const cachePolicies = cachePolicyChoices(connection.engineOrigin);
+  const storedPolicyId = draft.starting?.CachePolicyId;
+  const storedPolicy = useStoredChoice(
+    cachePolicies,
+    storedPolicyId && storedPolicyId === behavior.CachePolicyId ? storedPolicyId : undefined,
+  );
 
   function change<K extends keyof DefaultCacheBehavior>(field: K, value: DefaultCacheBehavior[K]) {
     onChange({ ...draft, behavior: withField<DefaultCacheBehavior, K>(behavior, field, value) as T });
@@ -155,6 +162,19 @@ function BehaviorFields<T extends DefaultCacheBehavior>({
             }
           />
         ))}
+      </ColumnLayout>
+      {/* A cache policy excludes forwarded values and TTLs, so its error stands beside them. */}
+      <ColumnLayout columns={2}>
+        <HeldBehaviorField
+          label="Cache policy"
+          connection={connection}
+          source={cachePolicies}
+          value={behavior.CachePolicyId}
+          stored={storedPolicy}
+          error={errors.CachePolicyId}
+          optional
+          onChange={(value) => change('CachePolicyId', value)}
+        />
       </ColumnLayout>
       <ForwardingEditor draft={draft} errors={errors} onChange={onChange} />
       <TrustEditor draft={draft} connection={connection} errors={errors} onChange={onChange} />

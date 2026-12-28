@@ -43,6 +43,8 @@ export const RDS_KEYS = {
   /** S6's DB instances of one DB cluster; with no identifier, of every cluster. */
   members: (clusterId?: string, ...parts: unknown[]) =>
     clusterId === undefined ? [...RDS_KEY, 'members'] : [...RDS_KEY, 'members', clusterId, ...parts],
+  /** The DB snapshots of DB instances. */
+  snapshots: (...parts: unknown[]) => [...RDS_KEY, 'db-snapshots', ...parts],
   /** A form's choices, by what they are of ("engine-versions", "subnet-groups", …) and filter. */
   choices: (of?: string, ...filters: unknown[]) =>
     of === undefined ? [...RDS_KEY, 'choices'] : [...RDS_KEY, 'choices', of, ...filters],
@@ -161,19 +163,20 @@ export function useClusterSignIn(endpoint: string | undefined, clusterId: string
 /**
  * "Start", "Stop", "Reboot", "Delete" of one DB instance, as the page that holds it sends it. Once it is answered, 200
  * or a failure, the instance lists and that instance are read again, and so is everything the folder holds of DB
- * clusters: a member's change or delete changes its cluster's.
+ * clusters: a member's change or delete changes its cluster's. A delete can make a DB snapshot, so those are read again
+ * too. A read that started before the answer is dropped first, one with nothing shown yet included.
  */
 export function useInstanceAction(
   endpoint: string | undefined,
-): (action: InstanceAction, id: string, signal: AbortSignal) => Promise<void> {
+): (action: InstanceAction, id: string, signal: AbortSignal, finalSnapshotName?: string) => Promise<void> {
   const client = useQueryClient();
   return useCallback(
-    async (action: InstanceAction, id: string, signal: AbortSignal) => {
+    async (action: InstanceAction, id: string, signal: AbortSignal, finalSnapshotName?: string) => {
       if (endpoint === undefined) {
         noEndpoint();
       }
       try {
-        await actOnInstance(endpoint, action, id, signal);
+        await actOnInstance(endpoint, action, id, signal, finalSnapshotName);
       } finally {
         for (const queryKey of [
           RDS_KEYS.instances(),
@@ -181,8 +184,9 @@ export function useInstanceAction(
           RDS_KEYS.clusters(),
           RDS_KEYS.cluster(),
           RDS_KEYS.members(),
+          ...(action === 'delete' ? [RDS_KEYS.snapshots()] : []),
         ]) {
-          void client.invalidateQueries({ queryKey });
+          void client.cancelQueries({ queryKey }).then(() => client.invalidateQueries({ queryKey }));
         }
       }
     },
