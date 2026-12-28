@@ -205,14 +205,19 @@ test('studio.rds-instances-made-elsewhere-are-shown', async ({ ctx, page }) => {
         reported.groups.flatMap((each) => [each.id, ...(each.status === undefined ? [] : [each.status])]),
       );
 
-      const tags = await rowsOf(tableOf(main, 'Tags'));
-      expect(tags, 'the tags').toEqual(
-        expect.arrayContaining([
-          { Key: 'Team', Value: 'checks' },
-          { Key: 'Stage', Value: 'local' },
-        ]),
-      );
-      expect(tags.length, 'the number of tags, as the emulator reports').toBe(Object.keys(reported.tags).length);
+      const tags = tableOf(main, 'Tags');
+      await expect
+        .poll(async () => {
+          const rows = await rowsOf(tags);
+          return { count: rows.length, tags: rows.map(({ Key, Value }) => ({ Key, Value })) };
+        }, { message: 'the tags and their count, as the emulator reports', timeout: 30_000 })
+        .toEqual({
+          count: Object.keys(reported.tags).length,
+          tags: expect.arrayContaining([
+            { Key: 'Team', Value: 'checks' },
+            { Key: 'Stage', Value: 'local' },
+          ]),
+        });
     },
   );
 
