@@ -13,7 +13,7 @@ import type { TagRow } from '../../../lib/tag-rows';
 import type { AthenaRead } from '../queries';
 import { AthenaReadFailure } from '../shared/read-failure';
 import { useAthenaPage } from '../shared/visit';
-import { useSaveTags, useUntagResource } from './queries';
+import { useUntagResource, type useSaveTags } from './queries';
 import { clearRefusal, unavailableReason } from './refusals';
 import { AddTagsDialog, RemoveTagsDialog } from './tag-dialogs';
 import { TextValue } from './values';
@@ -42,12 +42,12 @@ interface WorkGroupTagsProps {
   name: string;
   arn: AthenaRead<string>;
   listing: TokenListing<TagRow>;
+  save: ReturnType<typeof useSaveTags>;
 }
 
 /** The group's tags. They have reads of their own, so neither they nor the group's settings hide the other. */
-export function WorkGroupTags({ name, arn, listing }: WorkGroupTagsProps) {
+export function WorkGroupTags({ name, arn, listing, save }: WorkGroupTagsProps) {
   const { visit } = useAthenaPage();
-  const save = useSaveTags();
   const removal = useUntagResource();
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [open, setOpen] = useState<OpenDialog>();
@@ -63,7 +63,8 @@ export function WorkGroupTags({ name, arn, listing }: WorkGroupTagsProps) {
   const failure = arn.failure ?? listing.failure;
   const unsupported = unavailableReason(failure);
   const selectedTags = (current ?? []).filter(({ key }) => selected.includes(key));
-  const unread = arn.value === undefined || current === undefined ? 'The current tags are not loaded.' : undefined;
+  const unread =
+    unsupported ?? (arn.value === undefined || current === undefined ? 'The current tags are not loaded.' : undefined);
   const addReason = unavailableReason(save.failure) ?? unread;
   const removeReason =
     unavailableReason(removal.failure) ??

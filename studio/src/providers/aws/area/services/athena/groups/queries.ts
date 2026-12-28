@@ -54,9 +54,9 @@ export function useWorkGroupArn(name: string) {
 
 /**
  * The tags of `arn`. Nothing is read until it is known. Once the emulator said that it does not implement the read, it
- * is not sent again, also when the ARN is read anew.
+ * is not sent again, also when the ARN is read anew. A save reads the tags too, so its failure can say the same.
  */
-export function useTagListing(arn: string | undefined): TokenListing<TagRow> {
+export function useTagListing(arn: string | undefined, saveFailure: RequestFailure | undefined): TokenListing<TagRow> {
   const [unsupported, setUnsupported] = useState<RequestFailure>();
   const listing = useAthenaListing({
     key: [LIST_TAGS_FOR_RESOURCE, arn ?? null],
@@ -64,7 +64,10 @@ export function useTagListing(arn: string | undefined): TokenListing<TagRow> {
     read: async (endpoint, token, signal) =>
       arn === undefined ? { items: [] } : listTagsForResource(endpoint, arn, token, signal),
   });
-  if (unsupported === undefined && listing.failure?.kind === 'not-implemented') setUnsupported(listing.failure);
+  const refusal = [listing.failure, saveFailure].find(
+    (failure) => failure?.kind === 'not-implemented' && failure.operation === LIST_TAGS_FOR_RESOURCE,
+  );
+  if (unsupported === undefined && refusal !== undefined) setUnsupported(refusal);
   return unsupported === undefined ? listing : { ...listing, items: undefined, failure: unsupported, loading: false };
 }
 
