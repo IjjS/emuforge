@@ -16,7 +16,7 @@ import type { MaterialTarget } from '../../import-api';
 import { keyPath } from '../../paths';
 import { readFailureState } from '../../queries';
 import { useRotationRetryFocus } from '../rotation/use-rotation-retry-focus';
-import { importGuidance, NO_TARGET } from './replica-actions';
+import { importGuidance, NO_TARGET, type ReplicaAction } from './replica-actions';
 import type { ReplicaMaterialRead } from './use-replica-material';
 
 /** The version of the primary that an import is about, with where it was read. */
@@ -46,6 +46,40 @@ export function TargetValues({
   );
 }
 
+/** `text` with each Region it names as a fixed value, which never breaks inside. */
+function WithRegions({ text, regions }: { text: string; regions: readonly string[] }) {
+  const pieces = regions.reduce<string[]>(
+    (all, region) =>
+      all.flatMap((piece) =>
+        regions.includes(piece)
+          ? [piece]
+          : piece.split(region).flatMap((part, index) => (index === 0 ? [part] : [region, part])),
+      ),
+    [text],
+  );
+  return pieces.map((piece, index) =>
+    // The pieces of one text never move, so their place is their identity.
+    regions.includes(piece) ? <ValueText key={index} kind="fixed" value={piece} /> : piece,
+  );
+}
+
+/** What an import for `target` does to the replica in `home`, as a paragraph. */
+export function ActionGuidance({
+  action,
+  target,
+  home,
+}: {
+  action: ReplicaAction | 'wait';
+  target: MaterialTarget;
+  home: string;
+}) {
+  return (
+    <Box variant="p">
+      <WithRegions text={importGuidance(action, target, home)} regions={[target.region, home]} />
+    </Box>
+  );
+}
+
 /** What the primary selects for an Enabled symmetric replica, with the one import that follows from it. */
 export function ReplicaTarget({
   connection,
@@ -70,6 +104,7 @@ export function ReplicaTarget({
     const place = `${operation} in ${region}`;
     return {
       place,
+      region,
       type: state?.type ?? 'warning',
       first: state?.first ?? 'the key was not found',
       firstText: state?.firstText ?? 'the key was not found',
@@ -107,10 +142,10 @@ export function ReplicaTarget({
       )}
       {failed.length > 0 && (
         <div ref={retryRegion}>
-          {failed.map(({ place, type, first, detail }) => (
+          {failed.map(({ place, region, type, first, detail }) => (
             <div key={place}>
               <StatusIndicator type={type}>
-                {place}: {first}
+                <WithRegions text={place} regions={[region]} />: {first}
               </StatusIndicator>
               {detail !== undefined && <Box variant="small">{detail}</Box>}
             </div>
@@ -136,7 +171,7 @@ export function ReplicaTarget({
               </Link>
             }
           />
-          <Box variant="p">{importGuidance(decision.action, decision.target, home)}</Box>
+          <ActionGuidance action={decision.action} target={decision.target} home={home} />
         </SpaceBetween>
       )}
     </Container>
