@@ -1,5 +1,6 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type Query } from '@tanstack/react-query';
 
+import { RequestError } from '../../../../../lib/aws/request';
 import { noEndpoint } from '../../components/use-token-listing';
 import { RDS_KEY, RDS_KEYS, useRdsRead, type RdsRead } from './queries';
 import {
@@ -30,16 +31,22 @@ const HOLDERS: Readonly<Record<TaggedKind, readonly (readonly unknown[])[]>> = {
   'cluster-snapshot': [[...RDS_KEY, 'cluster-snapshots']],
 };
 
+/** A read the emulator answered 501 is not sent again by a write. */
+const canReadAgain = ({ state: { error } }: Query) =>
+  !(error instanceof RequestError && error.failure.kind === 'not-implemented');
+
 /**
- * The writes of one tag. Once one is accepted, the reads that hold the resource are made again, and one that started
- * before it is dropped; a refusal changes nothing, so nothing is read again. The tags themselves are read again by
- * the section that shows them.
+ * The writes of one tag. Once one is accepted, the reads that hold the resource are made again where they can be, and
+ * one that started before it is dropped; a refusal changes nothing, so nothing is read again. The tags themselves are
+ * read again by the section that shows them.
  */
 export function useResourceTagActions(endpoint: string | undefined, kind: TaggedKind) {
   const client = useQueryClient();
   const refreshHolders = () => {
     for (const queryKey of HOLDERS[kind]) {
-      void client.cancelQueries({ queryKey }).then(() => client.invalidateQueries({ queryKey }));
+      void client
+        .cancelQueries({ queryKey })
+        .then(() => client.invalidateQueries({ queryKey, predicate: canReadAgain }));
     }
   };
   return {

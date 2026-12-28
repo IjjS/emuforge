@@ -494,6 +494,94 @@ describe.each(SURFACES)('the tags of %s', (_, surface) => {
     expect(tagRows()).toEqual(expected);
     expect(flashes('success')).toEqual([`Tag new saved on ${target}.`]);
   });
+
+  it('are changed and read again while the resource read is not implemented, which is not sent again', async () => {
+    hold(surface, [['kept', '1']]);
+    await openTags(surface, true);
+    await expectTags([['kept', '1']]);
+
+    // The page's own read is refused; the list held open beside a database's page is still answered.
+    const answered = handlers.get(read);
+    handlers.set(read, (input) =>
+      surface.listed || Object.values(input).includes(id)
+        ? refused('NotImplemented', '', 501)
+        : (answered?.(input) ?? ''),
+    );
+    fireEvent.click(control('Refresh'));
+    await waitFor(() => expect(resourceProblem(surface)).toContain(`501 Not Implemented for ${read}`));
+    await expectTags([['kept', '1']]);
+
+    /** One accepted write, and the reads of the resource it led to. */
+    const write = async (name: string, change: (dialog: Dialog) => void, result: string, rows: string[][]) => {
+      const reads = inputsOf(read).length;
+      const lists = inputsOf(LIST).length;
+      const dialog = await press(name);
+      change(dialog);
+      submit(dialog, name);
+      await expectSuccess(result);
+      await expectTags(rows);
+      await act(async () => undefined);
+      expect(inputsOf(LIST).slice(lists)).toEqual([{ ResourceName: arn }]);
+      return inputsOf(read).slice(reads);
+    };
+    const saved = `Tag new saved on ${target}.`;
+    const both = [
+      ['kept', '1'],
+      ['new', 'Empty string'],
+    ];
+    const others = await write('Add tag', (dialog) => enter(dialog, 'Key', 'new'), saved, both);
+    expect(others).toHaveLength(surface.listed ? 0 : 1);
+    expect(others.flatMap((input) => Object.values(input))).not.toContain(id);
+    expect(resourceProblem(surface)).toContain(`501 Not Implemented for ${read}`);
+
+    await select('new');
+    const removed = await write('Remove tag', () => undefined, `Tag new removed from ${target}.`, [['kept', '1']]);
+    expect(removed).toHaveLength(surface.listed ? 0 : 1);
+    expect(removed.flatMap((input) => Object.values(input))).not.toContain(id);
+
+    // Once a new connection answers the read, a write leads to it again.
+    handlers.set(read, answered ?? (() => ''));
+    connect(NOT_STARTED);
+    connect(CONNECTED);
+    await waitFor(() => expect(resourceProblem(surface)).not.toContain('501 Not Implemented'));
+    await waitFor(() => expect(isDisabled(control('Refresh'))).toBe(false));
+    if (surface.listed) {
+      // The list of DB cluster snapshots closes the tags when the connection returns.
+      await select(id);
+      fireEvent.click(control('Tags'));
+      await expectTags([['kept', '1']]);
+    }
+    const again = await write('Add tag', (dialog) => enter(dialog, 'Key', 'new'), saved, both);
+    expect(again).toHaveLength(surface.listed ? 1 : 2);
+  });
+});
+
+it('the tags of a DB instance just restored are changed without its unsupported read being sent again', async () => {
+  const RESTORE = 'RestoreDBInstanceFromDBSnapshot';
+  hold(SNAPSHOT, []);
+  hold(INSTANCE, [['team', 'studio']]);
+  handlers.set(RESTORE, () => RESOURCES[INSTANCE.read]?.([INSTANCE]).replace(/<\/?DBInstances>/g, '') ?? '');
+  const router = open(`${SNAPSHOT.path}/restore/${SNAPSHOT.id}`);
+  fireEvent.change(await screen.findByRole('textbox', { name: 'DB instance identifier' }), {
+    target: { value: INSTANCE.id },
+  });
+  fireEvent.click(control('Restore DB snapshot'));
+  await waitFor(() => expect(router.state.location.pathname).toBe(INSTANCE.path));
+  await expectSuccess(`Restore requested for ${INSTANCE.id}.`);
+  await expectTags([['team', 'studio']]);
+
+  handlers.set(INSTANCE.read, () => refused('NotImplemented', '', 501));
+  fireEvent.click(control('Refresh'));
+  await waitFor(() => expect(resourceProblem(INSTANCE)).toContain(`501 Not Implemented for ${INSTANCE.read}`));
+  await expectTags([['team', 'studio']]);
+  const reads = inputsOf(INSTANCE.read).length;
+  await select('team');
+  submit(await press('Remove tag'), 'Remove tag');
+  await expectSuccess('Tag team removed from DB instance app-db.');
+  await waitFor(() => expect(emptySlot()).toHaveTextContent(/^No tags found\.$/));
+  await act(async () => undefined);
+  expect(inputsOf(INSTANCE.read)).toHaveLength(reads);
+  expect(resourceProblem(INSTANCE)).toContain(`501 Not Implemented for ${INSTANCE.read}`);
 });
 
 const USED = 'This key is already used. Edit its value instead.';
