@@ -2378,19 +2378,20 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
         },
       );
 
-      it('the options scrolled away from the highlighted choice, the list left in sight → it stays open', async () => {
+      it('the options scrolled away from the highlighted choice → the list closes to its field, the choice kept', async () => {
         await resizeOnChoice('sent');
         select().findFilteringInput()?.findNativeInput().keydown(40);
         places = { ...FITS, choice: [140, 184] };
         fireEvent.wheel(optionsList(), { deltaY: 400 });
         places = { ...FITS, choice: [-300, -256] };
         fireEvent.scroll(optionsList());
-        await layOut({ ...FITS, choice: [-300, -256] });
+        await frames();
         expect(isOpen()).toBe(true);
-        expect(holder('sent')).toHaveFocus();
-        expect(movesOfPage()).toEqual([]);
-        select().selectOptionByValue('b');
-        expect(chosen).toEqual([thing('a'), thing('b')]);
+        await layOut({ ...FITS, choice: [-300, -256] });
+        expect(isOpen()).toBe(false);
+        expect(select().findTrigger().getElement()).toHaveFocus();
+        expect(triggerText()).toContain('a');
+        expect(chosen).toEqual([thing('a')]);
       });
 
       it('the list closed and opened again before it → the new opening is left alone', async () => {

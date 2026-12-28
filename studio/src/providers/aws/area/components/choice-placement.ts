@@ -287,17 +287,15 @@ export function keepHighlighted(field: HTMLElement) {
 }
 
 /**
- * Whether a choice can be read in the open list: the one the keyboard is on, or any while it is on none or the developer
- * scrolled the options away from it. The list keeps the height it opened with, so what stands under the choices takes
- * their room as it grows with the window. Of a choice of several lines the first counts, which holds its name.
+ * Whether a choice can be read in the open list: the one the keyboard is on, or any while it is on none. The list keeps
+ * the height it opened with, so what stands under the choices takes their room as it grows with the window. Of a choice
+ * of several lines the first counts, which holds its name.
  */
 export function choiceInSight(field: HTMLElement): boolean {
   const options = field.querySelector('[role="listbox"]');
   if (options === null) return true;
   const choice = highlightedIn(field)?.choice;
-  if (choice === undefined || leftOutOfSight.get(field) === choice) {
-    return options.clientHeight >= Math.min(options.scrollHeight, ROW);
-  }
+  if (choice === undefined) return options.clientHeight >= Math.min(options.scrollHeight, ROW);
   const { top, height } = choice.getBoundingClientRect();
   if (height === 0) return true;
   const list = options.getBoundingClientRect();
