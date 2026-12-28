@@ -129,9 +129,14 @@ describe('the Work groups list', () => {
     await act(async () => preferences.findTriggerButton().click());
     const modal = present(preferences.findModal(), 'the dialog');
     await act(async () =>
-      present(modal.findPageSizePreference()?.findOptions()[0] ?? null, '5')
-        .findNativeInput()
-        .click(),
+      present(
+        modal
+          .findPageSizePreference()
+          ?.findOptions()
+          .map((option) => option.findNativeInput())
+          .find((input) => input.getElement().value === '5'),
+        'page size 5',
+      ).click(),
     );
     await act(async () => present(modal.findConfirmButton(), 'Confirm').click());
     await shows('a');
@@ -581,6 +586,66 @@ describe('the detail of a work group', () => {
     expect(offers('Delete')).toBe(true);
   });
 
+  const reads = () => [GET, IDENTITY, TAGS].map((operation) => athena.asks(operation).length);
+
+  it.each([
+    ['group', GET, [1, 2, 2]],
+    ['identity', IDENTITY, [2, 1, 0]],
+    ['tags', TAGS, [2, 2, 1]],
+  ])('refreshes the other sections when the read of the %s is not implemented', async (_what, operation, asked) => {
+    athena.handlers[operation] = missing;
+    const view = renderAthena(athena, REPORTS, pages);
+    const reason = new RegExp(`501 Not Implemented for ${operation}`);
+    await waitFor(() => expect(view.container.textContent).toMatch(reason));
+    await waitFor(() => expect(reads()).toEqual(asked.map((times) => Math.min(times, 1))));
+    await waitFor(() => expect(view.container.textContent).not.toContain('Loading'));
+    expect(isOff('Refresh')).toBe(false);
+    await press('Refresh');
+    await waitFor(() => expect(reads()).toEqual(asked));
+    await waitFor(() => expect(view.container.textContent).not.toContain('Loading'));
+    expect(view.container.textContent).toMatch(reason);
+    expect(isOff('Refresh tags')).toBe(operation !== GET);
+    await press('Refresh tags');
+    await waitFor(() => expect(reads()).toEqual(operation === GET ? [1, 2, 3] : asked));
+  });
+
+  it('offers no refresh once the emulator implements neither the group nor its tags', async () => {
+    athena.handlers[GET] = missing;
+    athena.handlers[TAGS] = missing;
+    renderAthena(athena, REPORTS, pages);
+    await waitFor(() => expect(isOff('Refresh')).toBe(true));
+    await press('Refresh');
+    await press('Refresh tags');
+    expect(reads()).toEqual([1, 1, 1]);
+  });
+
+  it('does not ask for the tags again when the identity recovers after they were not implemented', async () => {
+    athena.handlers[TAGS] = missing;
+    renderAthena(athena, REPORTS, pages);
+    await waitFor(() => expect(tagText()).toContain('501 Not Implemented for ListTagsForResource'));
+    athena.handlers[IDENTITY] = silent;
+    await press('Refresh');
+    await waitFor(() => expect(tagText()).toContain('Could not load the account identity for tags.'));
+    athena.handlers[IDENTITY] = () => account();
+    await press('Retry');
+    await waitFor(() => expect(tagText()).toContain('501 Not Implemented for ListTagsForResource'));
+    await waitFor(() => expect(valuesOf('ARN')[0]).toContain(ARN));
+    expect(athena.asks(TAGS)).toHaveLength(1);
+  });
+
+  it('asks once for a list the emulator does not implement, and takes no group for gone by it', async () => {
+    athena.handlers[GET] = () => refusal('WorkGroup is not found.');
+    athena.handlers[LIST] = missing;
+    renderAthena(athena, REPORTS, pages);
+    await waitFor(() => expect(athena.asks(LIST)).toHaveLength(1));
+    await press('Refresh');
+    await waitFor(() => expect(athena.asks(GET)).toHaveLength(2));
+    await screen.findByText(/WorkGroup is not found\./);
+    expect(screen.queryByText('Work group not found.')).toBeNull();
+    expect(sqlLinks()).toEqual(SQL_LINKS);
+    expect(athena.asks(LIST)).toHaveLength(1);
+  });
+
   it.each([
     ['denied', denied, /Access denied.*GetWorkGroup was refused: No permission\./, true],
     ['not implemented', missing, /501 Not Implemented for GetWorkGroup, so Studio cannot show the work group\./, false],
@@ -660,7 +725,10 @@ describe('the tags of a work group', () => {
   });
 
   it('warns of overwriting and sends only the rows that change something', async () => {
-    athena.handlers[TAG] = () => Response.json({});
+    athena.handlers[TAG] = () => {
+      athena.handlers[TAGS] = () => tagged({ env: 'dev', team: '', new: '' });
+      return Response.json({});
+    };
     await open();
     await press('Add or overwrite tags');
     expect(dialogText()).toContain('A matching key replaces its saved value.');
@@ -673,7 +741,6 @@ describe('the tags of a work group', () => {
     await enter(3, 'new', '');
     expect(dialogText()).toMatch(/These keys get a new value:team/);
     expect(dialogText()).toMatch(/already have this value and are not sent:env/);
-    athena.handlers[TAGS] = () => tagged({ env: 'dev', team: '', new: '' });
     await inDialog('Save tags');
     await waitFor(() => expect(flashText()).toBe('Tags updated.'));
     await noDialog();
@@ -687,6 +754,98 @@ describe('the tags of a work group', () => {
       },
     ]);
     await waitFor(() => expect(tagRows()).toHaveLength(3));
+  });
+
+  const twoPages = paged('Tags', [
+    [{ Key: 'env', Value: 'dev' }],
+    [
+      { Key: 'team', Value: 'a' },
+      { Key: 'owner', Value: 'b' },
+    ],
+  ]);
+
+  it('leaves out a tag that another page already holds with the same value', async () => {
+    athena.handlers[TAGS] = twoPages;
+    athena.handlers[TAG] = () => Response.json({});
+    await open();
+    await press('Add or overwrite tags');
+    await enter(1, 'team', 'a');
+    await inDialog('Save tags');
+    await waitFor(() => expect(dialogText()).toContain('Nothing to save'));
+    expect(dialogText()).toMatch(/already have this value and are not sent:team/);
+    expect(isSendable('Save tags')).toBe(false);
+    expect(athena.asks(TAG)).toEqual([]);
+    expect(athena.asks(TAGS).slice(1)).toEqual([{ ResourceARN: ARN }, { ResourceARN: ARN, NextToken: 't1' }]);
+    await addRow();
+    await enter(2, 'new', 'c');
+    expect(dialogText()).not.toContain('Nothing to save');
+    await inDialog('Save tags');
+    await waitFor(() => expect(flashText()).toBe('Tags updated.'));
+    expect(athena.asks(TAG)).toEqual([{ ResourceARN: ARN, Tags: [{ Key: 'new', Value: 'c' }] }]);
+  });
+
+  it('warns of a key that another page holds before it overwrites it', async () => {
+    athena.handlers[TAGS] = twoPages;
+    athena.handlers[TAG] = () => Response.json({});
+    await open();
+    await press('Add or overwrite tags');
+    await enter(1, 'team', 'z');
+    await addRow();
+    await enter(2, 'owner', 'b');
+    expect(dialogText()).not.toContain('These keys get a new value');
+    await inDialog('Save tags');
+    await waitFor(() => expect(dialogText()).toContain('Tags not saved yet'));
+    expect(dialogText()).toMatch(/These keys get a new value:team/);
+    expect(dialogText()).toMatch(/already have this value and are not sent:owner/);
+    expect(entered()).toEqual([
+      ['team', 'z'],
+      ['owner', 'b'],
+    ]);
+    expect(athena.asks(TAG)).toEqual([]);
+    expect(flashText()).toBe('');
+    await inDialog('Save tags');
+    await waitFor(() => expect(flashText()).toBe('Tags updated.'));
+    await noDialog();
+    expect(athena.asks(TAG)).toEqual([{ ResourceARN: ARN, Tags: [{ Key: 'team', Value: 'z' }] }]);
+  });
+
+  it.each([
+    ['refused', () => refusal(), /Load tags failed.*InvalidRequestException: Not now\..*nothing was saved/, true],
+    ['left without an engine', lost, /The EmuForge engine at .* did not answer.*nothing was saved/, true],
+    ['not implemented', missing, /501 Not Implemented for ListTagsForResource.*nothing was saved/, false],
+  ])('keeps what was entered when the comparison is %s', async (_what, answer, reason, again) => {
+    athena.handlers[TAG] = () => Response.json({});
+    await open();
+    athena.handlers[TAGS] = ({ NextToken: token }) =>
+      token === undefined ? Response.json({ Tags: [{ Key: 'env', Value: 'dev' }], NextToken: 't1' }) : answer();
+    await press('Add or overwrite tags');
+    await enter(1, 'key', 'value');
+    await inDialog('Save tags');
+    await waitFor(() => expect(dialogText()).toMatch(reason));
+    // The change was never sent, so nothing says that it may have been made.
+    expect(dialogText()).not.toContain('may have made the change');
+    expect(entered()).toEqual([['key', 'value']]);
+    expect(isSendable('Save tags')).toBe(again);
+    expect(athena.asks(TAG)).toEqual([]);
+    if (!again) return;
+    athena.handlers[TAGS] = twoPages;
+    await inDialog('Save tags');
+    await waitFor(() => expect(flashText()).toBe('Tags updated.'));
+    expect(athena.asks(TAG)).toEqual([{ ResourceARN: ARN, Tags: [{ Key: 'key', Value: 'value' }] }]);
+  });
+
+  it('sends nothing when the page is left during the comparison', async () => {
+    const view = await open();
+    await press('Add or overwrite tags');
+    await enter(1, 'key', 'value');
+    const answer = athena.hold(TAGS);
+    await inDialog('Save tags');
+    await waitFor(() => expect(athena.asks(TAGS)).toHaveLength(2));
+    await view.go(WORK_GROUPS_PATH);
+    await answer(0, tagged({ env: 'dev' }));
+    await shows('primary');
+    expect(athena.asks(TAG)).toEqual([]);
+    expect(flashText()).toBe('');
   });
 
   it('shows the rule of a row and sends nothing until every row follows it', async () => {
@@ -797,14 +956,16 @@ describe('the tags of a work group', () => {
     ['answers', () => tagged({ env: 'test' }), /envtest/],
     ['fails', () => refusal(), /Could not load tags\./],
   ])('keeps the success when the new read of the tags %s before the group', async (_what, answer, shown) => {
-    athena.handlers[TAG] = () => Response.json({});
+    athena.handlers[TAG] = () => {
+      athena.handlers[TAGS] = answer;
+      return Response.json({});
+    };
     await open();
     const answerGroup = athena.hold(GET);
     await press('Refresh');
     await ready();
     await press('Add or overwrite tags');
     await enter(1, 'env', 'test');
-    athena.handlers[TAGS] = answer;
     await inDialog('Save tags');
     await waitFor(() => expect(tagText()).toMatch(shown));
     expect(flashText()).toBe('Tags updated.');
@@ -814,11 +975,14 @@ describe('the tags of a work group', () => {
   });
 
   it('shows no out-of-date tags after a change, and allows none to start from them', async () => {
-    athena.handlers[TAG] = () => Response.json({});
+    let answer = athena.hold(TAG);
+    athena.handlers[TAG] = () => {
+      answer = athena.hold(TAGS);
+      return Response.json({});
+    };
     await open();
     await press('Add or overwrite tags');
     await enter(1, 'env', 'test');
-    const answer = athena.hold(TAGS);
     await inDialog('Save tags');
     await noDialog();
     expect(tagText()).toContain('Loading tags…');
@@ -835,6 +999,7 @@ describe('the tags of a work group', () => {
     await press('Add or overwrite tags');
     await enter(1, 'key', 'value');
     await inDialog('Save tags');
+    await waitFor(() => expect(athena.asks(TAG)).toHaveLength(1));
     const form = present(dialog().findContent().find('form'), 'the form').getElement();
     await act(async () => fireEvent.submit(form));
     await inDialog('Cancel');

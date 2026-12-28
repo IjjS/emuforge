@@ -135,10 +135,19 @@ function WorkGroupView({ name }: { name: string }) {
     ? 'The primary work group cannot be deleted.'
     : (unavailableReason(deletion.failure) ?? unread);
 
+  // A read the emulator does not implement is not sent again. The others are refreshed without it.
+  const groupUnsupported = unavailableReason(read.failure);
+  const arnUnsupported = unavailableReason(arn.failure);
+  const tagsUnsupported = arnUnsupported ?? unavailableReason(tags.failure);
+  const refreshReason =
+    groupUnsupported !== undefined && tagsUnsupported !== undefined
+      ? `${groupUnsupported} ${tagsUnsupported}`
+      : undefined;
+
   function handleRefresh() {
-    read.refresh();
-    arn.refresh();
-    if (arn.value !== undefined) tags.refresh();
+    if (groupUnsupported === undefined) read.refresh();
+    if (arnUnsupported === undefined) arn.refresh();
+    if (tagsUnsupported === undefined && arn.value !== undefined) tags.refresh();
   }
 
   return (
@@ -147,7 +156,13 @@ function WorkGroupView({ name }: { name: string }) {
         variant="h1"
         actions={
           <SpaceBetween direction="horizontal" size="xs">
-            <Button iconName="refresh" ariaLabel="Refresh" onClick={handleRefresh} />
+            <Button
+              iconName="refresh"
+              ariaLabel="Refresh"
+              disabled={refreshReason !== undefined}
+              disabledReason={refreshReason}
+              onClick={handleRefresh}
+            />
             {!isAbsent && (
               <Button
                 disabled={deleteReason !== undefined}
