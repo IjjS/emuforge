@@ -12,7 +12,7 @@ import type { AreaConnection } from '../../../../components/emulator-line';
 import { ReadFailure } from '../../../../components/failure-states';
 import { creationDateText } from '../../../../components/format-date';
 import { ValueText } from '../../../../components/value-text';
-import { importRefusal } from '../../import-api';
+import { importRefusal, takesPrimaryMaterial } from '../../import-api';
 import {
   hasMaterialRecords,
   holdsImportedMaterial,
@@ -25,8 +25,13 @@ import { connectionFailure, readFailureState, useKeyMaterials } from '../../quer
 import type { KeyChanges } from '../../reconcile';
 import { useRotationRetryFocus } from '../rotation/use-rotation-retry-focus';
 import { DELETE_MATERIAL, DeleteMaterialDialog, KEY_ALONE } from './delete-material-dialog';
-import { IMPORT_MATERIAL, ImportMaterialDialog } from './import-material-dialog';
+import { ImportMaterialDialog } from './import-material-dialog';
 import type { MaterialPlace } from './material-change';
+import { IMPORT_MATERIAL } from './material-text';
+import { importAction, type ReplicaAction } from './replica-actions';
+import { ReplicaImportDialog } from './replica-import-dialog';
+import { ReplicaTarget } from './replica-target';
+import type { ReplicaMaterialRead } from './use-replica-material';
 
 const TITLE = 'Key material';
 
@@ -161,6 +166,7 @@ export function KeyMaterial({
   metadata,
   place,
   changes,
+  replica,
   revision,
   busy,
 }: {
@@ -168,12 +174,14 @@ export function KeyMaterial({
   metadata: KeyMetadata;
   place: MaterialPlace;
   changes: KeyChanges;
+  /** What the primary of an Enabled symmetric replica lets it take. */
+  replica: ReplicaMaterialRead;
   /** Another number reads the records again from their first page. */
   revision: number;
   /** Another change of the key itself is in flight or not read back yet. */
   busy: boolean;
 }) {
-  const [open, setOpen] = useState<'import' | 'delete'>();
+  const [open, setOpen] = useState<'import' | 'delete' | ReplicaAction>();
   if (!isExternal(metadata)) return null;
 
   const records = hasMaterialRecords(metadata);
@@ -187,18 +195,24 @@ export function KeyMaterial({
     (changes.disconnected ? 'Reconnect to the emulator to use this action.' : undefined);
   const blockedReason = changes.held ?? stateReason ?? waitReason;
   const importReason = changes.held ?? importRefusal(metadata) ?? waitReason;
+  const fromPrimary = takesPrimaryMaterial(metadata);
+  const offered = importAction(fromPrimary ? replica.decision : undefined, place.home);
+  const offeredReason =
+    changes.held ??
+    (offered.action === undefined ? (offered.reason ?? importRefusal(metadata)) : undefined) ??
+    waitReason;
   const unavailable =
     !records && changes.isUnavailable({ operation: MATERIAL_OPERATIONS.delete, configuration: KEY_ALONE });
   const openReason =
     blockedReason ?? (unavailable ? `Not implemented by the emulator (${MATERIAL_OPERATIONS.delete}).` : undefined);
 
-  const action = (label: string, dialog: 'import' | 'delete', disabledReason: string | undefined) => (
+  const action = (label: string, disabledReason: string | undefined, onOpen: () => void) => (
     <Button
       disabled={disabledReason !== undefined}
       {...(disabledReason === undefined ? {} : { disabledReason })}
       onClick={() => {
         changes.clearFailure();
-        setOpen(dialog);
+        onOpen();
       }}
     >
       {label}
@@ -206,29 +220,48 @@ export function KeyMaterial({
   );
   const actions = (
     <SpaceBetween direction="horizontal" size="xs">
-      {action(DELETE_MATERIAL, 'delete', openReason)}
-      {action(IMPORT_MATERIAL, 'import', importReason)}
+      {action(DELETE_MATERIAL, openReason, () => setOpen('delete'))}
+      {!fromPrimary && action(IMPORT_MATERIAL, importReason, () => setOpen('import'))}
     </SpaceBetween>
   );
   const dialogProps = { connection, metadata, place, changes, onDismiss: () => setOpen(undefined) };
 
   return (
     <>
-      {records ? (
-        <MaterialRecords connection={connection} place={place} revision={revision} actions={actions} />
-      ) : (
-        <Container
-          header={
-            <Header variant="h2" actions={actions}>
-              {TITLE}
-            </Header>
-          }
-        >
-          KMS keeps no material records for this key spec. The key status and key configuration show what it returns of
-          the imported material.
-        </Container>
-      )}
+      <SpaceBetween size="l">
+        {fromPrimary && (
+          <ReplicaTarget
+            connection={connection}
+            keyId={place.source.keyId}
+            home={place.home}
+            metadata={metadata}
+            read={replica}
+            action={action(offered.label, offeredReason, () => {
+              // The dialog decides from the read of its own opening.
+              replica.startOver();
+              setOpen(offered.action);
+            })}
+          />
+        )}
+        {records ? (
+          <MaterialRecords connection={connection} place={place} revision={revision} actions={actions} />
+        ) : (
+          <Container
+            header={
+              <Header variant="h2" actions={actions}>
+                {TITLE}
+              </Header>
+            }
+          >
+            KMS keeps no material records for this key spec. The key status and key configuration show what it returns
+            of the imported material.
+          </Container>
+        )}
+      </SpaceBetween>
       {open === 'import' && <ImportMaterialDialog {...dialogProps} blockedReason={importReason} />}
+      {(open === 'stage' || open === 'sync' || open === 'reimport') && (
+        <ReplicaImportDialog {...dialogProps} read={replica} action={open} blockedReason={changes.held ?? waitReason} />
+      )}
       {open === 'delete' && <DeleteMaterialDialog {...dialogProps} blockedReason={blockedReason} />}
     </>
   );

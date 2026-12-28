@@ -1,6 +1,8 @@
 import { creationDateText } from '../../../../components/format-date';
 import type { KeyMaterial } from '../../material-api';
 
+export const IMPORT_MATERIAL = 'Import key material';
+
 /** What was returned of a version, beside its ID. */
 export function materialDescription({
   KeyMaterialState,

@@ -5,8 +5,12 @@ import {
   importFailed,
   importKeyMaterial,
   IMPORT_KEY_MATERIAL,
+  primaryOf,
+  stagingConfirmed,
+  syncedMaterial,
   type ImportTarget,
   type MaterialExpiry,
+  type MaterialTarget,
   type PreparedPackage,
 } from '../../import-api';
 import {
@@ -18,6 +22,14 @@ import {
 } from '../../material-api';
 import { readParticipants, type KeyChange, type Participant, type Readback } from '../../reconcile';
 import { changeKeyRotation, getKeyRotationStatus, listAllKeyRotations, ROTATION_OPERATIONS } from '../../rotation-api';
+import type { KeyPlace } from '../replicas/regional-change';
+import { readReplicaPair, type ReplicaReading } from './use-replica-material';
+
+/** An accepted import into a replica, and the primary's version it was meant for. */
+export interface SelectedImport {
+  action: 'stage' | 'sync';
+  target: MaterialTarget;
+}
 
 /** The regional key whose material a change is about, and how the page follows it. */
 export interface MaterialPlace {
@@ -26,6 +38,9 @@ export interface MaterialPlace {
   home: string;
   /** Reads the material records and the rotations the page shows again, from their first page. */
   refresh: () => void;
+  observeRelated: KeyPlace['observeRelated'];
+  /** Holds an accepted import whose complete readback did not show its material, or takes an earlier one away. */
+  holdUnverified: (selected: SelectedImport | undefined) => void;
 }
 
 /**
@@ -113,18 +128,24 @@ async function readPackage({ importToken, wrappedMaterial }: PackageFiles): Prom
   }
 }
 
+/** What is imported, and until when it is valid. */
+export interface ImportSettings {
+  target: ImportTarget;
+  expiry: MaterialExpiry;
+}
+
 /**
  * ImportKeyMaterial of one prepared package. An accepted change is kept for its readback, so sending it lets go of
- * the files: neither the readback nor a retry of it can reach them.
+ * the files: neither the readback nor a retry of it can reach them. `readback` is told what to say of the acceptance.
  */
-export function importChange(
-  place: MaterialPlace,
-  metadata: KeyMetadata,
+function packageChange(
+  { source, refresh, holdUnverified }: MaterialPlace,
   configuration: string,
-  settings: { target: ImportTarget; expiry: MaterialExpiry },
+  { target, expiry }: ImportSettings,
   files: PackageFiles,
+  readback: (accepted: () => string) => KeyChange['read'],
 ): KeyChange {
-  const { keyId, region } = place.source;
+  const { keyId, region } = source;
   const requested = 'Import requested.';
   let unsent: PackageFiles | undefined = files;
   let returnedId: string | undefined;
@@ -138,15 +159,67 @@ export function importChange(
       unsent = undefined;
       if (taken === undefined) throw importFailed();
       const prepared = await readPackage(taken);
-      const { target, expiry } = settings;
       const { materialId } = await importKeyMaterial(endpoint, keyId, prepared, target, expiry, signal, region);
       returnedId = materialId;
+      holdUnverified(undefined);
     },
-    read: readState(place, metadata, () =>
+    read: readback(() =>
       returnedId === undefined ? requested : `${requested} KMS returned material ID ${returnedId}.`,
     ),
-    refresh: place.refresh,
+    refresh,
   };
+}
+
+/** An import that this key alone decides on and shows. */
+export function importChange(
+  place: MaterialPlace,
+  metadata: KeyMetadata,
+  configuration: string,
+  settings: ImportSettings,
+  files: PackageFiles,
+): KeyChange {
+  return packageChange(place, configuration, settings, files, (accepted) => readState(place, metadata, accepted));
+}
+
+/** What a complete `reading` confirms of `selected`, `undefined` when it does not. */
+export function confirmedImport({ action, target }: SelectedImport, reading: ReplicaReading): string | undefined {
+  if (reading.outcome !== 'complete' || reading.primary === undefined) return undefined;
+  const { replica, primary } = reading;
+  if (action === 'stage') {
+    return stagingConfirmed(target, replica, primary)
+      ? `Material ${target.materialId} is pending on this replica.`
+      : undefined;
+  }
+  const shared = syncedMaterial(replica, primary);
+  return shared === undefined ? undefined : `This replica and its primary now use material ${shared}.`;
+}
+
+/**
+ * An import into an Enabled symmetric replica, read back from both keys. A complete reading ends the change whatever it
+ * shows, so the next import is decided from it. An import for `selected` that it does not confirm is held on the page.
+ */
+export function replicaImportChange(
+  place: MaterialPlace,
+  metadata: KeyMetadata,
+  configuration: string,
+  settings: ImportSettings,
+  files: PackageFiles,
+  selected: SelectedImport | undefined,
+): KeyChange {
+  return packageChange(place, configuration, settings, files, (accepted) => async (endpoint, signal) => {
+    const reading = await readReplicaPair(endpoint, place, primaryOf(metadata), signal);
+    if (reading.outcome === 'incomplete') return { outcome: 'unverified', reads: reading.reads };
+    if (selected === undefined) {
+      const { KeyState } = reading.replica.metadata;
+      return {
+        outcome: 'confirmed',
+        message: `${accepted()} KMS returns the key as ${KeyState ?? 'having no state'}.`,
+      };
+    }
+    const confirmed = confirmedImport(selected, reading);
+    if (confirmed === undefined) place.holdUnverified(selected);
+    return { outcome: 'confirmed', message: confirmed === undefined ? accepted() : `${accepted()} ${confirmed}` };
+  });
 }
 
 /** The 501 of a rotation is about imported material alone. */
