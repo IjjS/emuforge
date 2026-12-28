@@ -10,7 +10,7 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import Tabs from '@cloudscape-design/components/tabs';
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 import { CopyValue } from '../../../components/copy-value';
 import { ReadFailure } from '../../../components/failure-states';
@@ -18,6 +18,7 @@ import { creationDateText } from '../../../components/format-date';
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
+import { regionText } from '../../../lib/region-names';
 import type { ScreenPageProps } from '../../../screens';
 import { KMS_OPERATIONS } from '../api';
 import { Access } from '../components/access/access';
@@ -26,8 +27,11 @@ import { KeyState } from '../components/lifecycle/key-state';
 import { Lifecycle } from '../components/lifecycle/lifecycle';
 import { useLifecycleAction, type LifecycleAction } from '../components/lifecycle/use-lifecycle-action';
 import { Rotation } from '../components/rotation/rotation';
-import { KEY_LIST_PATH } from '../paths';
+import { KEY_LIST_PATH, regionalPath } from '../paths';
 import { connectionFailure, KMS_KEYS, readFailureState, useKmsKey } from '../queries';
+import { DEFAULT_REGION } from '../region';
+import { RegionSection } from '../region-field';
+import { useRegionScope } from '../region-scope';
 
 type ReadKey = KeyMetadata & { KeyId: string };
 
@@ -98,12 +102,26 @@ function KeyDetails({
   );
 }
 
-function KeyVisit({ connection, keyId }: Pick<ScreenPageProps, 'connection'> & { keyId: string }) {
+function KeyVisit({
+  connection,
+  keyId,
+  region,
+  attempted,
+  refreshButton,
+}: Pick<ScreenPageProps, 'connection'> & {
+  keyId: string;
+  /** The accepted signing Region, `undefined` for the default of an address without one. */
+  region: string | undefined;
+  /** The Region was read on request while the frame reported the connection down, so the key is read too. */
+  attempted: boolean;
+  refreshButton: RefObject<ButtonProps.Ref | null>;
+}) {
   const handleFollow = useFollow();
   const queryClient = useQueryClient();
-  const [retriedConnection, setRetriedConnection] = useState<ScreenPageProps['connection']['result']>();
+  const [retriedConnection, setRetriedConnection] = useState<ScreenPageProps['connection']['result']>(
+    attempted ? connection.result : undefined,
+  );
   const [refreshing, setRefreshing] = useState(false);
-  const refreshButton = useRef<ButtonProps.Ref>(null);
   const returnLink = useRef<LinkProps.Ref>(null);
   const panels = useRef<HTMLDivElement>(null);
   const hasShownMetadata = useRef(false);
@@ -124,9 +142,9 @@ function KeyVisit({ connection, keyId }: Pick<ScreenPageProps, 'connection'> & {
   if (retriedConnection !== undefined && retriedConnection !== connection.result) setRetriedConnection(undefined);
   const attemptedRetry = retriedConnection !== undefined && retriedConnection === connection.result;
   const canRead = offline === undefined || attemptedRetry;
-  const read = useKmsKey(connection.engineOrigin, keyId, canRead);
+  const read = useKmsKey(connection.engineOrigin, keyId, canRead, region);
   // A new query generation cannot confirm the write with a cached or already in-flight answer.
-  const action = useLifecycleAction(connection, keyId, read.refresh);
+  const action = useLifecycleAction(connection, keyId, read.refresh, region);
   const confirmReadback = action.confirmReadback;
   useLayoutEffect(() => {
     if (read.key !== undefined) confirmReadback();
@@ -175,7 +193,7 @@ function KeyVisit({ connection, keyId }: Pick<ScreenPageProps, 'connection'> & {
     refreshButton.current?.focus();
     const focused = document.activeElement;
     if (focused instanceof HTMLButtonElement) revealBelowStickyBreadcrumbs(focused);
-  }, [failure, read.key]);
+  }, [failure, read.key, refreshButton]);
 
   const handleRefresh = () => {
     if (refreshing) return;
@@ -183,19 +201,19 @@ function KeyVisit({ connection, keyId }: Pick<ScreenPageProps, 'connection'> & {
     setRefreshing(true);
     const endpoint = connection.engineOrigin;
     // Keep the previous metadata mounted while this visit's query reads again.
-    const detail = { queryKey: [...KMS_KEYS.detail(keyId), endpoint] };
+    const detail = { queryKey: [...KMS_KEYS.detail(keyId, region), endpoint] };
     void queryClient
       .cancelQueries(detail)
       .then(() => queryClient.invalidateQueries(detail))
       .finally(() => setRefreshing(false));
     const panelReads = [
-      ['kms', 'aliases', keyId],
-      ['kms', 'tags', keyId],
-      ['kms', 'policy-names', endpoint, keyId],
-      ['kms', 'default-policy', endpoint, keyId],
-      ['kms', 'grants', keyId],
-      ['kms', 'rotation-status', endpoint, keyId],
-      ['kms', 'rotation-history', keyId],
+      KMS_KEYS.aliases(keyId, region),
+      KMS_KEYS.tags(keyId, region),
+      KMS_KEYS.policyNames(keyId, region),
+      KMS_KEYS.defaultPolicy(keyId, region),
+      KMS_KEYS.grants(keyId, region),
+      KMS_KEYS.rotationStatus(keyId, region),
+      KMS_KEYS.rotationHistory(keyId, region),
     ];
     for (const queryKey of panelReads) {
       void queryClient.invalidateQueries({ queryKey });
@@ -207,6 +225,7 @@ function KeyVisit({ connection, keyId }: Pick<ScreenPageProps, 'connection'> & {
       header={
         <Header
           variant="h1"
+          description={`Region: ${regionText(region ?? DEFAULT_REGION)}`}
           actions={
             <Button
               ref={refreshButton}
@@ -245,7 +264,7 @@ function KeyVisit({ connection, keyId }: Pick<ScreenPageProps, 'connection'> & {
             <Box textAlign="center">
               <SpaceBetween size="xs">
                 <Box variant="strong">Key not found</Box>
-                <Link ref={returnLink} href={KEY_LIST_PATH} onFollow={handleFollow}>
+                <Link ref={returnLink} href={regionalPath(KEY_LIST_PATH, region)} onFollow={handleFollow}>
                   View customer managed keys
                 </Link>
               </SpaceBetween>
@@ -283,6 +302,7 @@ function KeyVisit({ connection, keyId }: Pick<ScreenPageProps, 'connection'> & {
                     <Labels
                       connection={connection}
                       keyId={keyId}
+                      region={region}
                       writesEnabled={writesEnabled}
                       keyMissing={keyMissing}
                       metadata={metadata ?? undefined}
@@ -297,6 +317,7 @@ function KeyVisit({ connection, keyId }: Pick<ScreenPageProps, 'connection'> & {
                     <Access
                       connection={connection}
                       keyId={keyId}
+                      region={region}
                       writesEnabled={writesEnabled}
                       keyMissing={keyMissing}
                       metadata={metadata ?? undefined}
@@ -311,6 +332,7 @@ function KeyVisit({ connection, keyId }: Pick<ScreenPageProps, 'connection'> & {
                     <Rotation
                       connection={connection}
                       keyId={keyId}
+                      region={region}
                       keySpec={metadata?.KeySpec}
                       writesEnabled={writesEnabled}
                     />
@@ -328,5 +350,42 @@ function KeyVisit({ connection, keyId }: Pick<ScreenPageProps, 'connection'> & {
 export function KeyPage({ connection, params }: ScreenPageProps) {
   useShowsResources('keys');
   const keyId = params.keyid ?? '';
-  return <KeyVisit key={JSON.stringify([keyId, connection.engineOrigin])} connection={connection} keyId={keyId} />;
+  const scope = useRegionScope(connection);
+  const accepted = scope.status === 'accepted';
+  const refreshButton = useRef<ButtonProps.Ref>(null);
+  const regionHadFocus = useRef(false);
+  const captureRegionFocus = useCallback((section: HTMLDivElement | null) => {
+    if (section === null) return;
+    return () => {
+      regionHadFocus.current = section.contains(section.ownerDocument.activeElement);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    // An accepted Region replaces the field it was chosen in with the key.
+    if (!accepted || !regionHadFocus.current) return;
+    regionHadFocus.current = false;
+    if (document.activeElement === document.body) refreshButton.current?.focus();
+  }, [accepted]);
+
+  if (!accepted) {
+    return (
+      <ContentLayout header={<Header variant="h1">Key details</Header>}>
+        <div ref={captureRegionFocus}>
+          <Container>
+            <RegionSection connection={connection} scope={scope} />
+          </Container>
+        </div>
+      </ContentLayout>
+    );
+  }
+  return (
+    <KeyVisit
+      key={JSON.stringify([keyId, connection.engineOrigin, scope.visit])}
+      connection={connection}
+      keyId={keyId}
+      region={scope.region}
+      attempted={scope.attempted}
+      refreshButton={refreshButton}
+    />
+  );
 }

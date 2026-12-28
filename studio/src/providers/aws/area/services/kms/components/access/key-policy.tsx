@@ -14,7 +14,7 @@ import type { AreaConnection } from '../../../../components/emulator-line';
 import { ReadFailure } from '../../../../components/failure-states';
 import { failureOf, noEndpoint } from '../../../../components/use-token-listing';
 import { ACCESS_OPERATIONS, getDefaultPolicy, hasDefaultPolicy, putDefaultPolicy } from '../../access-api';
-import { connectionFailure, readFailureState } from '../../queries';
+import { connectionFailure, KMS_KEYS, readFailureState } from '../../queries';
 import { AccessDialog } from './access-dialog';
 import { ActionNotice } from './action-notice';
 import type { AccessProps } from './access';
@@ -22,25 +22,25 @@ import { useAccessAction } from './use-access-action';
 
 const { listPolicies, getPolicy, putPolicy } = ACCESS_OPERATIONS;
 
-function useDefaultPolicy(connection: AreaConnection, keyId: string) {
+function useDefaultPolicy(connection: AreaConnection, keyId: string, region: string | undefined) {
   const client = useQueryClient();
   const [attemptedRetry, setAttemptedRetry] = useState(false);
   const endpoint = connection.engineOrigin;
   const offline = connectionFailure(connection, listPolicies);
   if (offline === undefined && attemptedRetry) setAttemptedRetry(false);
   const enabled = endpoint !== undefined && (offline === undefined || attemptedRetry);
-  const namesKey = ['kms', 'policy-names', endpoint, keyId];
-  const policyKey = ['kms', 'default-policy', endpoint, keyId];
+  const namesKey = [...KMS_KEYS.policyNames(keyId, region), endpoint];
+  const policyKey = [...KMS_KEYS.defaultPolicy(keyId, region), endpoint];
   const names = useQuery({
     queryKey: namesKey,
-    queryFn: ({ signal }) => hasDefaultPolicy(endpoint ?? noEndpoint(), keyId, signal),
+    queryFn: ({ signal }) => hasDefaultPolicy(endpoint ?? noEndpoint(), keyId, signal, region),
     enabled,
     retry: false,
     gcTime: 0,
   });
   const policy = useQuery({
     queryKey: policyKey,
-    queryFn: ({ signal }) => getDefaultPolicy(endpoint ?? noEndpoint(), keyId, signal),
+    queryFn: ({ signal }) => getDefaultPolicy(endpoint ?? noEndpoint(), keyId, signal, region),
     enabled: enabled && names.data === true,
     retry: false,
     gcTime: 0,
@@ -75,8 +75,8 @@ function useDefaultPolicy(connection: AreaConnection, keyId: string) {
   };
 }
 
-export function KeyPolicy({ connection, keyId, writesEnabled = true, keyMissing = false }: AccessProps) {
-  const policy = useDefaultPolicy(connection, keyId);
+export function KeyPolicy({ connection, keyId, region, writesEnabled = true, keyMissing = false }: AccessProps) {
+  const policy = useDefaultPolicy(connection, keyId, region);
   const failure = policy.failure;
   const recovery =
     failure === undefined
@@ -121,7 +121,7 @@ export function KeyPolicy({ connection, keyId, writesEnabled = true, keyMissing 
     }
     void action.run(
       putPolicy,
-      (endpoint, signal) => putDefaultPolicy(endpoint, keyId, draft.text, signal),
+      (endpoint, signal) => putDefaultPolicy(endpoint, keyId, draft.text, signal, region),
       'Key policy saved.',
       () => {
         setDraft(undefined);

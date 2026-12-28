@@ -1,5 +1,6 @@
 import Box from '@cloudscape-design/components/box';
 import Button, { type ButtonProps } from '@cloudscape-design/components/button';
+import Grid from '@cloudscape-design/components/grid';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import Pagination from '@cloudscape-design/components/pagination';
@@ -14,31 +15,53 @@ import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
 import { KMS_OPERATIONS, type CustomerKey } from '../api';
 import { KeyState } from '../components/lifecycle/key-state';
-import { keyPath, KEYS_TITLE } from '../paths';
+import { keyPath, KEYS_TITLE, regionalPath } from '../paths';
 import { connectionFailure, readFailureState, useCustomerKeys } from '../queries';
+import { RegionField } from '../region-field';
+import { useRegionScope } from '../region-scope';
 import { KEY_CREATE_PATH } from './create';
 
 const OVERFLOW_HINT = 'Scroll sideways to see all columns.';
 
 function KeysVisit({ connection }: Pick<ScreenPageProps, 'connection'>) {
   const handleFollow = useFollow();
+  const scope = useRegionScope(connection);
+  const accepted = scope.status === 'accepted';
+  const region = accepted ? scope.region : undefined;
   const [generation, setGeneration] = useState(0);
   const tableSection = useRef<HTMLDivElement>(null);
   const recoverySection = useRef<HTMLDivElement>(null);
   const refreshButton = useRef<ButtonProps.Ref>(null);
   const [overflows, setOverflows] = useState(false);
   const offline = connectionFailure(connection, KMS_OPERATIONS.listKeys);
-  const listing = useCustomerKeys(connection.engineOrigin, offline === undefined || generation > 0, generation);
-  const failure = listing.failure ?? (generation === 0 ? offline : undefined);
+  const attempted = generation > 0 || scope.attempted;
+  const listing = useCustomerKeys(
+    connection.engineOrigin,
+    accepted && (offline === undefined || attempted),
+    generation,
+    region,
+    scope.visit,
+  );
+  const loading = listing.loading || scope.status === 'checking';
+  const failure = accepted
+    ? (listing.failure ?? (attempted ? undefined : offline))
+    : scope.status === 'failed'
+      ? scope.failure
+      : undefined;
   const recovery =
-    failure === undefined ? undefined : readFailureState(failure, connection, `key list (${failure.operation})`);
-  const handleRefresh = () => setGeneration((current) => current + 1);
+    failure === undefined
+      ? undefined
+      : readFailureState(failure, connection, `${accepted ? 'key list' : 'Regions'} (${failure.operation})`);
+  const handleRefresh = () => {
+    if (accepted) setGeneration((current) => current + 1);
+    else scope.retry();
+  };
   const handleRetry = () => {
     const section = recoverySection.current;
     const focused = section?.ownerDocument.activeElement;
     // The table removes Retry as soon as the new read starts.
     if (focused instanceof HTMLButtonElement && section?.contains(focused)) refreshButton.current?.focus();
-    if (offline === undefined) listing.refresh();
+    if (accepted && offline === undefined) listing.refresh();
     else handleRefresh();
   };
   const hasRows = listing.items !== undefined && listing.items.length > 0;
@@ -60,7 +83,7 @@ function KeysVisit({ connection }: Pick<ScreenPageProps, 'connection'>) {
   return (
     <div ref={tableSection}>
       <div className="aws-area-announcer" role="status" aria-atomic="true">
-        {listing.loading ? '' : recovery?.firstText}
+        {loading ? '' : recovery?.firstText}
       </div>
       <Table<CustomerKey>
         variant="full-page"
@@ -76,7 +99,7 @@ function KeysVisit({ connection }: Pick<ScreenPageProps, 'connection'>) {
             isRowHeader: true,
             minWidth: '24ch',
             cell: ({ id }) => (
-              <Link href={keyPath(id)} onFollow={handleFollow}>
+              <Link href={keyPath(id, region)} onFollow={handleFollow}>
                 <ValueText kind="name" value={id} />
               </Link>
             ),
@@ -102,14 +125,21 @@ function KeysVisit({ connection }: Pick<ScreenPageProps, 'connection'>) {
             cell: ({ description }) => <ValueText kind="text" value={description} none="–" />,
           },
         ]}
-        loading={listing.loading}
-        loadingText="Loading keys…"
+        loading={loading}
+        loadingText={accepted ? 'Loading keys…' : 'Checking the Region…'}
+        filter={
+          <Grid gridDefinition={[{ colspan: { default: 12, xs: 6 } }]}>
+            <RegionField connection={connection} scope={scope} />
+          </Grid>
+        }
         empty={
           recovery === undefined ? (
             <Box textAlign="center" variant="strong">
-              {listing.openEnd || listing.pagesCount > 1
-                ? 'No customer managed keys on this page'
-                : 'No customer managed keys'}
+              {scope.status === 'invalid'
+                ? 'Keys are listed after you choose a Region'
+                : listing.openEnd || listing.pagesCount > 1
+                  ? 'No customer managed keys on this page'
+                  : 'No customer managed keys'}
             </Box>
           ) : (
             <div ref={recoverySection}>
@@ -124,7 +154,12 @@ function KeysVisit({ connection }: Pick<ScreenPageProps, 'connection'>) {
             actions={
               <SpaceBetween direction="horizontal" size="xs">
                 <Button ref={refreshButton} iconName="refresh" ariaLabel="Refresh" onClick={handleRefresh} />
-                <Button variant="primary" href={KEY_CREATE_PATH} onFollow={handleFollow}>
+                <Button
+                  variant="primary"
+                  disabled={!accepted}
+                  href={regionalPath(KEY_CREATE_PATH, region)}
+                  onFollow={handleFollow}
+                >
                   Create key
                 </Button>
               </SpaceBetween>
@@ -138,7 +173,7 @@ function KeysVisit({ connection }: Pick<ScreenPageProps, 'connection'>) {
             currentPageIndex={listing.currentPage}
             pagesCount={listing.pagesCount}
             openEnd={listing.openEnd}
-            disabled={listing.loading}
+            disabled={loading}
             ariaLabels={{
               nextPageLabel: 'Next page',
               previousPageLabel: 'Previous page',

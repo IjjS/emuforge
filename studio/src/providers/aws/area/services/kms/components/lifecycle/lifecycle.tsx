@@ -124,7 +124,7 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
   const handleEnable = () =>
     void action.run(
       LIFECYCLE_OPERATIONS.enable,
-      (endpoint, signal) => enableKey(endpoint, keyId, signal),
+      (endpoint, signal, region) => enableKey(endpoint, keyId, signal, region),
       'Key enabled.',
     );
 
@@ -175,7 +175,7 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
           onSubmit={(isOpen) =>
             void action.run(
               LIFECYCLE_OPERATIONS.describe,
-              (endpoint, signal) => updateKeyDescription(endpoint, keyId, description, signal),
+              (endpoint, signal, region) => updateKeyDescription(endpoint, keyId, description, signal, region),
               'Key description updated.',
               { close, isOpen },
             )
@@ -203,7 +203,7 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
           onSubmit={(isOpen) =>
             void action.run(
               LIFECYCLE_OPERATIONS.disable,
-              (endpoint, signal) => disableKey(endpoint, keyId, signal),
+              (endpoint, signal, region) => disableKey(endpoint, keyId, signal, region),
               'Key disabled.',
               { close, isOpen },
             )
@@ -235,7 +235,7 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
             if (scheduledDays === undefined) return;
             void action.run(
               LIFECYCLE_OPERATIONS.schedule,
-              (endpoint, signal) => scheduleKeyDeletion(endpoint, keyId, scheduledDays, signal),
+              (endpoint, signal, region) => scheduleKeyDeletion(endpoint, keyId, scheduledDays, signal, region),
               'Key deletion scheduled.',
               { close, isOpen },
             );
@@ -281,7 +281,7 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
           onSubmit={(isOpen) =>
             void action.run(
               LIFECYCLE_OPERATIONS.cancel,
-              (endpoint, signal) => cancelKeyDeletion(endpoint, keyId, signal),
+              (endpoint, signal, region) => cancelKeyDeletion(endpoint, keyId, signal, region),
               'Key deletion canceled.',
               { close, isOpen },
             )
