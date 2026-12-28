@@ -17,19 +17,21 @@ export function tokenPage<T>(items: T[], token: string | undefined): TokenPage<T
   return { items, ...(token !== undefined && token !== '' && { next: token }) };
 }
 
-/** The first item that `matches`, on whichever page it is. `undefined` only once the whole list was read. */
+/**
+ * The first item that `matches`, on whichever page it is. `undefined` only once the whole list was read: a page without
+ * items is not its end while it carries a token. A token that was already followed leads to nothing new, so it is.
+ */
 export async function findOnPages<T>(
   read: (token: string | undefined) => Promise<TokenPage<T>>,
   matches: (item: T) => boolean,
 ): Promise<T | undefined> {
+  const followed = new Set<string>();
   let token: string | undefined;
   for (;;) {
     const page = await read(token);
     const match = page.items.find(matches);
-    // As in the choice fields, a further page that comes back empty is the end, whatever token it carries.
-    if (match !== undefined || page.next === undefined || (token !== undefined && page.items.length === 0)) {
-      return match;
-    }
+    if (match !== undefined || page.next === undefined || followed.has(page.next)) return match;
     token = page.next;
+    followed.add(token);
   }
 }

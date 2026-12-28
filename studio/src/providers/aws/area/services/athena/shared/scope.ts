@@ -7,7 +7,8 @@ import { findScopeGroup, LIST_WORK_GROUPS, type ListedWorkGroup } from './work-g
 
 /**
  * The work group a page of SQL is about:
- * - `resolving`: the lists are read until the group is found, also when read again after it was not;
+ * - `resolving`: the lists are read until the group is found, also when read again after it was not, or the engine's
+ *   address is still waited for;
  * - `listed`: `group` is it. Send its name with every request;
  * - `missing`: the address names a group that the whole list does not hold. No other group stands in for it;
  * - `unchosen`: the address names none and `primary` is not listed;
@@ -31,7 +32,7 @@ export function useWorkGroupScope(): WorkGroupScope {
   const navigate = useNavigate();
   const query = new URLSearchParams(search);
   const requested = workGroupFrom(query);
-  const { value, failure, reading, refresh } = useAthenaRead({
+  const { value, failure, loading, reading, refresh } = useAthenaRead({
     key: [LIST_WORK_GROUPS, 'scope', requested ?? null],
     read: (endpoint, signal) => findScopeGroup(endpoint, requested, signal),
   });
@@ -42,6 +43,7 @@ export function useWorkGroupScope(): WorkGroupScope {
   };
   if (failure !== undefined) return { ...common, state: 'failed', failure };
   if (value !== undefined) return { ...common, state: 'listed', group: value };
-  if (reading) return { ...common, state: 'resolving' };
+  // Before the engine's address is known nothing is in flight, and nothing was read either.
+  if (loading || reading) return { ...common, state: 'resolving' };
   return { ...common, state: requested === undefined ? 'unchosen' : 'missing' };
 }

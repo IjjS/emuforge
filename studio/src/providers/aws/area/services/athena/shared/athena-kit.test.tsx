@@ -84,12 +84,13 @@ interface Outside {
 /** The page at an address, by its path. */
 export type Pages = (at: { pathname: string; connection: AreaConnection }) => ReactNode;
 
-export function renderAthena(athena: FakeAthena, path: string, pages: Pages, { strict = false } = {}) {
+export function renderAthena(athena: FakeAthena, path: string, pages: Pages, { strict = false, reached = true } = {}) {
   const connectionTo = (target: string): AreaConnection => ({
     engineOrigin: athena.endpoint,
     result: { kind: 'connected', checkedAt: 0, emulator: { endpoint: 'https://127.0.0.1:9297', port: 9297 }, target },
   });
-  let outside: Outside = { connection: connectionTo('local'), generation: 0 };
+  const unreached: AreaConnection = { engineOrigin: undefined, result: undefined };
+  let outside: Outside = { connection: reached ? connectionTo('local') : unreached, generation: 0 };
   const listeners = new Set<() => void>();
   const subscribe = (listener: () => void) => {
     listeners.add(listener);
@@ -140,7 +141,7 @@ export function renderAthena(athena: FakeAthena, path: string, pages: Pages, { s
     go: (to: string | number) => act(async () => router.navigate(to as string)),
     /** Studio sees another target: the area mounts the page again. */
     switchTarget: (target: string) => set({ connection: connectionTo(target), generation: outside.generation + 1 }),
-    /** The connection names a target, with no change of target seen. */
+    /** The connection names a target, with no change of target seen. After `reached: false`, the first one known. */
     name: (target: string) => set({ ...outside, connection: connectionTo(target) }),
   };
 }
