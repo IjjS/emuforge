@@ -331,17 +331,15 @@ describe('an address that names nothing opens nothing', () => {
   });
 });
 
-describe('saved SQL opened in the query editor', () => {
+describe('SQL opened in the query editor', () => {
   const EDITOR = newPath(QUERY_EXECUTIONS_PATH, 'a');
-  const sqlField = () =>
-    present(
-      createWrapper()
-        .findAllFormFields()
-        .find((field) => field.findLabel()?.getElement().textContent === 'SQL')
-        ?.findControl()
-        ?.findTextarea() ?? null,
-      'the SQL',
-    ).getTextareaValue();
+  const control = (label: string) =>
+    createWrapper()
+      .findAllFormFields()
+      .find((field) => field.findLabel()?.getElement().textContent === label)
+      ?.findControl();
+  const sqlArea = () => present(control('SQL')?.findTextarea() ?? null, 'the SQL');
+  const sqlField = () => sqlArea().getTextareaValue();
   const isBlocked = () => {
     const review = button('Review query');
     return review.hasAttribute('disabled') || review.getAttribute('aria-disabled') === 'true';
@@ -384,5 +382,156 @@ describe('saved SQL opened in the query editor', () => {
     await press('Review query');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(athena.asks('StartQueryExecution')).toEqual([]);
+  });
+
+  describe('from a failed execution', () => {
+    const QUERY = ' SELECT  secret_column\n\tFROM secret_table ';
+    const PARAMETERS = ["'secret_b'", '1', "'secret_b'"];
+    // The address names another group than the one the execution ran in.
+    const DETAIL = itemPath(QUERY_EXECUTIONS_PATH, 'run-1', 'primary');
+    const parameter = (at: number) =>
+      control(`Parameter ${String(at)}`)
+        ?.findInput()
+        ?.getInputValue();
+    const announced = () =>
+      [...document.querySelectorAll('[role="status"], [role="alert"], [aria-live]')]
+        .map(({ textContent }) => textContent)
+        .join('|');
+    const stored = () => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]);
+
+    const failed = (returned: object) => {
+      athena.handlers.GetQueryExecution = ({ QueryExecutionId }) =>
+        Response.json({
+          QueryExecution: {
+            QueryExecutionId,
+            WorkGroup: 'a',
+            Query: QUERY,
+            ResultConfiguration: { OutputLocation: 's3://earlier-results/' },
+            Status: {
+              State: 'FAILED',
+              StateChangeReason: 'secret_table not found',
+              AthenaError: { ErrorCategory: 2, ErrorMessage: 'secret_table not found' },
+            },
+            ...returned,
+          },
+        });
+    };
+    const isConcealed = async () => {
+      await heading('run-1');
+      await screen.findByText('The SQL stays hidden until you show it.');
+      expect(document.body.innerHTML).not.toContain('secret');
+    };
+    /** The query is in the form alone: in no address, history entry, title, announcement or storage. */
+    const isInFormAlone = ({ router }: ReturnType<typeof renderApp>) => {
+      for (const place of [JSON.stringify(router.state.location), document.title, announced(), stored()]) {
+        expect(place).not.toContain('secret');
+      }
+    };
+
+    beforeEach(() => {
+      athena.handlers.ListDataCatalogs = paged('DataCatalogsSummary', [
+        [
+          { CatalogName: 'AwsDataCatalog', Type: 'GLUE' },
+          { CatalogName: 'away', Type: 'HIVE' },
+        ],
+      ]);
+      athena.handlers.ListDatabases = (input, signal) =>
+        paged('DatabaseList', [[{ Name: input.CatalogName === 'away' ? 'orders' : 'default' }]])(input, signal);
+    });
+
+    it('is an editable copy in its own group and context on that visit alone, and nothing runs', async () => {
+      failed({ QueryExecutionContext: { Catalog: 'away', Database: 'orders' }, ExecutionParameters: PARAMETERS });
+      const view = renderApp(DETAIL);
+      await isConcealed();
+      await press('Open in query editor');
+      await heading('Run query');
+      expect(addressOf(view)).toBe(EDITOR);
+      expect(crumbLinks().at(-2)).toHaveAttribute('href', listPath(QUERY_EXECUTIONS_PATH, 'a'));
+      expect(flashText()).toBe('Query loaded into editor.');
+      expect(sqlField()).toBe(QUERY);
+      expect([1, 2, 3, 4].map(parameter)).toEqual([...PARAMETERS, undefined]);
+      await waitFor(() => expect(isBlocked()).toBe(false));
+      expect(choiceField('Work group').shown()).toContain('a');
+      expect(choiceField('Work group').shown()).not.toContain('primary');
+      expect(choiceField('Data catalog').shown()).toContain('away');
+      expect(choiceField('Database').shown()).toContain('orders');
+      expect(document.body.textContent).not.toContain('not found');
+      expect(document.body.innerHTML).not.toContain('earlier-results');
+      isInFormAlone(view);
+      await act(async () => sqlArea().setTextareaValue(`${QUERY}LIMIT 1`));
+      expect(sqlField()).toBe(`${QUERY}LIMIT 1`);
+
+      // On to the history of its group, then Back to the editor and Back again to the execution.
+      await goUp();
+      await heading('Query executions');
+      expect(addressOf(view)).toBe(listPath(QUERY_EXECUTIONS_PATH, 'a'));
+      await act(() => view.router.navigate(-1));
+      await heading('Run query');
+      expect(addressOf(view)).toBe(EDITOR);
+      await waitFor(() => expect(isBlocked()).toBe(false));
+      expect(sqlField()).toBe('');
+      expect(parameter(1)).toBeUndefined();
+      expect(screen.queryByText('Original database')).toBeNull();
+      expect(choiceField('Data catalog').shown()).not.toContain('away');
+      expect(flashText()).toBe('');
+      expect(document.body.innerHTML).not.toContain('secret');
+
+      await act(() => view.router.navigate(-1));
+      await isConcealed();
+      expect(addressOf(view)).toBe(DETAIL);
+      expect(flashText()).toBe('');
+      isInFormAlone(view);
+      expect(athena.asks('StartQueryExecution')).toEqual([]);
+    });
+
+    it('is not brought back by going Back to the execution and forward again', async () => {
+      failed({});
+      const view = renderApp(DETAIL);
+      await isConcealed();
+      await press('Open in query editor');
+      await heading('Run query');
+      expect(sqlField()).toBe(QUERY);
+      await act(() => view.router.navigate(-1));
+      await isConcealed();
+      await act(() => view.router.navigate(1));
+      await heading('Run query');
+      expect(addressOf(view)).toBe(EDITOR);
+      expect(sqlField()).toBe('');
+      expect(flashText()).toBe('');
+      expect(athena.asks('StartQueryExecution')).toEqual([]);
+    });
+
+    it('gets no context and no parameters that its read did not return', async () => {
+      failed({});
+      renderApp(DETAIL);
+      await isConcealed();
+      await press('Open in query editor');
+      await heading('Run query');
+      expect(sqlField()).toBe(QUERY);
+      await waitFor(() => expect(isBlocked()).toBe(false));
+      expect(parameter(1)).toBeUndefined();
+      expect(screen.queryByText('Original database')).toBeNull();
+      expect(choiceField('Data catalog').shown()).not.toMatch(/AwsDataCatalog|away/);
+      expect(choiceField('Database').isLocked()).toBe(true);
+      expect(athena.asks('StartQueryExecution')).toEqual([]);
+    });
+
+    it('waits for a catalog when its database came without one, and takes none for granted', async () => {
+      failed({ QueryExecutionContext: { Database: 'orders' } });
+      renderApp(DETAIL);
+      await isConcealed();
+      await press('Open in query editor');
+      const guidance = 'Choose a catalog to resolve this database or clear it.';
+      expect((await screen.findAllByText(guidance)).length).toBeGreaterThan(0);
+      expect(choiceField('Data catalog').shown()).not.toMatch(/AwsDataCatalog|away/);
+      await waitFor(() => expect(choiceField('Work group').shown()).toContain('a'));
+      expect(isBlocked()).toBe(true);
+      await press('Review query');
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await choiceField('Data catalog').choose('away');
+      await waitFor(() => expect(isBlocked()).toBe(false));
+      expect(choiceField('Database').shown()).toContain('orders');
+      expect(athena.asks('StartQueryExecution')).toEqual([]);
+    });
   });
 });
