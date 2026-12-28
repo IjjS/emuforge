@@ -102,8 +102,9 @@ export function makeRoomBelow(field: HTMLElement, trigger: Element): { moved: bo
   if (!onPage(field)) return { moved: false, tight: false };
   const seen = seenArea();
   const { bottom, height } = trigger.getBoundingClientRect();
-  // Cloudscape opens the list downward from a field whose middle is not below the window's.
-  const lowest = Math.min((seen.bottom + height) / 2, seen.bottom - USABLE_ROOM);
+  // Cloudscape opens the list downward from a field whose middle is not below the window's, and measures again as the
+  // page scrolls just after the opening: a row above that, the list stays below the field for a small scroll.
+  const lowest = Math.min((seen.bottom + height) / 2 - ROW, seen.bottom - USABLE_ROOM);
   // The field stays in sight above its list, except in a window too short for both, where the list has all the room.
   const highest = seen.top + height;
   const tight = highest > lowest;

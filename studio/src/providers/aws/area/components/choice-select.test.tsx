@@ -1123,8 +1123,9 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
       open();
       opens();
       await waitFor(() => expectOptions({ a: 'a' }));
-      // The field's middle comes to the window's, from where Cloudscape opens the list downward.
-      expect(movesOfPage()).toEqual([360]);
+      // The field's middle comes a row above the window's, from where Cloudscape opens the list downward and keeps it
+      // there for a small scroll.
+      expect(movesOfPage()).toEqual([404]);
     });
 
     it('with the room below the field already there → the page stays', async () => {
