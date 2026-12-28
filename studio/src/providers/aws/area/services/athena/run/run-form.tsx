@@ -61,6 +61,7 @@ function blockedBy(scope: WorkGroupScope, context: RunContext): string | undefin
   if (scope.state !== 'listed') return 'Choose a work group first.';
   if (context.loadedCatalog?.guidance !== undefined) return context.loadedCatalog.guidance;
   if (context.loaded?.guidance !== undefined) return context.loaded.guidance;
+  if (context.catalog.state === 'failed') return 'Could not load data catalogs, so the catalog could not be checked.';
   if (!context.settled) return 'Wait for the check of the catalog and database, or choose others.';
   return undefined;
 }

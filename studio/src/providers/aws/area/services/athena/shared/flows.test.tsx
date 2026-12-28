@@ -362,6 +362,7 @@ describe('group, catalog and database choices', () => {
     await says('listed failed false false');
     await says(/No metastore\./);
     expect(choiceField('Database').shown()).toContain('sales');
+    expect(choiceField('Database').error()).toBeUndefined();
     if (listed !== undefined) athena.handlers[DATABASES] = listed;
     await press('Retry');
     await says('listed listed true true');
@@ -372,11 +373,42 @@ describe('group, catalog and database choices', () => {
     const view = renderAthena(athena, HISTORY_A, pagesFrom(START_PAIR));
     await says('listed missing false false');
     expect(choiceField('Database').shown()).toContain('sales');
+    expect(choiceField('Database').error()).toBe('Database sales not found in home.');
     view.unmount();
     holding({ other: [['sales']] });
     renderAthena(athena, HISTORY_A, pagesFrom(START_PAIR));
     await says('missing missing false false');
     expect(choiceField('Data catalog').error()).toBe('Data catalog home not found.');
+    // No database list was read, so nothing is said of the database.
+    expect(choiceField('Database').shown()).toContain('sales');
+    expect(choiceField('Database').error()).toBeUndefined();
+    expect(athena.asks(DATABASES)).toHaveLength(1);
+  });
+
+  it('says that a database is not found only once every page lacks it, until another is chosen', async () => {
+    holding({ home: [['x'], ['y']], away: [['x']] });
+    const answer = athena.hold(DATABASES);
+    renderAthena(athena, HISTORY_A, pagesFrom({ catalog: 'home', database: 'my  sales' }));
+    await says('listed checking false false');
+    await answer(0, Response.json({ DatabaseList: names('x'), NextToken: 't1' }));
+    await waitFor(() => expect(athena.asks(DATABASES)).toHaveLength(2));
+    await says('Checking my\\u0020\\u0020sales in home…');
+    expect(choiceField('Database').error()).toBeUndefined();
+    await answer(1, Response.json({ DatabaseList: names('y') }));
+    await says('listed missing false false');
+    expect(choiceField('Database').shown()).toContain('my\\u0020\\u0020sales');
+    expect(choiceField('Database').error()).toBe('Database my\\u0020\\u0020sales not found in home.');
+
+    holding({ home: [['x'], ['y']], away: [['x']] });
+    await choiceField('Data catalog').choose('away');
+    await says('listed cleared false false');
+    expect(choiceField('Database').error()).toBe('Choose a database for away.');
+    await choiceField('Data catalog').choose('home');
+    await says('listed missing false false');
+    expect(choiceField('Database').error()).toBe('Database my\\u0020\\u0020sales not found in home.');
+    await choiceField('Database').choose('x');
+    await says('listed listed true true');
+    expect(choiceField('Database').error()).toBeUndefined();
   });
 });
 

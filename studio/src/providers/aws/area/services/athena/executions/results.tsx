@@ -15,6 +15,7 @@ import { OnDemand } from './on-demand';
 import { Pages } from './pages';
 import { useQueryResults } from './reads';
 import { resultCell, type ResultMode, type ResultPage } from './requests';
+import { unavailableReason } from './unavailable';
 import { LiteralText, NoValue, Pairs, Returned } from './values';
 
 const MODES: readonly { value: ResultMode; label: string; description: string }[] = [
@@ -156,6 +157,7 @@ export function QueryResults({ id, pending, failed }: QueryResultsProps) {
   const [mode, setMode] = useState<ResultMode>('rows');
   const listing = useQueryResults(id, mode, pending, open);
   const { failure, loading, refresh } = listing;
+  const unavailable = unavailableReason(failure);
   const page = listing.items?.[0];
   return (
     <OnDemand
@@ -168,7 +170,8 @@ export function QueryResults({ id, pending, failed }: QueryResultsProps) {
         <Button
           iconName="refresh"
           ariaLabel="Refresh results"
-          disabled={failure?.kind === 'not-implemented'}
+          disabled={unavailable !== undefined}
+          disabledReason={unavailable}
           onClick={refresh}
         />
       }

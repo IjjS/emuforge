@@ -24,6 +24,7 @@ import { ScopeField } from '../shared/scope-field';
 import { useNamedQueryList } from './queries';
 import type { NamedQuerySummary } from './requests';
 import { CREATE_NAMED_QUERY_TITLE, NAMED_QUERIES, NAMED_QUERIES_TITLE } from './titles';
+import { unavailableReason } from './unavailable';
 
 const PAGE_SIZE = 25;
 const PAGE_SIZES = [5, 10, PAGE_SIZE, 50];
@@ -133,7 +134,8 @@ function NamedQueriesTable() {
   const workGroup = scope.group?.Name;
   const { listing, summaries } = useNamedQueryList(workGroup, pageSize);
   const { failure } = listing;
-  const unavailable = failure?.kind === 'not-implemented';
+  // Refresh, another page and another page size all repeat the operation that the emulator does not implement.
+  const unavailable = unavailableReason(scope.failure ?? failure);
   const rows = listing.items?.map((id, at): Row => ({ id, found: summaries.value?.[at], loading: summaries.loading }));
 
   let empty: ReactNode = <Box color="inherit">No named queries found.</Box>;
@@ -170,9 +172,14 @@ function NamedQueriesTable() {
                 iconName="refresh"
                 ariaLabel="Refresh"
                 onClick={scope.state === 'listed' ? listing.refresh : scope.refresh}
-                disabled={unavailable}
+                disabled={unavailable !== undefined}
+                disabledReason={unavailable}
               />
-              <Button variant="primary" href={newPath(NAMED_QUERIES_PATH, workGroup)} onFollow={follow}>
+              <Button
+                variant="primary"
+                href={newPath(NAMED_QUERIES_PATH, workGroup ?? scope.requested)}
+                onFollow={follow}
+              >
                 {CREATE_NAMED_QUERY_TITLE}
               </Button>
             </SpaceBetween>
@@ -187,7 +194,7 @@ function NamedQueriesTable() {
           {summaries.failure !== undefined && (
             <AthenaReadFailure
               failure={summaries.failure}
-              things="the details of these named queries"
+              things="details of these named queries"
               onRetry={summaries.refresh}
             />
           )}
@@ -199,6 +206,7 @@ function NamedQueriesTable() {
             currentPageIndex={listing.currentPage}
             pagesCount={listing.pagesCount}
             openEnd={listing.openEnd}
+            disabled={unavailable !== undefined}
             onChange={({ detail }) => listing.goToPage(detail.currentPageIndex)}
             ariaLabels={{
               paginationLabel: 'Pages of named queries',
@@ -216,7 +224,7 @@ function NamedQueriesTable() {
           confirmLabel="Confirm"
           cancelLabel="Cancel"
           closeAriaLabel="Close modal"
-          disabled={unavailable}
+          disabled={unavailable !== undefined}
           preferences={{ pageSize }}
           pageSizePreference={{
             title: 'Page size',
