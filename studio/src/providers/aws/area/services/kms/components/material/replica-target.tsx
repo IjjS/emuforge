@@ -16,18 +16,21 @@ import type { MaterialTarget } from '../../import-api';
 import { keyPath } from '../../paths';
 import { readFailureState } from '../../queries';
 import { useRotationRetryFocus } from '../rotation/use-rotation-retry-focus';
-import { importGuidance, NO_TARGET, type ReplicaAction } from './replica-actions';
+import { importGuidance, MATERIAL_DIFFERS, materialDiffers, NO_TARGET, type ReplicaAction } from './replica-actions';
 import type { ReplicaMaterialRead } from './use-replica-material';
 
 /** The version of the primary that an import is about, with where it was read. */
 export function TargetValues({
   target,
   current,
+  differs,
   region,
 }: {
   target: MaterialTarget;
   /** The replica's own current material. */
   current: string | undefined;
+  /** Whether a read of both keys found that the replica uses other material than its primary. */
+  differs: boolean;
   /** The primary's Region, as a link where one can be followed. */
   region?: ReactNode;
 }) {
@@ -40,7 +43,19 @@ export function TargetValues({
         { label: 'Primary Region', value: region ?? <ValueText kind="fixed" value={target.region} /> },
         { label: 'State in the primary', value: <ValueText kind="fixed" value={target.state} /> },
         { label: 'Selected material ID', value: <ValueText kind="name" value={target.materialId} /> },
-        { label: 'Current material ID of this replica', value: <ValueText kind="name" value={current} none="–" /> },
+        {
+          label: 'Current material ID of this replica',
+          value: (
+            <>
+              <ValueText kind="name" value={current} none="–" />
+              {differs && (
+                <div>
+                  <StatusIndicator type="warning">{MATERIAL_DIFFERS}</StatusIndicator>
+                </div>
+              )}
+            </>
+          ),
+        },
       ]}
     />
   );
@@ -116,7 +131,10 @@ export function ReplicaTarget({
       ? failed.map(({ place, firstText }) => `${place}: ${firstText}.`).join(' ')
       : decision.action === 'none'
         ? `${NO_TARGET} ${decision.reason}`
-        : importGuidance(decision.action, decision.target, home);
+        : [
+            ...(materialDiffers(decision.action, decision.target) ? [`${MATERIAL_DIFFERS}.`] : []),
+            importGuidance(decision.action, decision.target, home),
+          ].join(' ');
   const retry = (
     <Button variant="inline-link" ariaLabel="Read both Regions again" onClick={read.retry}>
       Retry
@@ -165,6 +183,7 @@ export function ReplicaTarget({
           <TargetValues
             target={decision.target}
             current={metadata.CurrentKeyMaterialId}
+            differs={materialDiffers(decision.action, decision.target)}
             region={
               <Link href={keyPath(keyId, decision.target.region)} onFollow={handleFollow}>
                 <ValueText kind="fixed" value={decision.target.region} />

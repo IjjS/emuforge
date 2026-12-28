@@ -34,6 +34,13 @@ export function importAction(
   }
 }
 
+export const MATERIAL_DIFFERS = 'Differs from the primary';
+
+/** Whether `action` was selected because the current material of the replica is not the primary's. */
+export function materialDiffers(action: ReplicaAction | 'wait', { state }: MaterialTarget): boolean {
+  return state === 'CURRENT' && (action === 'stage' || action === 'sync');
+}
+
 /** What an import for `target` does to the replica in `home`, and what comes after it. */
 export function importGuidance(
   action: ReplicaAction | 'wait',
