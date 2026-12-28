@@ -39,13 +39,21 @@ function KeyName({ keyId }: { keyId: string }) {
   return <ValueText kind="name" value={keyId} />;
 }
 
+/** What a confirmation of a multi-Region key adds: the same key ID names a key in each of its Regions. */
+function OtherRegions({ metadata }: { metadata: KeyMetadata }) {
+  if (metadata.MultiRegion !== true) return null;
+  return <Box variant="p">The related keys in other Regions are not changed.</Box>;
+}
+
 export interface LifecycleProps {
   action: LifecycleAction;
   metadata: KeyMetadata & { KeyId: string };
+  /** The Region the key is read and changed in. */
+  region: string;
 }
 
 /** The lifecycle actions of a key, offered by the state DescribeKey last returned. */
-export function Lifecycle({ action, metadata }: LifecycleProps) {
+export function Lifecycle({ action, metadata, region: home }: LifecycleProps) {
   const keyId = metadata.KeyId;
   const state = metadata.KeyState;
   const [dialog, setDialog] = useState<Dialog>();
@@ -219,11 +227,12 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
           }
         >
           <Box variant="p">
-            Disable key <KeyName keyId={keyId} />?
+            Disable key <KeyName keyId={keyId} /> in <ValueText kind="fixed" value={home} />?
           </Box>
           {disableReason === undefined && (
             <Box variant="p">The key's state becomes Disabled in your local emulator. You can enable it again.</Box>
           )}
+          {disableReason === undefined && <OtherRegions metadata={metadata} />}
         </LifecycleDialog>
       )}
 
@@ -251,12 +260,13 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
           }}
         >
           <Box variant="p">
-            Schedule the deletion of key <KeyName keyId={keyId} />?
+            Schedule the deletion of key <KeyName keyId={keyId} /> in <ValueText kind="fixed" value={home} />?
           </Box>
           <Box variant="p">
             The key's state becomes PendingDeletion in your local emulator, with the scheduled deletion date shown in
             Key metadata. You can cancel the scheduled deletion before that date.
           </Box>
+          <OtherRegions metadata={metadata} />
           <FormField
             label="Waiting period (days)"
             constraintText={scheduledDays === undefined ? undefined : RANGE_TEXT}

@@ -283,6 +283,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -341,6 +342,63 @@ describe('the material records of a key', () => {
     expect(within(content().getElement()).queryAllByRole('button', { name: DELETE })).toHaveLength(shown ? 1 : 0);
     expect(records()).toHaveLength(0);
   });
+
+  it.each([
+    { spec: 'ML_DSA_44', usage: 'SIGN_VERIFY' },
+    { spec: 'ML_KEM_768', usage: 'ENCAPSULATE_DECAPSULATE' },
+  ])('says on the page that the emulator imports no material for $spec', async ({ spec, usage }) => {
+    open(world({ ...EMPTY, KeyState: 'PendingImport', KeySpec: spec, KeyUsage: usage }));
+    await waitFor(() => expect(status()).toBe('PendingImport'));
+    const panel = content()
+      .findAllContainers()
+      .find((each) => each.findHeader()?.getElement().textContent?.includes('Key material'))
+      ?.findContent()
+      .getElement();
+    // The words are in the panel itself, not only in the reason of its disabled button.
+    expect(panel).toBeVisible();
+    expect(panel).toHaveTextContent('ImportKeyMaterial — Not implemented by the emulator.');
+    expect(panel).toHaveTextContent(
+      `The emulator imports no material for the key spec ${spec}, so this key cannot get any.`,
+    );
+    expect(text()).not.toContain('what it returns of the imported material');
+  });
+
+  it.each([
+    { visibleWidth: 348, scrollWidth: 720, compact: true, overflows: true },
+    { visibleWidth: 348, scrollWidth: 348, compact: true, overflows: false },
+    { visibleWidth: 949, scrollWidth: 1100, compact: false, overflows: true },
+    { visibleWidth: 949, scrollWidth: 949, compact: false, overflows: false },
+  ])(
+    'keeps the state in sight at table width $visibleWidth/$scrollWidth and says when columns are out of it',
+    async ({ visibleWidth, scrollWidth, compact, overflows }) => {
+      const widthOf = (width: number) =>
+        function (this: Element) {
+          return this.querySelector(':scope > table') ? width : 0;
+        };
+      vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(widthOf(visibleWidth));
+      vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(widthOf(scrollWidth));
+      open(world({}, [row(M1, 'CURRENT'), row(M2, 'PENDING_ROTATION')]));
+
+      const first = () => rows().map((cells) => cells[0]);
+      await waitFor(() =>
+        expect(first()).toEqual(compact ? [`${M1}CURRENTIMPORTED`, `${M2}PENDING_ROTATIONIMPORTED`] : [M1, M2]),
+      );
+      expect(
+        table()
+          ?.findColumnHeaders()
+          .map((header) => header.getElement().textContent),
+      ).toEqual(
+        compact
+          ? ['Material ID and state', 'Description', 'Expiration', 'Rotation']
+          : ['Material ID', 'Description', 'State', 'Expiration', 'Rotation'],
+      );
+      const hint = 'Scroll sideways to see all columns.';
+      expect(table()?.findHeaderSlot()?.getElement().textContent?.includes(hint)).toBe(overflows);
+      expect(screen.getByRole('table', { name: /^Key material/ })).toHaveAccessibleName(
+        overflows ? `Key material. ${hint}` : 'Key material',
+      );
+    },
+  );
 
   it('says when no record was returned', async () => {
     open(world({ ...EMPTY, KeyState: 'PendingImport' }));
@@ -563,6 +621,20 @@ describe('deleting imported material', () => {
     expect(calls('DeleteImportedKeyMaterial')).toEqual([
       { region: WEST, operation: 'DeleteImportedKeyMaterial', input },
     ]);
+  });
+
+  it('shows the whole ID of the chosen version below the field', async () => {
+    const long = 'c0de'.repeat(16);
+    open(world({}, [row(M1, 'CURRENT'), row(long, 'NON_CURRENT', { KeyMaterialDescription: 'Older' })]));
+    await openDialog();
+    const selected = () => within(dialog().getElement()).queryByRole('group', { name: 'Selected version' });
+    expect(selected()).toBeNull();
+    await choose(long);
+    expect(within(selected() as HTMLElement).getByText(long)).toBeVisible();
+    expect(selected()).toHaveTextContent('NON_CURRENT · Older');
+    await choose(M1);
+    expect(selected()).toHaveTextContent(M1);
+    expect(selected()).not.toHaveTextContent(long);
   });
 
   it('writes nothing on Cancel', async () => {

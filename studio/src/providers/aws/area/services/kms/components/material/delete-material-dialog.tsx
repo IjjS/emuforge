@@ -127,11 +127,18 @@ export function DeleteMaterialDialog({
                   onChange={setChosen}
                 />
               </FormField>
-              {target !== undefined && !lost && (
-                // The closed field shows the ID alone.
-                <Box variant="small">
-                  <ValueText kind="text" value={materialDescription(target)} />
-                </Box>
+              {target !== undefined && (
+                // The closed field shows the ID alone, and cuts it where it is narrow.
+                <div role="group" aria-label="Selected version">
+                  <Box variant="small" display="block">
+                    <ValueText kind="name" value={target.KeyMaterialId} />
+                  </Box>
+                  {!lost && (
+                    <Box variant="small" display="block">
+                      <ValueText kind="text" value={materialDescription(target)} />
+                    </Box>
+                  )}
+                </div>
               )}
             </>
           )}
