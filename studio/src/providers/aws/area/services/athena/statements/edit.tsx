@@ -2,6 +2,7 @@ import Container from '@cloudscape-design/components/container';
 import ContentLayout from '@cloudscape-design/components/content-layout';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useState } from 'react';
 
@@ -67,7 +68,7 @@ function EditForm({ id, saved }: { id: StatementId; saved: StatementDetail }) {
       cancelTo={detail}
     >
       {() => (
-        <>
+        <SpaceBetween size="l">
           <KeyValuePairs
             columns={2}
             minColumnWidth={260}
@@ -94,7 +95,7 @@ function EditForm({ id, saved }: { id: StatementId; saved: StatementDetail }) {
             disabled={write.pending}
             rows={3}
           />
-        </>
+        </SpaceBetween>
       )}
     </StatementForm>
   );
