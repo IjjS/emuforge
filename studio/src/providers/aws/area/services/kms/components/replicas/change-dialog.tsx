@@ -1,15 +1,19 @@
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { useRef, type ReactNode } from 'react';
+import { colorBorderItemFocused } from '@cloudscape-design/design-tokens';
+import { type ReactNode } from 'react';
 
 import type { AreaModalProps } from '../../../../components/area-modal';
 import type { AreaConnection } from '../../../../components/emulator-line';
 import { ReadFailure } from '../../../../components/failure-states';
+import { DESCRIBE_REGIONS } from '../../../../lib/ec2-regions';
+import { KMS_OPERATIONS } from '../../api';
+import { MATERIAL_OPERATIONS } from '../../material-api';
 import { readFailureState } from '../../queries';
 import type { KeyChanges } from '../../reconcile';
 import { AccessDialog } from '../access/access-dialog';
 import { ActionNotice } from '../access/action-notice';
-import { useRotationRetryFocus } from '../rotation/use-rotation-retry-focus';
 import type { ChoiceRead } from './use-choice-read';
+import { useDialogRetryFocus } from './use-dialog-retry-focus';
 import type { SourceRead } from './use-source-read';
 
 /** The latest read of the choices, while a choice made depends on it or it has to be done again. */
@@ -17,6 +21,13 @@ export interface HeldChoice extends Pick<ChoiceRead<unknown>, 'reading' | 'failu
   /** The plural of what is chosen. */
   things: string;
 }
+
+/** What an operation reads. A read of the choices can fail in one that reads something else. */
+const SUBJECTS: Readonly<Record<string, string>> = {
+  [KMS_OPERATIONS.describeKey]: 'key',
+  [MATERIAL_OPERATIONS.list]: 'key material',
+  [DESCRIBE_REGIONS]: 'Regions',
+};
 
 /** A dialog that asks for a regional change, from a description of the key read as it opened. */
 export function ChangeDialog({
@@ -48,14 +59,16 @@ export function ChangeDialog({
   onSubmit: (isOpen: () => boolean) => void;
   children: ReactNode;
 }) {
-  const body = useRef<HTMLDivElement>(null);
-  const { heading: line, retryRegion } = useRotationRetryFocus();
   const isRead = (read: Pick<HeldChoice, 'reading' | 'failure'>) => read.failure === undefined && !read.reading;
   const ready = isRead(source) && (held === undefined || isRead(held));
+  const { form, resumed, formEvents, line, lineEvents, retryRegion, retrying } = useDialogRetryFocus(ready);
   // Both are needed, so one prompt names the first that failed and its Retry does again what failed.
   const failed = source.failure ?? held?.failure;
-  const failedThing = source.failure === undefined ? held?.things : 'key';
+  // The replicas are described by the operation that describes the key.
+  const ofReplicas = source.failure === undefined && held?.things === 'replicas';
+  const subject = ofReplicas ? held.things : (SUBJECTS[failed?.operation ?? ''] ?? 'key');
   const handleRetry = () => {
+    retrying();
     if (source.failure !== undefined) source.retry();
     if (held?.failure !== undefined) held.retry();
   };
@@ -67,16 +80,34 @@ export function ChangeDialog({
       pending={changes.pending !== undefined}
       disabled={!ready || invalid || blockedReason !== undefined}
       onDismiss={onDismiss}
-      onSubmit={() => onSubmit(() => body.current !== null)}
+      onSubmit={() => onSubmit(() => form.current !== null)}
     >
-      <div ref={body}>{children}</div>
+      {/* Where the keyboard resumes, before the fields, once the read of a pressed Retry has succeeded. */}
+      <div
+        ref={form}
+        role="group"
+        aria-label={`${title} form`}
+        {...formEvents}
+        style={{
+          scrollMarginBlockStart: '96px',
+          ...(resumed && {
+            outlineStyle: 'solid',
+            outlineWidth: '2px',
+            outlineColor: colorBorderItemFocused,
+            outlineOffset: '6px',
+            borderRadius: '4px',
+          }),
+        }}
+      >
+        {children}
+      </div>
       {changes.failure !== undefined && (
         <ActionNotice failure={changes.failure} endpoint={connection.engineOrigin} focusOnFailure />
       )}
       {/* Mounted for as long as the dialog is, so each read, failure and reason that comes is said. */}
       <div role="status" aria-atomic="true">
-        {/* Takes the focus of a Retry that its read removes. The next Retry follows it. */}
-        <span ref={line} tabIndex={-1}>
+        {/* Takes the focus of a Retry while its read goes on. The next Retry follows it. */}
+        <span ref={line} tabIndex={-1} {...lineEvents}>
           {source.reading ? (
             <StatusIndicator type="loading">Reading the key again…</StatusIndicator>
           ) : held?.reading ? (
@@ -88,7 +119,7 @@ export function ChangeDialog({
         {failed !== undefined && (
           <div ref={retryRegion}>
             <ReadFailure
-              state={readFailureState(failed, connection, `${failedThing ?? ''} (${failed.operation})`)}
+              state={readFailureState(failed, connection, `${subject} (${failed.operation})`)}
               onRetry={handleRetry}
             />
           </div>
