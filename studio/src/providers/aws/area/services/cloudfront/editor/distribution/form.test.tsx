@@ -9,6 +9,8 @@ import {
   ListContinuousDeploymentPoliciesCommand,
   ListDistributionsCommand,
   ListFieldLevelEncryptionConfigsCommand,
+  ListOriginRequestPoliciesCommand,
+  ListResponseHeadersPoliciesCommand,
   ListTagsForResourceCommand,
   UpdateDistributionCommand,
   type DefaultCacheBehavior,
@@ -35,6 +37,9 @@ const EDIT = editDistributionPath(ID);
 const DETAIL = distributionPath(ID);
 const ETAG = '"config/1+"';
 const POLICY = 'held-cache-policy';
+const CUSTOM_POLICY = 'own-cache-policy';
+const REQUEST_POLICY = 'held-origin-request-policy';
+const HEADERS_POLICY = 'held-response-headers-policy';
 const DEPLOYMENT = 'held-deployment-policy';
 const ENCRYPTION = 'held-encryption-config';
 const INITIAL_COMMENT = 'From the configuration read';
@@ -46,6 +51,7 @@ const GUIDANCE = 'Manage this configuration with the CloudFront API.';
 const EDIT_GUIDANCE = 'Saving sends the full configuration. Clearing an optional setting can restore its default.';
 const NO_CHANGES = 'No changes to save.';
 const CONFLICT = 'The distribution changed. Reload it before saving or deleting.';
+const POLICY_CONFLICT = 'Remove the cache policy or clear Forwarded values and all TTLs.';
 
 const origin = { Id: 'primary', DomainName: 'primary.example.test' };
 const spare = { Id: 'secondary', DomainName: 'secondary.example.test' };
@@ -78,7 +84,9 @@ type ReadCommand =
   | ListDistributionsCommand
   | ListCachePoliciesCommand
   | ListContinuousDeploymentPoliciesCommand
-  | ListFieldLevelEncryptionConfigsCommand;
+  | ListFieldLevelEncryptionConfigsCommand
+  | ListOriginRequestPoliciesCommand
+  | ListResponseHeadersPoliciesCommand;
 type WriteCommand = CreateDistributionCommand | CreateDistributionWithTagsCommand | UpdateDistributionCommand;
 const readParent = vi.fn<(input: GetDistributionCommand['input'], signal: AbortSignal) => Promise<unknown>>();
 const readConfig = vi.fn<(input: GetDistributionConfigCommand['input'], signal: AbortSignal) => Promise<unknown>>();
@@ -145,7 +153,17 @@ beforeEach(() => {
       return { DistributionList: { Items: [{ Id: ID }], Quantity: 1 } };
     }
     if (command instanceof ListCachePoliciesCommand) {
-      return { CachePolicyList: { Items: [{ Type: 'managed', CachePolicy: { Id: POLICY } }] } };
+      const { Type } = command.input;
+      const Id = Type === 'custom' ? CUSTOM_POLICY : POLICY;
+      return { CachePolicyList: { Items: [{ Type, CachePolicy: { Id } }] } };
+    }
+    if (command instanceof ListOriginRequestPoliciesCommand) {
+      return { OriginRequestPolicyList: { Items: [{ Type: 'managed', OriginRequestPolicy: { Id: REQUEST_POLICY } }] } };
+    }
+    if (command instanceof ListResponseHeadersPoliciesCommand) {
+      return {
+        ResponseHeadersPolicyList: { Items: [{ Type: 'managed', ResponseHeadersPolicy: { Id: HEADERS_POLICY } }] },
+      };
     }
     if (command instanceof ListContinuousDeploymentPoliciesCommand) {
       return { ContinuousDeploymentPolicyList: { Items: [{ ContinuousDeploymentPolicy: { Id: DEPLOYMENT } }] } };
@@ -219,6 +237,15 @@ async function chooseHeld(label: string, value: string, index?: number) {
   act(() => control.selectOptionByValue(value));
 }
 
+/** Custom policies follow the managed ones, on the list's next page. */
+async function chooseCustomPolicy(index: number) {
+  const control = select('Cache policy', index);
+  await act(async () => control.openDropdown());
+  fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+  await waitFor(() => expect(control.findDropdown().findOptionByValue(CUSTOM_POLICY)).not.toBeNull());
+  act(() => control.selectOptionByValue(CUSTOM_POLICY));
+}
+
 function chooseMany(label: string, values: string[]) {
   const control = present(createWrapper(field(label).getElement()).findMultiselect(), label);
   act(() => control.openDropdown());
@@ -255,12 +282,32 @@ async function fillCreate() {
   choose('Enabled', 'false');
 }
 
-async function addPathBehavior(target = origin.Id) {
+function addPath(pattern: string, index: number, target = origin.Id) {
   press('Add path behavior');
-  enter('Path pattern', '/assets/*');
-  choose('Target origin or origin group', target, 1);
-  choose('Viewer protocol policy', 'https-only', 1);
+  enter('Path pattern', pattern, index - 1);
+  choose('Target origin or origin group', target, index);
+  choose('Viewer protocol policy', 'https-only', index);
+}
+
+async function addPathBehavior(target = origin.Id) {
+  addPath('/assets/*', 1, target);
   await chooseHeld('Cache policy', POLICY, 1);
+}
+
+/**
+ * Submits and expects the cache policy conflict on just the behaviors at `indexes`, the default behavior being 0, and
+ * the focus on the first of them.
+ */
+async function expectPolicyConflicts(action: string, indexes: readonly number[], behaviors: number) {
+  press(action);
+  for (let index = 0; index < behaviors; index += 1) {
+    const error = field('Cache policy', index).findError()?.getElement();
+    if (indexes.includes(index)) expect(error).toHaveTextContent(POLICY_CONFLICT);
+    else expect(error).toBeUndefined();
+  }
+  const first = select('Cache policy', indexes[0]).findTrigger().getElement();
+  await waitFor(() => expect(first).toHaveFocus());
+  expect(write).not.toHaveBeenCalled();
 }
 
 function tag(key: string, value: string, index = 0) {
@@ -947,6 +994,151 @@ const richSnapshot: DistributionConfig = {
     Items: [{ ErrorCode: 404, ErrorCachingMinTTL: 0 }],
   },
 };
+
+describe('a cache policy beside forwarding or a TTL', () => {
+  const forwarding = { QueryString: true, Cookies: { Forward: 'all' as const } };
+
+  function setForwarding() {
+    press('Set forwarded values');
+    choose('Forward query strings', 'true');
+    choose('Cookie forwarding', 'all');
+  }
+
+  it('blocks untagged creation until the default forwarding and the later path TTL are cleared', async () => {
+    keepThemeLookups();
+    await openCreate();
+    enter('Comment', CHANGED);
+    await fillCreate();
+    setForwarding();
+    await addPathBehavior();
+    addPath('/static/*', 2);
+    await chooseCustomPolicy(2);
+    enter('Default TTL', '60', 2);
+
+    await expectPolicyConflicts('Create distribution', [0, 2], 3);
+    await waitFor(() =>
+      expect(formFeedback()).toHaveTextContent('2 fields need attention. First: Default behavior, Cache policy.'),
+    );
+    expect(select('Cookie forwarding').findTrigger().getElement()).toHaveTextContent('all');
+    expect(input('Default TTL', 2)).toHaveDisplayValue('60');
+
+    press('Clear forwarded values');
+    await expectPolicyConflicts('Create distribution', [2], 3);
+    enter('Default TTL', '', 2);
+    press('Create distribution');
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(writeInput(CreateDistributionCommand)).toStrictEqual({
+      DistributionConfig: {
+        ...minimal,
+        CallerReference: expect.any(String),
+        Comment: CHANGED,
+        CacheBehaviors: {
+          Quantity: 2,
+          Items: [
+            { ...behavior, PathPattern: '/assets/*' },
+            { ...behavior, PathPattern: '/static/*', CachePolicyId: CUSTOM_POLICY },
+          ],
+        },
+      },
+    });
+  });
+
+  it('blocks tagged creation until the default TTL is cleared and the later path drops its cache policy', async () => {
+    keepThemeLookups();
+    await openCreate();
+    enter('Comment', CHANGED);
+    await fillCreate();
+    tag('team', 'operations');
+    enter('Minimum TTL', '0');
+    addPath('/static/*', 1);
+    await chooseCustomPolicy(1);
+    addPath('/legacy/*', 2);
+    await chooseCustomPolicy(2);
+    await chooseHeld('Origin request policy', REQUEST_POLICY, 2);
+    await chooseHeld('Response headers policy', HEADERS_POLICY, 2);
+    fireEvent.click(present(screen.getAllByRole('button', { name: 'Set forwarded values' })[2], 'legacy forwarding'));
+    choose('Forward query strings', 'true');
+    choose('Cookie forwarding', 'all');
+
+    await expectPolicyConflicts('Create distribution', [0, 2], 3);
+    expect(input('Minimum TTL')).toHaveDisplayValue('0');
+    enter('Minimum TTL', '');
+    await expectPolicyConflicts('Create distribution', [2], 3);
+    expect(select('Cache policy', 2).findTrigger().getElement()).toHaveTextContent(CUSTOM_POLICY);
+
+    await chooseHeld('Cache policy', '', 2);
+    enter('Minimum TTL', '0', 2);
+    press('Create distribution');
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(writeInput(CreateDistributionWithTagsCommand)).toStrictEqual({
+      DistributionConfigWithTags: {
+        DistributionConfig: {
+          ...minimal,
+          CallerReference: expect.any(String),
+          Comment: CHANGED,
+          CacheBehaviors: {
+            Quantity: 2,
+            Items: [
+              { ...behavior, PathPattern: '/static/*', CachePolicyId: CUSTOM_POLICY },
+              {
+                PathPattern: '/legacy/*',
+                TargetOriginId: origin.Id,
+                ViewerProtocolPolicy: 'https-only',
+                OriginRequestPolicyId: REQUEST_POLICY,
+                ResponseHeadersPolicyId: HEADERS_POLICY,
+                ForwardedValues: forwarding,
+                MinTTL: 0,
+              },
+            ],
+          },
+        },
+        Tags: { Items: [{ Key: 'team', Value: 'operations' }] },
+      },
+    });
+  });
+
+  it('blocks saving a stored default conflict and a new path TTL until each is corrected', async () => {
+    keepThemeLookups();
+    const stored: DistributionConfig = {
+      ...richSnapshot,
+      DefaultCacheBehavior: { ...editBehavior, ForwardedValues: forwarding },
+    };
+    readConfig.mockResolvedValueOnce(configResponse(stored));
+    await openEdit();
+    choose('Smooth streaming', 'true');
+    press('Path behavior 2');
+    enter('Maximum TTL', '120', 2);
+
+    await expectPolicyConflicts('Save changes', [0, 2], 3);
+    expect(select('Cache policy').findTrigger().getElement()).toHaveTextContent(POLICY);
+    expect(select('Forward query strings').findTrigger().getElement()).toHaveTextContent('true');
+    expect(select('Cookie forwarding').findTrigger().getElement()).toHaveTextContent('all');
+    expect(select('Smooth streaming').findTrigger().getElement()).toHaveTextContent('true');
+    expect(input('Maximum TTL', 2)).toHaveDisplayValue('120');
+
+    await chooseHeld('Cache policy', '');
+    enter('Minimum TTL', '0');
+    await expectPolicyConflicts('Save changes', [2], 3);
+    enter('Maximum TTL', '', 2);
+    press('Save changes');
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(writeInput(UpdateDistributionCommand)).toStrictEqual({
+      Id: ID,
+      IfMatch: ETAG,
+      DistributionConfig: {
+        ...stored,
+        DefaultCacheBehavior: {
+          TargetOriginId: origin.Id,
+          ViewerProtocolPolicy: 'https-only',
+          Compress: false,
+          SmoothStreaming: true,
+          ForwardedValues: forwarding,
+          MinTTL: 0,
+        },
+      },
+    });
+  });
+});
 
 it('builds a full replacement from the versioned read and preserves masked, duplicate and unoffered values', async () => {
   readConfig.mockResolvedValueOnce(configResponse(richSnapshot));
