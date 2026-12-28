@@ -57,6 +57,11 @@ export function Pairs({ items }: { items: KeyValuePairsProps['items'] }) {
   return <KeyValuePairs columns={3} minColumnWidth={200} items={items} />;
 }
 
+/** Values that are long and compared whole, an ID or a location, with room for one beside its copy button. */
+export function WidePairs({ items }: { items: KeyValuePairsProps['items'] }) {
+  return <KeyValuePairs columns={2} minColumnWidth={340} items={items} />;
+}
+
 /** The timings that an execution and its runtime statistics both report. */
 interface Timings {
   QueryQueueTimeInMillis?: number | undefined;

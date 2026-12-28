@@ -11,11 +11,13 @@ interface ParameterRowsProps {
   parameters: readonly string[];
   /** By the parameter's place. */
   errors: readonly (string | undefined)[];
+  /** What is known of the parameters this query takes. */
+  hint: string | undefined;
   onChange: (parameters: string[]) => void;
 }
 
 /** The execution parameters, numbered in the order they are sent. */
-export function ParameterRows({ parameters, errors, onChange }: ParameterRowsProps) {
+export function ParameterRows({ parameters, errors, hint, onChange }: ParameterRowsProps) {
   const inputs = useRef(new Map<number, InputProps.Ref>());
   const add = useRef<ButtonProps.Ref>(null);
   /** The row to focus once the rows are drawn. Past the last one, it is the button that adds one. */
@@ -32,6 +34,7 @@ export function ParameterRows({ parameters, errors, onChange }: ParameterRowsPro
       <div>
         <Box variant="h3">Parameters</Box>
         <Box color="text-body-secondary">Enter one SQL expression per parameter, in order.</Box>
+        {hint !== undefined && <Box color="text-body-secondary">{hint}</Box>}
       </div>
       {parameters.map((text, index) => {
         const name = `Parameter ${String(index + 1)}`;

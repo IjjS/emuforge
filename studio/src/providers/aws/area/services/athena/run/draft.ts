@@ -2,6 +2,7 @@ import type { ResultReuseConfiguration } from '@aws-sdk/client-athena';
 
 import { resultConfiguration, resultDraft, resultErrors, type ResultDraft, type ResultErrors } from '../results/result';
 import type { FixedOption } from '../results/settings';
+import type { QueryDraft } from '../shared/visit';
 import type { QueryRunInput } from './start-query-execution';
 
 export const RUN_QUERY_TITLE = 'Run query';
@@ -36,6 +37,20 @@ export const runDraft = (sql = '', parameters: readonly string[] = []): RunDraft
   reuse: undefined,
   age: '',
 });
+
+/**
+ * What to know of the parameters of a query that was handed over. How many it takes is never counted from the SQL,
+ * where a `?` can also be text or a comment.
+ */
+export function parameterHint(handed: QueryDraft | undefined): string | undefined {
+  if (handed?.kind === 'statement') {
+    return 'Add one parameter for each ? placeholder in the prepared statement SQL, in the order they appear.';
+  }
+  if (handed?.kind === 'execution' && !handed.parameters?.length) {
+    return 'The execution returned no parameters. If its SQL or prepared statement has ? placeholders, add one parameter for each, in the order they appear.';
+  }
+  return undefined;
+}
 
 /** Whether something would be lost with the form. A prefix without a bucket is not shown, so it does not count. */
 export function runDraftChanged(draft: RunDraft, initial: RunDraft): boolean {

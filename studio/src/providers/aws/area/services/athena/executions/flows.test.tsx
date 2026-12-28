@@ -132,7 +132,7 @@ const headers = (label: string) =>
   table(label)
     .findColumnHeaders()
     .map((header) => header.getElement().textContent);
-const shows = (...ids: string[]) => waitFor(() => expect(cells('Query executions').map(([id]) => id)).toEqual(ids));
+const shows = (...ids: string[]) => waitFor(() => expect(cells('Query executions').map(([, id]) => id)).toEqual(ids));
 const pairs = () =>
   Object.fromEntries(
     createWrapper()
@@ -179,17 +179,17 @@ describe('the history of a work group', () => {
     renderAthena(athena, HISTORY, pages);
     await says(/It is gone\./);
     expect(headers('Query executions')).toEqual([
-      'Query execution ID',
       'State',
+      'Query execution ID',
       'Submitted',
       'Duration',
       'Data scanned',
       'Work group',
     ]);
     expect(cells('Query executions')).toEqual([
-      ['e1', 'SUCCEEDED', creationDateText(new Date(SUBMITTED * 1000)), '1,500 ms', '0 bytes', 'a'],
-      ['e2', 'Details unavailableINVALID_INPUT: It is gone.', '', '', '', ''],
-      ['e3', 'FAILED', '-', '-', '-', '-'],
+      ['SUCCEEDED', 'e1', creationDateText(new Date(SUBMITTED * 1000)), '1,500 ms', '0 bytes', 'a'],
+      ['Details unavailableINVALID_INPUT: It is gone.', 'e2', '', '', '', ''],
+      ['FAILED', 'e3', '-', '-', '-', '-'],
     ]);
     expect(page()).not.toMatch(/secret/);
     expect(screen.getByRole('link', { name: 'e2' })).toHaveAttribute(
@@ -245,13 +245,13 @@ describe('the history of a work group', () => {
     athena.handlers[BATCH] = () => refused('InternalServerException', 'Try later.', 500);
     renderAthena(athena, HISTORY, pages);
     await says('Could not load query execution details.');
-    expect(cells('Query executions').map(([id, state]) => [id, state])).toEqual([
+    expect(cells('Query executions').map(([state, id]) => [id, state])).toEqual([
       ['e1', 'Details unavailable'],
       ['e2', 'Details unavailable'],
     ]);
     athena.handlers[BATCH] = batch;
     await press('Retry');
-    await waitFor(() => expect(cells('Query executions')[1]?.[1]).toBe('SUCCEEDED'));
+    await waitFor(() => expect(cells('Query executions')[1]?.[0]).toBe('SUCCEEDED'));
     expect(athena.asks(LIST)).toHaveLength(1);
     expect(athena.asks(BATCH)).toHaveLength(2);
   });
@@ -498,9 +498,25 @@ describe('one execution', () => {
     await says('TABLE_NOT_FOUND: secret_table');
     await says('No secret_table');
     expect(announced()).not.toContain('secret_table');
+    // The messages come before the codes.
+    expect(page()).toMatch(/State change reason.*Error message.*Emulator error category code/s);
     await view.go(OTHER_DETAIL);
     await screen.findByRole('button', { name: 'Show diagnostics' });
     expect(page()).not.toContain('secret_table');
+  });
+
+  it('shows a reason that the error message repeats once, under both names', async () => {
+    athena.handlers[GET] = () =>
+      execution('FAILED', {
+        Status: { State: 'FAILED', StateChangeReason: 'No t', AthenaError: { ErrorType: 1301, ErrorMessage: 'No t' } },
+      });
+    renderAthena(athena, DETAIL, pages);
+    await says('FAILED');
+    expect(page()).not.toContain('No t');
+    await press('Show diagnostics');
+    expect(screen.getAllByText('No t')).toHaveLength(1);
+    screen.getByText('State change reason and error message');
+    expect(pairs()['Emulator error type code']).toBe('1301');
   });
 
   it('leads with the state, what went wrong and the results, the settings closed after them', async () => {
@@ -1131,6 +1147,33 @@ describe('the results', () => {
     screen.getByText('kept');
     expect(athena.asks(RESULTS)).toHaveLength(1);
   });
+
+  it.each([
+    ['with a reason', { StateChangeReason: 'secret_table is missing' }, / Diagnostics shows what went wrong\.$/],
+    ['with no reason', {}, /no results\.$/],
+  ])('of an execution that failed %s can be asked for, and the refusal is shown', async (_, status, ending) => {
+    athena.handlers[GET] = () => execution('FAILED', { Status: { State: 'FAILED', ...status } });
+    athena.handlers[RESULTS] = () => refused('InvalidRequestException', 'The query did not finish successfully.');
+    renderAthena(athena, DETAIL, pages);
+    const expected = await says(/^This query execution failed, so it may have no results\./);
+    expect(expected).toHaveTextContent(ending);
+    expect(athena.asks(RESULTS)).toEqual([]);
+    await openResults();
+    await says(/The query did not finish successfully\./);
+    screen.getByText(/^This query execution failed, so it may have no results\./);
+    screen.getByRole('button', { name: 'Retry' });
+    expect(page()).not.toContain('secret_table');
+  });
+
+  it.each(['SUCCEEDED', 'CANCELLED', 'RUNNING'])(
+    'are not called missing for an execution that is %s',
+    async (state) => {
+      athena.handlers[GET] = () => execution(state);
+      renderAthena(athena, DETAIL, pages);
+      await says('The results are read when you show them.');
+      expect(page()).not.toContain('may have no results');
+    },
+  );
 
   it('show the refusal of one mode and keep the other usable', async () => {
     athena.handlers[RESULTS] = ({ QueryResultType }) =>

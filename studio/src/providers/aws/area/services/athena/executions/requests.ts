@@ -8,6 +8,7 @@ import {
   type ColumnInfo,
   type Datum,
   type QueryExecution,
+  type QueryExecutionStatus,
   type QueryRuntimeStatistics,
   type Row,
 } from '@aws-sdk/client-athena';
@@ -201,6 +202,11 @@ const PHASES: ReadonlyMap<string | undefined, ExecutionPhase> = new Map([
 
 export function executionPhase(state: string | undefined): ExecutionPhase {
   return PHASES.get(state) ?? 'unknown';
+}
+
+/** Whether the emulator said why the execution is in its state. */
+export function hasDiagnostics(status: QueryExecutionStatus | undefined): boolean {
+  return Boolean(status?.StateChangeReason) || status?.AthenaError !== undefined;
 }
 
 /** A value of a result row. `missing` is a position the row does not have, which is not a NULL it reports. */

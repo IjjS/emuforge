@@ -1,3 +1,4 @@
+import type { QueryExecutionStatus } from '@aws-sdk/client-athena';
 import Box from '@cloudscape-design/components/box';
 import Button, { type ButtonProps } from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
@@ -18,7 +19,7 @@ import { AthenaReadFailure } from '../shared/read-failure';
 import { useAthenaPage } from '../shared/visit';
 import { Diagnostics, ExecutionStatistics, Overview, ResultSettings, Sql } from './execution-details';
 import { useQueryExecution, useStopQueryExecution } from './reads';
-import { canStopQueryExecution, queryExecutionDraft } from './requests';
+import { canStopQueryExecution, executionPhase, hasDiagnostics, queryExecutionDraft } from './requests';
 import { QueryResults } from './results';
 import { RuntimeStatistics } from './statistics';
 import { StopButton, StopDialog } from './stop';
@@ -32,6 +33,13 @@ function HistoryLink() {
       Query executions
     </Link>
   );
+}
+
+/** What to expect of the results of an execution that failed, and where its cause is when it came with one. */
+function failedResultsText(status: QueryExecutionStatus | undefined): string | undefined {
+  if (executionPhase(status?.State) !== 'failed') return undefined;
+  const expected = 'This query execution failed, so it may have no results.';
+  return hasDiagnostics(status) ? `${expected} Diagnostics shows what went wrong.` : expected;
 }
 
 /** How far the execution was seen to get on this visit. `ended` is the state it was seen to end in, not to be in. */
@@ -112,7 +120,7 @@ function Execution({ id }: { id: string }) {
         )}
         {value?.Status !== undefined && <Diagnostics status={value.Status} />}
         {/* The sections with reads of their own stay once the execution was found. */}
-        {found && <QueryResults id={id} pending={pending} />}
+        {found && <QueryResults id={id} pending={pending} failed={value && failedResultsText(value.Status)} />}
         {value !== undefined && <Sql sql={value.Query} parameters={value.ExecutionParameters} />}
         {value !== undefined && <ResultSettings execution={value} />}
         {value !== undefined && <ExecutionStatistics statistics={value.Statistics} />}
