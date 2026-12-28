@@ -58,6 +58,7 @@ let connection: AreaConnection;
 const refused = (code: string, message: string, status = 400): Refusal => ({ status, code, message });
 const isRefusal = (answer: Answer): answer is Refusal => typeof answer === 'object' && 'status' in answer;
 const inputsOf = (action: string) => sent.filter((request) => request.action === action).map(({ input }) => input);
+const UNSUPPORTED = refused('NotImplemented', '', 501);
 const EC2_ACTIONS = ['DescribeVpcs', 'DescribeSecurityGroups', 'DescribeAvailabilityZones'];
 
 function response(action: string, answer: Answer): Response {
@@ -1161,6 +1162,28 @@ describe('the restore', () => {
     expect(inputsOf('DescribeDBInstances')[0]).toEqual({ DBInstanceIdentifier: 'app-copy' });
   });
 
+  /** The page the restore led to names the read it cannot make, beside the result, and never sends it again. */
+  async function expectReadHeld(failed: () => Element | null | undefined, resources: string, result: string) {
+    const READ = 'DescribeDBInstances';
+    const expectShown = () => {
+      expect(failed()).toHaveTextContent('Not implemented by the emulator');
+      expect(failed()).toHaveTextContent(`501 Not Implemented for ${READ}`);
+      expect(failed()).toHaveTextContent(`${RESTORE} succeeded. Could not refresh ${resources}.`);
+      expect(flashes()).toEqual([result]);
+    };
+    await waitFor(expectShown);
+    const reads = inputsOf(READ);
+    for (const again of ['Retry', 'Refresh']) {
+      const button = () => screen.getByRole('button', { name: again });
+      expect(button()).toHaveAttribute('aria-disabled', 'true');
+      expect(button()).toHaveAccessibleDescription(`The emulator does not implement ${READ}.`);
+      await act(async () => fireEvent.click(button()));
+      // A read sent again would show in the place of the failure before it is answered.
+      expectShown();
+    }
+    expect(inputsOf(READ)).toEqual(reads);
+  }
+
   describe('whose instance and list are then read apart', () => {
     const DETAIL = `${INSTANCES}/instance/copy`;
     const GUIDANCE = `${RESTORE} succeeded. Could not refresh DB instance.`;
@@ -1241,6 +1264,16 @@ describe('the restore', () => {
       await retryDetail();
     });
 
+    it('holds an instance read the emulator does not implement, and the list beside it', async () => {
+      const { detail, inventory } = await restoreAndHold();
+      await act(async () => {
+        detail.give(UNSUPPORTED);
+        inventory.give(UNSUPPORTED);
+      });
+      await waitFor(() => expect(others()).toBe('failed'));
+      await expectReadHeld(content, 'DB instance', 'Restore requested for copy.');
+    });
+
     it('shows the instance while the list is still being read', async () => {
       const { detail, inventory } = await restoreAndHold();
       await act(async () => detail.give(instances('available')));
@@ -1254,32 +1287,54 @@ describe('the restore', () => {
     });
   });
 
-  it.each([
+  const UNIDENTIFIED: [string, string][] = [
     ['no DB instance', ''],
     ['a DB instance without an identifier', '<DBInstance><DBInstanceStatus>creating</DBInstanceStatus></DBInstance>'],
-  ])('answered with %s says it was accepted and leads to the list, never to the entered name', async (_, answer) => {
+  ];
+
+  it.each(UNIDENTIFIED)(
+    'answered with %s says it was accepted and leads to the list, never to the entered name',
+    async (_, answer) => {
+      handlers.set(RESTORE, () => {
+        handlers.set('DescribeDBInstances', () => refused('InternalFailure', 'broke'));
+        return answer;
+      });
+      const router = await openForm();
+      await restored('Entered');
+      await waitFor(() => expect(router.state.location.pathname).toBe(INSTANCES));
+      await waitFor(() => expect(flashes()).toEqual(['Restore requested from DB snapshot Nightly.']));
+      expect(flashes('info')).toEqual(['The emulator did not return the identifier of the new DB instance.']);
+      const slot = () => PAGE.findTable()?.findEmptySlot()?.getElement() as HTMLElement;
+      await waitFor(() => expect(slot()).toHaveTextContent('InternalFailure: broke'));
+      expect(slot()).toHaveTextContent(`${RESTORE} succeeded. Could not refresh DB instances.`);
+
+      handlers.set(
+        'DescribeDBInstances',
+        () =>
+          '<DBInstances><DBInstance><DBInstanceIdentifier>as-held</DBInstanceIdentifier><DBInstanceStatus>available</DBInstanceStatus></DBInstance></DBInstances>',
+      );
+      fireEvent.click(within(slot()).getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(text(PAGE.findTable()?.findBodyCell(1, 2)?.getElement())).toBe('as-held'));
+      expect(flashes()).toEqual(['Restore requested from DB snapshot Nightly.']);
+      // The list alone was read: nothing was asked for by the entered name.
+      expect(inputsOf('DescribeDBInstances').filter((input) => 'DBInstanceIdentifier' in input)).toEqual([]);
+    },
+  );
+
+  it.each(UNIDENTIFIED)('answered with %s holds a list read the emulator does not implement', async (_, answer) => {
     handlers.set(RESTORE, () => {
-      handlers.set('DescribeDBInstances', () => refused('InternalFailure', 'broke'));
+      handlers.set('DescribeDBInstances', () => UNSUPPORTED);
       return answer;
     });
     const router = await openForm();
     await restored('Entered');
     await waitFor(() => expect(router.state.location.pathname).toBe(INSTANCES));
-    await waitFor(() => expect(flashes()).toEqual(['Restore requested from DB snapshot Nightly.']));
-    expect(flashes('info')).toEqual(['The emulator did not return the identifier of the new DB instance.']);
-    const slot = () => PAGE.findTable()?.findEmptySlot()?.getElement() as HTMLElement;
-    await waitFor(() => expect(slot()).toHaveTextContent('InternalFailure: broke'));
-    expect(slot()).toHaveTextContent(`${RESTORE} succeeded. Could not refresh DB instances.`);
-
-    handlers.set(
-      'DescribeDBInstances',
-      () =>
-        '<DBInstances><DBInstance><DBInstanceIdentifier>as-held</DBInstanceIdentifier><DBInstanceStatus>available</DBInstanceStatus></DBInstance></DBInstances>',
+    await expectReadHeld(
+      () => PAGE.findTable()?.findEmptySlot()?.getElement(),
+      'DB instances',
+      'Restore requested from DB snapshot Nightly.',
     );
-    fireEvent.click(within(slot()).getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(text(PAGE.findTable()?.findBodyCell(1, 2)?.getElement())).toBe('as-held'));
-    expect(flashes()).toEqual(['Restore requested from DB snapshot Nightly.']);
-    // The list alone was read: nothing was asked for by the entered name.
+    expect(flashes('info')).toEqual(['The emulator did not return the identifier of the new DB instance.']);
     expect(inputsOf('DescribeDBInstances').filter((input) => 'DBInstanceIdentifier' in input)).toEqual([]);
   });
 
@@ -1291,7 +1346,12 @@ describe('the restore', () => {
     submit();
     await waitFor(() => expect(inputsOf(RESTORE)).toHaveLength(1));
     submit();
-    fireEvent.keyDown(screen.getByRole('textbox', { name: ID }), { key: 'Enter', keyCode: 13 });
+    // The button is held while the restore is in flight, so the form itself is submitted again, as Enter in it does.
+    const { form } = screen.getByRole<HTMLInputElement>('textbox', { name: ID });
+    const resubmitted = vi.fn();
+    form?.addEventListener('submit', resubmitted);
+    await act(async () => form?.requestSubmit());
+    expect(resubmitted).toHaveBeenCalledOnce();
     expect(flashes()).toEqual([]);
     expect(router.state.location.pathname).toBe(restorePath('Nightly'));
     await act(async () => write.give('<DBInstance><DBInstanceIdentifier>copy</DBInstanceIdentifier></DBInstance>'));
