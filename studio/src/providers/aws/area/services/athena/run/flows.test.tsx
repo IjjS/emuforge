@@ -940,6 +940,30 @@ describe('a copy of an execution in the editor', () => {
     await run({ Catalog: 'mixed', Database: 'sales' });
   });
 
+  it('finds the other of two catalogs behind an empty page, and runs only in the one that is chosen', async () => {
+    const answers = athena.hold(CATALOGS);
+    await openSaved({ ...COPY, catalog: 'mixed', database: 'sales' });
+    await answers(0, Response.json({ DataCatalogsSummary: [{ CatalogName: 'mixed' }], NextToken: 't1' }));
+    blockedWith(WAIT_CATALOG);
+    await answers(1, Response.json({ DataCatalogsSummary: [], NextToken: 't2' }));
+    await waitFor(() => expect(athena.asks(CATALOGS).map((ask) => ask.NextToken)).toEqual([undefined, 't1', 't2']));
+    blockedWith(WAIT_CATALOG);
+    await answers(2, Response.json({ DataCatalogsSummary: [{ CatalogName: 'Mixed' }] }));
+    await waitFor(() => expect(originalCatalog()).toBe(`Original data catalogmixed${AMBIGUOUS}`));
+    blockedWith(RESOLVE);
+    expect(choiceField('Data catalog').shown()).toBe('Choose a data catalog');
+    await writeSql('SELECT 2');
+    await writeSql(SQL);
+    expect(isBlocked()).toBe(true);
+    await press('Review query');
+    expect(dialog()).toBeNull();
+    expect(athena.asks(DATABASES)).toEqual([]);
+    holding({ mixed: [['sales']], Mixed: [['sales']] });
+    catalogsOn(['mixed'], [], ['Mixed']);
+    await choiceField('Data catalog').choose('mixed');
+    await run({ Catalog: 'mixed', Database: 'sales' });
+  });
+
   it('asks for the one of two catalogs that came alone, or whose database was cleared', async () => {
     holding({ mixed: [[]], Mixed: [[]] });
     await openSaved({ ...COPY, catalog: 'mixed', database: 'sales' });
