@@ -128,14 +128,23 @@ const FIXTURES: Record<string, ChoiceOption[]> = {
 
 type Context = 'default' | 'path';
 interface Fixture {
-  context?: Context | 'both';
+  /** The editor whose output is saved, and the one shown unless `both` are. */
+  context?: Context;
+  both?: boolean;
   starting?: DefaultCacheBehavior;
   paths?: CacheBehaviors | undefined;
   pathValidation?: { editing: boolean };
   choices?: BehaviorTargets;
 }
 
-function mount({ context = 'default', starting, paths, pathValidation, choices = targets }: Fixture = {}) {
+function mount({
+  context = 'default',
+  both = false,
+  starting,
+  paths,
+  pathValidation,
+  choices = targets,
+}: Fixture = {}) {
   const saved = vi.fn<(value: DefaultCacheBehavior | CacheBehaviors | undefined) => void>();
   function Form({ current }: { current: BehaviorTargets }) {
     const [main, setMain] = useState(() => createDefaultBehaviorDraft(starting));
@@ -156,7 +165,7 @@ function mount({ context = 'default', starting, paths, pathValidation, choices =
           if (context === 'path' && !hasPathBehaviorErrors(pathErrors)) saved(pathBehaviorsOutput(ordered));
         }}
       >
-        {context !== 'path' && (
+        {(both || context === 'default') && (
           <DefaultBehaviorEditor
             draft={main}
             targets={current}
@@ -165,7 +174,7 @@ function mount({ context = 'default', starting, paths, pathValidation, choices =
             onChange={setMain}
           />
         )}
-        {context !== 'default' && (
+        {(both || context === 'path') && (
           <PathBehaviorsEditor
             draft={ordered}
             targets={current}
@@ -664,7 +673,7 @@ describe.each(['default', 'path'] as const)('%s behavior', (context) => {
     click('Set forwarded values');
     choose('Forward query strings', 'true');
     choose('Cookie forwarding', 'all');
-    expect(screen.queryByText(CONFLICT)).toBeNull();
+    expect(field('Cache policy').findError()).toBeNull();
 
     expectRefused(saved);
     expectChosen('Cache policy', 'custom-id');
@@ -869,13 +878,16 @@ describe('stored cache policy', () => {
 
   it('describes managed and later custom choices before opening and reads each opening afresh', async () => {
     let version = 'loaded';
-    readChoices.mockImplementation(async (_operation, token: string | undefined) =>
-      token === undefined
-        ? { items: [policy('cache-id', `Cached · managed · ${version}`)], next: 'custom:' }
-        : { items: [policy('custom-id', `Own · custom · ${version}`)] },
-    );
+    // Every page answers at once, and the custom policy is on the last of them.
+    const later = ['custom:', 'custom:second', 'custom:third', 'custom:fourth'];
+    readChoices.mockImplementation(async (_operation, token: string | undefined) => {
+      const page = token === undefined ? 0 : later.indexOf(token) + 1;
+      if (page === later.length) return { items: [policy('custom-id', `Own · custom · ${version}`)] };
+      const item = page === 0 ? policy('cache-id', `Cached · managed · ${version}`) : policy(`other-${page}`, 'Other');
+      return { items: [item], next: later[page] };
+    });
     mount({
-      context: 'both',
+      both: true,
       starting: CONFIG,
       paths: counted([{ ...CONFIG, PathPattern: '/static/*', CachePolicyId: 'custom-id' }]),
     });
@@ -885,7 +897,7 @@ describe('stored cache policy', () => {
     expect(trigger(0)).toHaveTextContent('cache-id');
     expect(trigger(0)).toHaveTextContent('Cached · managed · loaded');
     // Both behaviors share one lookup.
-    expect(policyReads()).toStrictEqual([undefined, 'custom:']);
+    expect(policyReads()).toStrictEqual([undefined, ...later]);
 
     for (const [index, id, name] of [
       [0, 'cache-id', 'Cached · managed'],
@@ -896,14 +908,18 @@ describe('stored cache policy', () => {
         const before = policyReads().length;
         const control = select('Cache policy', index);
         await act(async () => control.openDropdown());
-        if (index === 1) fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+        for (const page of index === 1 ? later.keys() : []) {
+          const shown = page === 0 ? 'cache-id' : `other-${page}`;
+          await waitFor(() => expect(control.findDropdown().findOptionByValue(shown)).not.toBeNull());
+          fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+        }
         await waitFor(() =>
           expect(control.findDropdown().findOptionByValue(id)?.findDescription()?.getElement()).toHaveTextContent(
             `${name} · ${version}`,
           ),
         );
         expect(trigger(index)).toHaveTextContent(`${name} · ${version}`);
-        expect(policyReads().slice(before)).toStrictEqual(index === 1 ? [undefined, 'custom:'] : [undefined]);
+        expect(policyReads().slice(before)).toStrictEqual(index === 1 ? [undefined, ...later] : [undefined]);
         await act(async () => control.closeDropdown());
       }
     }
@@ -966,20 +982,30 @@ describe('stored cache policy', () => {
     ])('keeps %s made while the first lookup is pending', async (_change, value, shown) => {
       const lookup = deferred();
       readChoices.mockReturnValueOnce(lookup.promise);
-      const { saved } = open();
-      expect(trigger()).toHaveTextContent(STORED);
-      await chooseHeld('Cache policy', value);
-      expect(trigger()).toHaveTextContent(shown);
+      const { saved } = mount({
+        context,
+        both: true,
+        starting,
+        paths: counted([{ ...starting, PathPattern: '/assets/*' }]),
+      });
+      click('Path behavior 1');
+      const [edited, untouched] = context === 'default' ? [0, 1] : [1, 0];
+      expect(trigger(edited)).toHaveTextContent(STORED);
+      await chooseHeld('Cache policy', value, edited);
+      expect(trigger(edited)).toHaveTextContent(shown);
+      expect(trigger(untouched)).not.toHaveTextContent('Late');
 
       await act(async () =>
         lookup.resolve({
           items: [policy(STORED, 'Late · custom · Stored'), policy('custom-id', 'Late · custom · Replacement')],
         }),
       );
-      expect(trigger()).toHaveTextContent(shown);
-      expect(trigger()).not.toHaveTextContent(STORED);
-      expect(trigger()).not.toHaveTextContent('Late');
-      if (value === '') enter('Minimum TTL', '0');
+      // The other behavior still holds the stored policy, so its description shows that the late page has arrived.
+      await waitFor(() => expect(trigger(untouched)).toHaveTextContent('Late · custom · Stored'));
+      expect(trigger(edited)).toHaveTextContent(shown);
+      expect(trigger(edited)).not.toHaveTextContent(STORED);
+      expect(trigger(edited)).not.toHaveTextContent('Late');
+      if (value === '') enter('Minimum TTL', '0', edited);
       submit();
       expect(savedBehavior(saved, context)?.CachePolicyId).toBe(value === '' ? undefined : value);
     });

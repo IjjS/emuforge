@@ -36,13 +36,16 @@ export function useStoredChoice(source: HeldChoiceSource, id: string | undefined
   const { data, isError, isFetching, hasNextPage, fetchNextPage, refetch } = query;
   const match = data?.pages.flatMap(({ items }) => items).find(({ value }) => value === id);
   const searching = id !== undefined && match === undefined;
-  const readNext = searching && hasNextPage && !isFetching && !isError;
+  const marker = data?.pages.at(-1)?.next;
+  // The marker, and not only that a page follows: a page that answers at once can arrive with no render between that
+  // shows it being read, and only its marker then tells it from the page before.
+  const following = searching && hasNextPage && !isFetching && !isError ? marker : undefined;
 
   useEffect(() => {
-    if (readNext) void fetchNextPage({ cancelRefetch: false });
-  }, [readNext, fetchNextPage]);
+    if (following !== undefined) void fetchNextPage({ cancelRefetch: false });
+  }, [following, fetchNextPage]);
 
-  const ended = data !== undefined && data.pages.at(-1)?.next === undefined;
+  const ended = data !== undefined && marker === undefined;
   return {
     choice: match ?? (searching && ended ? { value: id, label: id, description: NOT_IN_LIST } : undefined),
     failure: searching && isError && !isFetching ? failureOf(query.error, operation) : undefined,

@@ -1200,20 +1200,33 @@ describe('a stale version', () => {
     return select('Cache policy').findTrigger().getElement();
   }
 
+  function flashItems() {
+    return createWrapper().findFlashbar()?.findItems() ?? [];
+  }
+
+  function staleNotice() {
+    return present(flashItems()[0]?.findContent(), 'stale version notice').getElement();
+  }
+
+  function reloadButton(action: (typeof entries)[number][1]) {
+    if (action === 'Reload distribution') return button(action);
+    return present(createWrapper(staleNotice()).findButton(), 'flash action').getElement();
+  }
+
   async function saveStale() {
     write.mockRejectedValueOnce(refusal(412, 'PreconditionFailed', 'The ETag is stale'));
     const view = await openEdit();
     await waitFor(() => expect(policyText()).toHaveTextContent(MANAGED_DESCRIPTION));
     enter('Comment', CHANGED);
     press('Save changes');
-    expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
-    expect(flash()).toContainElement(button('Reload'));
+    await waitFor(() => expect(staleNotice()).toHaveTextContent(CONFLICT));
+    expect(reloadButton('Reload')).toHaveTextContent('Reload');
     expectStaleDraft();
     return view;
   }
 
   function expectStaleDraft() {
-    expect(flash()).toHaveTextContent(CONFLICT);
+    expect(staleNotice()).toHaveTextContent(CONFLICT);
     expect(screen.queryByText(EDIT_GUIDANCE)).not.toBeInTheDocument();
     expect(input('Comment')).toHaveValue(CHANGED);
     expect(button('Save changes')).toBeDisabled();
@@ -1222,10 +1235,20 @@ describe('a stale version', () => {
     expect(write).toHaveBeenCalledTimes(1);
   }
 
+  async function discardAnswer(answer: string) {
+    await waitFor(() =>
+      expect(createWrapper().findModal()?.findHeader().getElement()).toHaveTextContent('Discard what you entered?'),
+    );
+    const answers = createWrapper().findModal()?.findFooter()?.findAllButtons() ?? [];
+    return present(
+      answers.find((item) => item.getElement().textContent === answer),
+      answer,
+    ).getElement();
+  }
+
   async function answerDiscard(answer: string) {
-    const dialog = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
-    fireEvent.click(within(dialog).getByRole('button', { name: answer }));
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(await discardAnswer(answer));
+    expect(createWrapper().findModal()).toBeNull();
   }
 
   it('reloads once without asking after the draft returns to its starting values', async () => {
@@ -1233,7 +1256,7 @@ describe('a stale version', () => {
     enter('Comment', INITIAL_COMMENT);
     readConfig.mockResolvedValueOnce(configResponse(external, 'new-version'));
     press('Reload distribution');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(createWrapper().findModal()).toBeNull();
     expect(await screen.findByDisplayValue('Changed outside Studio')).toBeInTheDocument();
     await waitFor(() => expect(policyText()).toHaveTextContent(CUSTOM_DESCRIPTION));
     expect(policyText()).toHaveTextContent(CUSTOM_POLICY);
@@ -1244,8 +1267,8 @@ describe('a stale version', () => {
 
   it.each(entries)('asks before reloading a changed draft from %s and keeps it on cancel', async (_entry, action) => {
     await saveStale();
-    press(action);
-    await screen.findByRole('dialog', { name: 'Discard what you entered?' });
+    fireEvent.click(reloadButton(action));
+    await discardAnswer('Keep editing');
     expectStaleDraft();
     await answerDiscard('Keep editing');
     expectStaleDraft();
@@ -1254,10 +1277,10 @@ describe('a stale version', () => {
   it.each(entries)('reloads once from %s on discard and saves with the fresh version', async (_entry, action) => {
     await saveStale();
     readConfig.mockResolvedValueOnce(configResponse(external, 'new-version'));
-    press(action);
+    fireEvent.click(reloadButton(action));
     await answerDiscard('Discard');
     expect(await screen.findByDisplayValue('Changed outside Studio')).toBeInTheDocument();
-    expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
+    expect(flashItems()).toHaveLength(0);
     expect(readConfig).toHaveBeenCalledTimes(2);
     expect(readParent).toHaveBeenCalledTimes(2);
     expect(write).toHaveBeenCalledTimes(1);
@@ -1280,16 +1303,13 @@ describe('a stale version', () => {
     ['the footer on a changed draft', 'Reload distribution', true],
     ['the flash action on an unchanged draft', 'Reload', false],
     ['the footer on an unchanged draft', 'Reload distribution', false],
-  ])('moves focus to the page once %s has reloaded it', async (_entry, action, changed) => {
+  ] as const)('moves focus to the page once %s has reloaded it', async (_entry, action, changed) => {
     const user = userEvent.setup();
     await saveStale();
     if (!changed) enter('Comment', INITIAL_COMMENT);
     readConfig.mockResolvedValueOnce(configResponse(external, 'new-version'));
-    await user.click(button(action));
-    if (changed) {
-      const dialog = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
-      await user.click(within(dialog).getByRole('button', { name: 'Discard' }));
-    }
+    await user.click(reloadButton(action));
+    if (changed) await user.click(await discardAnswer('Discard'));
     expect(await screen.findByDisplayValue('Changed outside Studio')).toBeInTheDocument();
     // Named at once, for what is announced as focus lands, and not from the area's next render on.
     const target = present(main().querySelector<HTMLElement>('.aws-area-content'), 'content target');
