@@ -39,6 +39,7 @@ function GrantOperations({ values }: { values: KeyGrant['operations'] }) {
 export function Grants({
   connection,
   keyId,
+  region,
   writesEnabled = true,
   keyMissing = false,
   metadata,
@@ -66,11 +67,11 @@ export function Grants({
   const offline = connectionFailure(connection, operations.listGrants);
   if (offline === undefined && attemptedRetry) setAttemptedRetry(false);
   const listing = useTokenListing({
-    key: ['kms', 'grants', keyId],
+    key: KMS_KEYS.grants(keyId, region),
     endpoint: connection.engineOrigin,
     enabled: offline === undefined || attemptedRetry,
     operation: operations.listGrants,
-    read: (endpoint, marker, signal) => listGrants(endpoint, keyId, marker, signal),
+    read: (endpoint, marker, signal) => listGrants(endpoint, keyId, marker, signal, region),
   });
   const failure = listing.failure ?? (attemptedRetry ? undefined : offline);
   const recovery =
@@ -97,7 +98,7 @@ export function Grants({
   }
 
   function refreshDetail() {
-    void client.invalidateQueries({ queryKey: [...KMS_KEYS.detail(keyId), connection.engineOrigin] });
+    void client.invalidateQueries({ queryKey: [...KMS_KEYS.detail(keyId, region), connection.engineOrigin] });
   }
 
   function handleCreate() {
@@ -120,6 +121,7 @@ export function Grants({
           keyId,
           { grantee, operations: draft.operations, retiring: draft.retiring?.arn, name: draft.name },
           signal,
+          region,
         ),
       'Grant created.',
       () => {
@@ -134,7 +136,7 @@ export function Grants({
     if (revoking?.confirmation !== REVOKE_WORD) return;
     void action.run(
       operations.revokeGrant,
-      (endpoint, signal) => revokeGrant(endpoint, keyId, revoking.grant.id, signal),
+      (endpoint, signal) => revokeGrant(endpoint, keyId, revoking.grant.id, signal, region),
       'Grant revoked.',
       () => {
         setRevoking(undefined);

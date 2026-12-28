@@ -10,6 +10,8 @@ import { KeyPolicy } from './key-policy';
 export interface AccessProps {
   connection: AreaConnection;
   keyId: string;
+  /** The key's signing Region, the default when not given. */
+  region?: string | undefined;
   writesEnabled?: boolean;
   keyMissing?: boolean;
 }
@@ -19,10 +21,17 @@ export interface AccessPanelProps extends AccessProps {
   metadata: KeyMetadata | undefined;
 }
 
-export function Access({ connection, keyId, writesEnabled = true, keyMissing = false, metadata }: AccessPanelProps) {
+export function Access({
+  connection,
+  keyId,
+  region,
+  writesEnabled = true,
+  keyMissing = false,
+  metadata,
+}: AccessPanelProps) {
   const grants = useRef<HTMLDivElement>(null);
   return (
-    <SpaceBetween key={JSON.stringify([connection.engineOrigin, keyId])} size="l">
+    <SpaceBetween key={JSON.stringify([connection.engineOrigin, region, keyId])} size="l">
       <Link
         href="#kms-grants"
         onFollow={(event) => {
@@ -35,10 +44,17 @@ export function Access({ connection, keyId, writesEnabled = true, keyMissing = f
       >
         Jump to grants
       </Link>
-      <KeyPolicy connection={connection} keyId={keyId} writesEnabled={writesEnabled} keyMissing={keyMissing} />
+      <KeyPolicy
+        connection={connection}
+        keyId={keyId}
+        region={region}
+        writesEnabled={writesEnabled}
+        keyMissing={keyMissing}
+      />
       <Grants
         connection={connection}
         keyId={keyId}
+        region={region}
         writesEnabled={writesEnabled}
         keyMissing={keyMissing}
         metadata={metadata}

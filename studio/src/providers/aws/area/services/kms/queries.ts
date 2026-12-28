@@ -6,30 +6,53 @@ import type { AreaConnection } from '../../components/emulator-line';
 import { readFailureState as areaReadFailureState } from '../../components/failure-states';
 import { failureOf, noEndpoint, useTokenListing } from '../../components/use-token-listing';
 import { describeKey, KMS_OPERATIONS, listCustomerKeys } from './api';
+import { DEFAULT_REGION } from './region';
 
+/** What a key's panels read, each under a key of its own in one Region. */
+function panelKey(panel: string) {
+  return (keyId: string, region?: string) => ['kms', panel, keyId, region ?? DEFAULT_REGION];
+}
+
+/** The query keys of the KMS screens. The same key ID can name a related key in another Region. */
 export const KMS_KEYS = {
+  /** The key lists of every Region. */
   list: ['kms', 'keys'],
-  detail: (keyId: string) => ['kms', 'key', keyId],
+  listIn: (region?: string) => ['kms', 'keys', region ?? DEFAULT_REGION],
+  detail: panelKey('key'),
+  aliases: panelKey('aliases'),
+  tags: panelKey('tags'),
+  policyNames: panelKey('policy-names'),
+  defaultPolicy: panelKey('default-policy'),
+  grants: panelKey('grants'),
+  rotationStatus: panelKey('rotation-status'),
+  rotationHistory: panelKey('rotation-history'),
 };
 
-export function useCustomerKeys(endpoint: string | undefined, enabled: boolean, generation: number) {
+/** The key list of `region`. Another `visit` of the same Region starts from its first page again. */
+export function useCustomerKeys(
+  endpoint: string | undefined,
+  enabled: boolean,
+  generation: number,
+  region?: string,
+  visit = 0,
+) {
   return useTokenListing({
-    key: [...KMS_KEYS.list, generation],
+    key: [...KMS_KEYS.listIn(region), visit, generation],
     endpoint,
     enabled,
     operation: KMS_OPERATIONS.listKeys,
-    read: listCustomerKeys,
+    read: (at, marker, signal) => listCustomerKeys(at, marker, signal, region),
   });
 }
 
 let visits = 0;
 
-export function useKmsKey(endpoint: string | undefined, keyId: string, enabled: boolean) {
+export function useKmsKey(endpoint: string | undefined, keyId: string, enabled: boolean, region?: string) {
   const [visit] = useState(() => (visits += 1));
   const [generation, setGeneration] = useState(0);
   const query = useQuery({
-    queryKey: [...KMS_KEYS.detail(keyId), endpoint, visit, generation],
-    queryFn: ({ signal }) => describeKey(endpoint ?? noEndpoint(), keyId, signal),
+    queryKey: [...KMS_KEYS.detail(keyId, region), endpoint, visit, generation],
+    queryFn: ({ signal }) => describeKey(endpoint ?? noEndpoint(), keyId, signal, region),
     enabled: enabled && endpoint !== undefined,
     retry: false,
     gcTime: 0,

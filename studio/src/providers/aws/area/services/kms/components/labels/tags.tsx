@@ -10,6 +10,7 @@ import type { AreaConnection } from '../../../../components/emulator-line';
 import { useTokenListing } from '../../../../components/use-token-listing';
 import { ValueText } from '../../../../components/value-text';
 import { LABEL_OPERATIONS, listKeyTags, tagKey, untagKey, type KeyTag } from '../../labels-api';
+import { KMS_KEYS } from '../../queries';
 import { LabelActionError } from './label-action-error';
 import {
   ConfirmLabelRemoval,
@@ -30,11 +31,13 @@ const OVERFLOW_HINT = 'Scroll sideways to see more of the table.';
 export function Tags({
   connection,
   keyId,
+  region,
   writesEnabled,
   keyMissing,
 }: {
   connection: AreaConnection;
   keyId: string;
+  region: string | undefined;
   writesEnabled: boolean;
   keyMissing: boolean;
 }) {
@@ -46,10 +49,10 @@ export function Tags({
   const [compact, setCompact] = useState(false);
   const [overflows, setOverflows] = useState(false);
   const listing = useTokenListing({
-    key: ['kms', 'tags', keyId, generation],
+    key: [...KMS_KEYS.tags(keyId, region), generation],
     endpoint: connection.engineOrigin,
     operation: LABEL_OPERATIONS.listTags,
-    read: (origin, marker, signal) => listKeyTags(origin, keyId, marker, signal),
+    read: (origin, marker, signal) => listKeyTags(origin, keyId, marker, signal, region),
   });
   const action = useLabelAction(connection, writesEnabled, keyMissing, () => setGeneration((current) => current + 1));
   if (keyMissing && edit !== undefined) setEdit(undefined);
@@ -162,7 +165,7 @@ export function Tags({
           onSubmit={() => {
             void action.run(
               LABEL_OPERATIONS.tag,
-              (origin, signal) => tagKey(origin, keyId, { name, value }, signal),
+              (origin, signal) => tagKey(origin, keyId, { name, value }, signal, region),
               edit.kind === 'add' ? 'Tag added.' : 'Tag updated.',
               handleClose,
             );
@@ -197,7 +200,7 @@ export function Tags({
           onConfirm={() => {
             void action.run(
               LABEL_OPERATIONS.untag,
-              (origin, signal) => untagKey(origin, keyId, edit.tag.name, signal),
+              (origin, signal) => untagKey(origin, keyId, edit.tag.name, signal, region),
               'Tag removed.',
               handleClose,
               false,

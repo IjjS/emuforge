@@ -44,12 +44,14 @@ type AliasEdit = { kind: 'create' } | { kind: 'reassign' | 'delete'; alias: stri
 export function Aliases({
   connection,
   keyId,
+  region,
   writesEnabled,
   keyMissing,
   keyState,
 }: {
   connection: AreaConnection;
   keyId: string;
+  region: string | undefined;
   writesEnabled: boolean;
   keyMissing: boolean;
   keyState: string | undefined;
@@ -63,19 +65,19 @@ export function Aliases({
   const client = useQueryClient();
   const endpoint = connection.engineOrigin;
   const listing = useTokenListing({
-    key: ['kms', 'aliases', keyId, generation],
+    key: [...KMS_KEYS.aliases(keyId, region), generation],
     endpoint,
     operation: KMS_OPERATIONS.listAliases,
-    read: (origin, marker, signal) => listKeyAliases(origin, keyId, marker, signal),
+    read: (origin, marker, signal) => listKeyAliases(origin, keyId, marker, signal, region),
   });
   const pendingDeletion = keyState === 'PendingDeletion';
 
   const action = useLabelAction(connection, writesEnabled, keyMissing, () => {
     setGeneration((current) => current + 1);
-    void client.invalidateQueries({ queryKey: KMS_KEYS.list });
-    void client.invalidateQueries({ queryKey: KMS_KEYS.detail(keyId) });
+    void client.invalidateQueries({ queryKey: KMS_KEYS.listIn(region) });
+    void client.invalidateQueries({ queryKey: KMS_KEYS.detail(keyId, region) });
     if (target !== undefined) {
-      void client.invalidateQueries({ queryKey: KMS_KEYS.detail(target.id) });
+      void client.invalidateQueries({ queryKey: KMS_KEYS.detail(target.id, region) });
     }
   });
   if (keyMissing && edit !== undefined) setEdit(undefined);
@@ -170,7 +172,7 @@ export function Aliases({
             }
             void action.run(
               LABEL_OPERATIONS.createAlias,
-              (origin, signal) => createAlias(origin, name, keyId, signal),
+              (origin, signal) => createAlias(origin, name, keyId, signal, region),
               'Alias created.',
               handleClose,
             );
@@ -199,7 +201,7 @@ export function Aliases({
             if (target === undefined) return;
             void action.run(
               LABEL_OPERATIONS.updateAlias,
-              (origin, signal) => updateAlias(origin, edit.alias, target.id, signal),
+              (origin, signal) => updateAlias(origin, edit.alias, target.id, signal, region),
               'Alias reassigned.',
               handleClose,
             );
@@ -211,7 +213,7 @@ export function Aliases({
           </Box>
           <FormField label="Target key" description={TARGET_KEY_DESCRIPTION}>
             <ChoiceSelect<AliasTargetChoice>
-              source={aliasTargetChoices(endpoint, edit.alias)}
+              source={aliasTargetChoices(endpoint, edit.alias, region)}
               connection={connection}
               things="keys"
               placeholder="Choose a key"
@@ -239,7 +241,7 @@ export function Aliases({
           onConfirm={() => {
             void action.run(
               LABEL_OPERATIONS.deleteAlias,
-              (origin, signal) => deleteAlias(origin, edit.alias, signal),
+              (origin, signal) => deleteAlias(origin, edit.alias, signal, region),
               'Alias deleted.',
               handleClose,
               false,

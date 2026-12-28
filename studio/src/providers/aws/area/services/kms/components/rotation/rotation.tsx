@@ -14,7 +14,7 @@ import { creationDateText, NO_DATE } from '../../../../components/format-date';
 import { usePageFlash, type FlashItem } from '../../../../components/page-flash';
 import { failureOf, noEndpoint, usePageSignal, useTokenListing } from '../../../../components/use-token-listing';
 import { ValueText } from '../../../../components/value-text';
-import { connectionFailure, readFailureState } from '../../queries';
+import { connectionFailure, KMS_KEYS, readFailureState } from '../../queries';
 import {
   changeKeyRotation,
   getKeyRotationStatus,
@@ -42,13 +42,15 @@ const HISTORY_FOLLOW_WINDOW_MS = 5_000;
 interface RotationProps {
   connection: AreaConnection;
   keyId: string;
+  /** The key's signing Region, the default when not given. */
+  region?: string | undefined;
   keySpec?: KeyMetadata['KeySpec'];
   writesEnabled?: boolean;
 }
 
 let visits = 0;
 
-function RotationVisit({ connection, keyId, keySpec, writesEnabled = true }: RotationProps) {
+function RotationVisit({ connection, keyId, region, keySpec, writesEnabled = true }: RotationProps) {
   const { engineOrigin } = connection;
   const flash = usePageFlash();
   const pageSignal = usePageSignal();
@@ -73,18 +75,18 @@ function RotationVisit({ connection, keyId, keySpec, writesEnabled = true }: Rot
     return () => clearTimeout(timer);
   }, [historyFollow]);
   const status = useQuery({
-    queryKey: ['kms', 'rotation-status', engineOrigin, keyId, visit, revision],
-    queryFn: ({ signal }) => getKeyRotationStatus(engineOrigin ?? noEndpoint(), keyId, signal),
+    queryKey: [...KMS_KEYS.rotationStatus(keyId, region), engineOrigin, visit, revision],
+    queryFn: ({ signal }) => getKeyRotationStatus(engineOrigin ?? noEndpoint(), keyId, signal, region),
     enabled: engineOrigin !== undefined && (statusOffline === undefined || statusRetry),
     retry: false,
     gcTime: 0,
   });
   const history = useTokenListing({
-    key: ['kms', 'rotation-history', keyId, revision],
+    key: [...KMS_KEYS.rotationHistory(keyId, region), revision],
     endpoint: engineOrigin,
     operation: ROTATION_OPERATIONS.history,
     enabled: historyOffline === undefined || historyRetry,
-    read: (endpoint, marker, signal) => listKeyRotations(endpoint, keyId, marker, signal),
+    read: (endpoint, marker, signal) => listKeyRotations(endpoint, keyId, marker, signal, region),
     readAgainAfter: () =>
       historyOffline === undefined && historyFollow !== undefined ? HISTORY_FOLLOW_INTERVAL_MS : false,
   });
@@ -141,7 +143,7 @@ function RotationVisit({ connection, keyId, keySpec, writesEnabled = true }: Rot
     setPending(action);
     const signal = pageSignal();
     try {
-      await changeKeyRotation(engineOrigin, keyId, action, signal);
+      await changeKeyRotation(engineOrigin, keyId, action, signal, region);
       if (signal.aborted) return;
       // Acknowledgment and the pending-status field can both precede the completed row in ListKeyRotations.
       if (action === 'rotate') setHistoryFollow(Symbol());
@@ -281,13 +283,14 @@ function RotationVisit({ connection, keyId, keySpec, writesEnabled = true }: Rot
   );
 }
 
-export function Rotation({ connection, keyId, keySpec, writesEnabled = true }: RotationProps) {
+export function Rotation({ connection, keyId, region, keySpec, writesEnabled = true }: RotationProps) {
   // The AWS area remounts the page on a target change. A health poll alone must not replace this visit.
   return (
     <RotationVisit
-      key={JSON.stringify([connection.engineOrigin, keyId])}
+      key={JSON.stringify([connection.engineOrigin, region, keyId])}
       connection={connection}
       keyId={keyId}
+      region={region}
       keySpec={keySpec}
       writesEnabled={writesEnabled}
     />
