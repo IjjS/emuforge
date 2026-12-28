@@ -76,6 +76,12 @@ describe.each(SHOWN)('the description shown by $query', ({ useDescription, famil
       reads,
       shown: () => result.current.description,
       failure: () => result.current.failure,
+      /** What the query holds now, before a render could show it. */
+      held: () => {
+        const [query] = client.getQueryCache().findAll({ queryKey: family });
+        const { data, status } = query?.state ?? {};
+        return { status, description: (data as { Description?: string } | null | undefined)?.Description };
+      },
       /** Starts another reader's read. What it returns shows its answer. */
       start: () => {
         const show = result.current.observe();
@@ -91,16 +97,16 @@ describe.each(SHOWN)('the description shown by $query', ({ useDescription, famil
   }
 
   it('keeps the answer of a later reader when its own earlier read answers last', async () => {
-    const { reads, shown, start } = await setup();
+    const { reads, shown, held, start } = await setup();
     const show = start();
     await show('later');
     await waitFor(() => expect(shown()).toBe('later'));
     await reads[0]?.answer('earlier');
-    expect(shown()).toBe('later');
+    expect(held()).toEqual({ status: 'success', description: 'later' });
   });
 
   it('keeps its own later answer when an earlier reader answers last', async () => {
-    const { reads, shown, start, reread } = await setup();
+    const { reads, shown, held, start, reread } = await setup();
     await reads[0]?.answer('first');
     await waitFor(() => expect(shown()).toBe('first'));
     const show = start();
@@ -108,7 +114,7 @@ describe.each(SHOWN)('the description shown by $query', ({ useDescription, famil
     await reads[1]?.answer('later');
     await waitFor(() => expect(shown()).toBe('later'));
     await show('earlier');
-    expect(shown()).toBe('later');
+    expect(held()).toEqual({ status: 'success', description: 'later' });
   });
 
   it('shows an earlier reader meanwhile and lets its own later read finish', async () => {
@@ -124,24 +130,24 @@ describe.each(SHOWN)('the description shown by $query', ({ useDescription, famil
   });
 
   it('keeps the later of two readers whichever answers last', async () => {
-    const { reads, shown, start } = await setup();
+    const { reads, shown, held, start } = await setup();
     await reads[0]?.answer('first');
     const showEarlier = start();
     const showLater = start();
     await showLater('later');
     await waitFor(() => expect(shown()).toBe('later'));
     await showEarlier('earlier');
-    expect(shown()).toBe('later');
+    expect(held()).toEqual({ status: 'success', description: 'later' });
   });
 
   it('hides no later failure of its own behind an earlier answer', async () => {
-    const { reads, failure, start, reread } = await setup();
+    const { reads, failure, held, start, reread } = await setup();
     await reads[0]?.answer('first');
     const show = start();
     await reread();
     await reads[1]?.refuse();
     await waitFor(() => expect(failure()).toMatchObject({ code: 'KMSInvalidStateException' }));
     await show('earlier');
-    expect(failure()).toMatchObject({ code: 'KMSInvalidStateException' });
+    expect(held()).toEqual({ status: 'error', description: 'first' });
   });
 });
