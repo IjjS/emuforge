@@ -207,8 +207,9 @@ describe('the Prepared statements list', () => {
     const preferences = present(createWrapper().findCollectionPreferences(), 'the preferences');
     await act(async () => preferences.findTriggerButton().click());
     const modal = present(preferences.findModal(), 'the preferences dialog');
-    const size = present(modal.findPageSizePreference()?.findOptions()[0] ?? null, 'the first size');
-    await act(async () => size.findNativeInput().click());
+    const sizes = present(modal.findPageSizePreference(), 'the page sizes').findOptions();
+    const five = sizes.map((size) => size.findNativeInput()).find((input) => input.getElement().value === '5');
+    await act(async () => present(five, 'the page size 5').click());
     await act(async () => present(modal.findConfirmButton(), 'Confirm').click());
     await waitFor(() => expect(athena.asks(LIST).at(-1)).toEqual({ WorkGroup: 'a', MaxResults: 5 }));
   });

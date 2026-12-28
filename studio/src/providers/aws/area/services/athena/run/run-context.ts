@@ -105,7 +105,7 @@ export function useRunContext(handed: QueryDraft | undefined): RunContext {
     if (failure !== undefined) database = { state: 'failed', value: { Name: name }, failure, retry };
     else if (loading) database = { state: 'checking', value: { Name: name }, retry };
     else if (value !== undefined) database = { state: 'listed', value, retry };
-    else database = { state: 'cleared', value: undefined, retry };
+    else database = { state: 'missing', value: { Name: name }, retry };
   } else if (returned !== undefined && name !== undefined && !isAmbiguous) {
     // Nothing can be said of a database before its catalog is known.
     database = { state: catalog.state, value: { Name: name }, retry: catalog.retry };
@@ -115,6 +115,7 @@ export function useRunContext(handed: QueryDraft | undefined): RunContext {
   }
 
   const verified = catalog.state === 'listed' && database.state === 'listed';
+  const unread = catalog.state === 'failed' ? 'data catalogs' : database.state === 'failed' ? 'databases' : undefined;
   const parts = {
     ...context,
     catalog,
@@ -147,6 +148,7 @@ export function useRunContext(handed: QueryDraft | undefined): RunContext {
   let guidance: string | undefined;
   if (!verified && !isCopy) guidance = 'Choose a database for this query.';
   else if (!verified && catalogName === undefined) guidance = 'Choose a catalog to resolve this database or clear it.';
+  else if (unread !== undefined) guidance = `Could not load ${unread}, so this database could not be checked.`;
   else if (!verified) guidance = 'Choose a listed catalog and database or clear this database.';
   return {
     ...parts,

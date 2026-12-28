@@ -12,6 +12,7 @@ import { AthenaReadFailure } from '../shared/read-failure';
 import { bytesText, durationText } from './format';
 import { OnDemand } from './on-demand';
 import { useQueryRuntimeStatistics } from './reads';
+import { unavailableReason } from './unavailable';
 import { LiteralText, Pairs, Returned, TimingPairs } from './values';
 
 /** A stage or a plan step with its place in its tree, which is its identity: the emulator may repeat an ID. */
@@ -193,6 +194,7 @@ function Statistics({ statistics }: { statistics: QueryRuntimeStatistics }) {
 export function RuntimeStatistics({ id, pending }: { id: string; pending: boolean }) {
   const [open, setOpen] = useState(false);
   const { value, failure, loading, reading, refresh } = useQueryRuntimeStatistics(id, pending, open);
+  const unavailable = unavailableReason(failure);
   return (
     <OnDemand
       title="Runtime statistics"
@@ -206,7 +208,8 @@ export function RuntimeStatistics({ id, pending }: { id: string; pending: boolea
           ariaLabel="Refresh runtime statistics"
           loading={reading && !loading}
           loadingText="Refreshing runtime statistics"
-          disabled={failure?.kind === 'not-implemented'}
+          disabled={unavailable !== undefined}
+          disabledReason={unavailable}
           onClick={refresh}
         />
       }

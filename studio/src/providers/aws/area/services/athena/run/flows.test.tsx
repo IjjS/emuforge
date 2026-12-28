@@ -631,12 +631,20 @@ describe('a saved query in the editor', () => {
   });
 
   it.each([
-    ['its catalog', { away: [['other']] }],
-    ['its database', { AwsDataCatalog: [['x']], away: [['other']] }],
-  ])('runs nothing while %s is missing, until a listed pair is chosen', async (_what, held) => {
+    ['its catalog', { away: [['other']] }, 'Data catalog AwsDataCatalog not found.', undefined],
+    [
+      'its database',
+      { AwsDataCatalog: [['x'], ['y']], away: [['other']] },
+      undefined,
+      'Database sales not found in AwsDataCatalog.',
+    ],
+  ])('runs nothing while %s is missing, until a listed pair is chosen', async (_what, held, noCatalog, noDatabase) => {
     holding(held);
     await openSaved(NAMED);
     await waitFor(() => expect(document.body.textContent).not.toContain('Checking'));
+    expect(choiceField('Data catalog').error()).toBe(noCatalog);
+    expect(choiceField('Database').error()).toBe(noDatabase);
+    expect(choiceField('Database').shown()).toContain('sales');
     guides();
     await writeSql('SELECT 2');
     guides();
@@ -770,6 +778,8 @@ describe('a copy of an execution in the editor', () => {
   const COPY = { kind: 'execution', workGroup: 'b', sql: SQL } as const;
   const RESOLVE = 'Choose a catalog to resolve this database or clear it.';
   const REPLACE = 'Choose a listed catalog and database or clear this database.';
+  const UNREAD_CATALOGS = 'Could not load data catalogs, so this database could not be checked.';
+  const UNREAD_DATABASES = 'Could not load databases, so this database could not be checked.';
   const original = () => screen.queryByText('Original database')?.parentElement?.textContent;
   const blockedWith = (guidance: string) => {
     expect(original()).toBe(`Original databasesales${guidance}`);
@@ -894,7 +904,8 @@ describe('a copy of an execution in the editor', () => {
     expect(athena.asks(DATABASES)).toEqual([]);
     await answers(1, refused('MetadataException', 'No second page.'));
     await says(/No second page\./);
-    blockedWith(REPLACE);
+    blockedWith(UNREAD_CATALOGS);
+    expect(choiceField('Database').error()).toBeUndefined();
     holding({ mixed: [['sales']], away: [[]] });
     catalogsOn(['mixed'], ['away']);
     await press('Retry');
@@ -956,13 +967,30 @@ describe('a copy of an execution in the editor', () => {
     await run({ Catalog: 'AwsDataCatalog', Database: 'sales' });
   });
 
+  it.each([
+    ['refused', () => refused('MetadataException', 'No metastore.'), /No metastore\./],
+    ['not implemented', () => refused('NotImplemented', 'No.', 501), /501 Not Implemented for ListDataCatalogs/],
+  ])('names the read of the catalogs that was %s, also once the database is cleared', async (_what, answer, reason) => {
+    athena.handlers[CATALOGS] = answer;
+    await openSaved({ ...COPY, catalog: 'away', database: 'sales' });
+    await says(reason);
+    blockedWith(UNREAD_CATALOGS);
+    await press('Clear database');
+    expect(original()).toBeUndefined();
+    expect(isBlocked()).toBe(true);
+    expect(document.body.textContent).toContain('Could not load data catalogs, so the catalog could not be checked.');
+    expect(document.body.textContent).not.toContain('Wait for the check');
+    expect(athena.asks(DATABASES)).toEqual([]);
+  });
+
   it('keeps the name through a failed search, and goes on after Retry', async () => {
     const held = present(athena.handlers[DATABASES], DATABASES);
     athena.handlers[DATABASES] = () => refused('MetadataException', 'No metastore.');
     await openSaved({ ...COPY, database: 'sales' });
     await choiceField('Data catalog').choose('AwsDataCatalog');
     await says(/No metastore\./);
-    blockedWith(REPLACE);
+    blockedWith(UNREAD_DATABASES);
+    expect(choiceField('Database').error()).toBeUndefined();
     athena.handlers[DATABASES] = held;
     await press('Retry');
     await run({ Catalog: 'AwsDataCatalog', Database: 'sales' });
@@ -975,16 +1003,22 @@ describe('a copy of an execution in the editor', () => {
     await openSaved({ ...COPY, catalog, database: 'sales' });
     if (catalog === undefined) await choiceField('Data catalog').choose('away');
     await waitFor(() => expect(athena.asks(DATABASES)).toHaveLength(1));
-    await waitFor(() => expect(document.body.textContent).not.toContain('Checking'));
+    await says('Database sales not found in away.');
+    expect(choiceField('Database').error()).toBe('Database sales not found in away.');
+    expect(choiceField('Database').shown()).toContain('sales');
     blockedWith(REPLACE);
+    await press('Review query');
+    expect(dialog()).toBeNull();
     await choiceField('Database').choose('other');
+    expect(choiceField('Database').error()).toBeUndefined();
     await run({ Catalog: 'away', Database: 'other' });
   });
 
   it('looks for the name in every catalog that is chosen', async () => {
     await openSaved({ ...COPY, database: 'sales' });
     await choiceField('Data catalog').choose('away');
-    await waitFor(() => expect(choiceField('Database').error()).toBe('Choose a database for away.'));
+    await says('Database sales not found in away.');
+    expect(choiceField('Database').error()).toBe('Database sales not found in away.');
     blockedWith(REPLACE);
     await choiceField('Data catalog').choose('AwsDataCatalog');
     await run({ Catalog: 'AwsDataCatalog', Database: 'sales' });
