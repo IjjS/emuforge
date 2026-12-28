@@ -142,20 +142,15 @@ export function stateTakesMaterialDeletion(state: string | undefined): boolean {
   return state === 'Enabled' || state === 'Disabled';
 }
 
-/** Whether imported material of the key can be deleted now. */
-export function takesMaterialDeletion(metadata: KeyMetadata): boolean {
-  return stateTakesMaterialDeletion(metadata.KeyState) && holdsImportedMaterial(metadata);
-}
-
 /** A version of the key material that its ID tells apart. */
 export type IdentifiedMaterial = KeyMaterial & { KeyMaterialId: string };
 
 /**
- * The versions that can be deleted by ID: the imported current and non-current ones, each once. None for a key that
- * takes no deletion, and none when no record has an ID, which leaves the deletion to the key alone.
+ * The versions that can be deleted by ID: the imported current and non-current ones, each once. The records alone say
+ * which there are, whether or not DescribeKey names a current one. None for a key whose state takes no deletion.
  */
 export function deletableMaterials(metadata: KeyMetadata, materials: readonly KeyMaterial[]): IdentifiedMaterial[] {
-  if (!takesMaterialDeletion(metadata) || !hasMaterialRecords(metadata)) return [];
+  if (!stateTakesMaterialDeletion(metadata.KeyState) || !hasMaterialRecords(metadata)) return [];
   const versions = new Map<string, IdentifiedMaterial>();
   for (const material of materials) {
     const { KeyMaterialId: id, KeyMaterialState: state, ImportState } = material;
@@ -165,20 +160,39 @@ export function deletableMaterials(metadata: KeyMetadata, materials: readonly Ke
   return [...versions.values()];
 }
 
+/**
+ * Whether there is imported material to delete: what DescribeKey shows, or a version that can be deleted by ID. Without
+ * the first, only such a version can be deleted, never what the key alone holds.
+ */
+export function hasMaterialToDelete(metadata: KeyMetadata, materials: readonly KeyMaterial[]): boolean {
+  return holdsImportedMaterial(metadata) || deletableMaterials(metadata, materials).length > 0;
+}
+
+/** Whether the record is of an imported version waiting for a rotation. */
+const waitsForRotation = ({ KeyMaterialState, ImportState }: KeyMaterial) =>
+  KeyMaterialState === 'PENDING_ROTATION' && ImportState !== 'PENDING_IMPORT';
+
 /** The IDs of the versions waiting for a rotation, without the one that is already current. */
 export function pendingMaterialIds(metadata: KeyMetadata, materials: readonly KeyMaterial[]): string[] {
-  const ids = materials.flatMap(({ KeyMaterialId: id, KeyMaterialState: state, ImportState }) =>
-    id && state === 'PENDING_ROTATION' && ImportState !== 'PENDING_IMPORT' && id !== metadata.CurrentKeyMaterialId
-      ? [id]
-      : [],
-  );
+  const ids = materials
+    .filter(waitsForRotation)
+    .flatMap(({ KeyMaterialId: id }) => (id && id !== metadata.CurrentKeyMaterialId ? [id] : []));
   return [...new Set(ids)];
 }
 
-/** The one version an on-demand rotation of imported material would make current, when the key takes the rotation. */
+/** Whether a version waits for a rotation without an ID that says which one it is. */
+export function hasUnidentifiedPending(materials: readonly KeyMaterial[]): boolean {
+  return materials.some((material) => waitsForRotation(material) && !material.KeyMaterialId);
+}
+
+/**
+ * The one version an on-demand rotation of imported material would make current, when the key takes the rotation. The
+ * request names the key alone, so a waiting version without an ID leaves none that is sure to be the one.
+ */
 export function materialToRotateTo(metadata: KeyMetadata, materials: readonly KeyMaterial[]): string | undefined {
   if (!hasMaterialRecords(metadata) || isReplica(metadata)) return undefined;
   if (metadata.KeyState !== 'Enabled' || !metadata.CurrentKeyMaterialId) return undefined;
+  if (hasUnidentifiedPending(materials)) return undefined;
   const pending = pendingMaterialIds(metadata, materials);
   return pending.length === 1 ? pending[0] : undefined;
 }

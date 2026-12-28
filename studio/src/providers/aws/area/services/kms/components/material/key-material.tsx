@@ -16,16 +16,17 @@ import { ValueText } from '../../../../components/value-text';
 import { IMPORT_NOT_IMPLEMENTED, importRefusal, importsKeySpec, takesPrimaryMaterial } from '../../import-api';
 import {
   hasMaterialRecords,
+  hasMaterialToDelete,
   holdsImportedMaterial,
   isExternal,
   MATERIAL_OPERATIONS,
   stateTakesMaterialDeletion,
   type KeyMaterial as MaterialRecord,
 } from '../../material-api';
-import { connectionFailure, readFailureState, useKeyMaterials } from '../../queries';
+import { connectionFailure, readFailureState, useKeyMaterials, useMaterialInventory } from '../../queries';
 import type { KeyChanges } from '../../reconcile';
 import { useRotationRetryFocus } from '../rotation/use-rotation-retry-focus';
-import { DELETE_MATERIAL, DeleteMaterialDialog, KEY_ALONE } from './delete-material-dialog';
+import { DELETE_MATERIAL, DeleteMaterialDialog, KEY_ALONE, NO_MATERIAL } from './delete-material-dialog';
 import { PrimaryMaterialNote } from './import-guidance';
 import { ImportMaterialDialog } from './import-material-dialog';
 import type { MaterialPlace } from './material-change';
@@ -225,14 +226,30 @@ export function KeyMaterial({
   busy: boolean;
 }) {
   const [open, setOpen] = useState<'import' | 'delete' | ReplicaAction>();
+  const records = hasMaterialRecords(metadata);
+  const takesDeletion = stateTakesMaterialDeletion(metadata.KeyState);
+  // Where DescribeKey names no current material, the records alone tell whether a version is left to delete.
+  const undescribed = records && takesDeletion && !holdsImportedMaterial(metadata);
+  const inventory = useMaterialInventory(
+    connection.engineOrigin,
+    place.source.keyId,
+    undescribed && connectionFailure(connection, MATERIAL_OPERATIONS.list) === undefined,
+    revision,
+    place.source.region,
+  );
   if (!isExternal(metadata)) return null;
 
-  const records = hasMaterialRecords(metadata);
-  const stateReason = !stateTakesMaterialDeletion(metadata.KeyState)
-    ? `The key must be Enabled or Disabled. It is ${metadata.KeyState ?? 'in an unknown state'}.`
-    : holdsImportedMaterial(metadata)
+  const stateReason = takesDeletion
+    ? undefined
+    : `The key must be Enabled or Disabled. It is ${metadata.KeyState ?? 'in an unknown state'}.`;
+  const inventoryRead = !undescribed || inventory.materials !== undefined;
+  // The dialog reads the records itself, so after a failed read it opens to name the failure and to offer Retry.
+  const materialReason =
+    inventory.failed || hasMaterialToDelete(metadata, inventory.materials ?? [])
       ? undefined
-      : 'KMS returns no imported material for this key.';
+      : inventoryRead
+        ? NO_MATERIAL
+        : 'Wait for Studio to read the key material.';
   const waitReason =
     (busy ? 'Wait for Studio to confirm the current key state.' : undefined) ??
     (changes.disconnected ? 'Reconnect to the emulator to use this action.' : undefined);
@@ -247,7 +264,9 @@ export function KeyMaterial({
   const unavailable =
     !records && changes.isUnavailable({ operation: MATERIAL_OPERATIONS.delete, configuration: KEY_ALONE });
   const openReason =
-    blockedReason ?? (unavailable ? `Not implemented by the emulator (${MATERIAL_OPERATIONS.delete}).` : undefined);
+    blockedReason ??
+    materialReason ??
+    (unavailable ? `Not implemented by the emulator (${MATERIAL_OPERATIONS.delete}).` : undefined);
 
   const action = (label: string, disabledReason: string | undefined, onOpen: () => void) => (
     <Button

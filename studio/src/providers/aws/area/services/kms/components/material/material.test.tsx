@@ -514,6 +514,86 @@ describe('what can be deleted', () => {
     expect(calls('DeleteImportedKeyMaterial')).toHaveLength(0);
   });
 
+  it.each(['Enabled', 'Disabled'])(
+    'deletes an older version by its ID from a key that is %s and names no current one',
+    async (KeyState) => {
+      const materials = [
+        row(M3, 'PENDING_ROTATION'),
+        row(undefined, 'NON_CURRENT'),
+        // On the second page, which the table does not show.
+        row(M1, 'NON_CURRENT', { KeyMaterialDescription: 'First' }),
+      ];
+      const { calls } = open(world({ ...EMPTY, KeyState }, materials));
+      await openDialog();
+      expect(await readOptions()).toEqual([[M1, 'NON_CURRENT · First']]);
+      closeChoices();
+      type(KEY);
+      await submit();
+      await waitFor(() => expect(flashText()).toContain(REQUESTED));
+      expect(calls('DeleteImportedKeyMaterial')).toEqual([
+        { region: WEST, operation: 'DeleteImportedKeyMaterial', input: { KeyId: KEY, KeyMaterialId: M1 } },
+      ]);
+    },
+  );
+
+  it.each([
+    { what: 'nothing', materials: [] },
+    { what: 'only pending versions', materials: [row(M2, 'PENDING_ROTATION'), row(M3, 'PENDING_ROTATION')] },
+    { what: 'only a version without an ID', materials: [row(undefined, 'CURRENT')] },
+    {
+      what: 'only a version that was not imported',
+      materials: [row(M1, 'NON_CURRENT', { ImportState: 'PENDING_IMPORT' })],
+    },
+  ])('offers no deletion on a key that names no current version and lists $what', async ({ materials }) => {
+    const reading = deferred();
+    const { calls } = open(world(EMPTY, materials), (sent) =>
+      isRecords(sent) ? reading.promise.then(() => undefined) : undefined,
+    );
+    await waitFor(() => expect(status()).toBe('Enabled'));
+    expect(pageButton(DELETE)).toHaveAccessibleDescription('Wait for Studio to read the key material.');
+    await reading.resolve(undefined);
+    await waitFor(() =>
+      expect(pageButton(DELETE)).toHaveAccessibleDescription('KMS returns no imported material for this key.'),
+    );
+    expect(isUsable(pageButton(DELETE))).toBe(false);
+    fireEvent.click(pageButton(DELETE));
+    expect(PAGE.findModal()).toBeNull();
+    expect(calls('DeleteImportedKeyMaterial')).toHaveLength(0);
+  });
+
+  it('never falls back to the key alone when the versions of a key without a current one are gone', async () => {
+    const held = world(EMPTY, [row(M1, 'NON_CURRENT'), row(M2, 'NON_CURRENT')]);
+    const { calls } = open(held);
+    await waitFor(() => expect(isUsable(pageButton(DELETE))).toBe(true));
+    // The dialog reads the records afresh as it opens.
+    held.materials = [row(M3, 'PENDING_ROTATION')];
+    await openDialog();
+    type(KEY);
+    await waitFor(() => expect(dialogText()).toContain('KMS returns no imported material for this key.'));
+    expect(isUsable(submitButton())).toBe(false);
+    fireEvent.click(submitButton());
+    expect(calls('DeleteImportedKeyMaterial')).toHaveLength(0);
+  });
+
+  it('lets the records of a key without a current version be read again in the dialog', async () => {
+    let failing = true;
+    const held = world(EMPTY, [row(undefined, 'NON_CURRENT'), row(undefined, 'NON_CURRENT'), row(M1, 'NON_CURRENT')]);
+    const { calls } = open(held, (sent) =>
+      failing && isRecords(sent) && sent.input.Marker !== undefined
+        ? refusal('KMSInternalException', 'Later.')
+        : undefined,
+    );
+    await waitFor(() => expect(isUsable(pageButton(DELETE))).toBe(true));
+    fireEvent.click(pageButton(DELETE));
+    await waitFor(() => expect(dialogText()).toContain('Later.'));
+    expect(isUsable(submitButton())).toBe(false);
+    failing = false;
+    fireEvent.click(within(dialog().getElement()).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(typedField()).toBeVisible());
+    expect(await readOptions()).toEqual([[M1, 'NON_CURRENT']]);
+    expect(calls('DeleteImportedKeyMaterial')).toHaveLength(0);
+  });
+
   it.each([
     {
       what: 'a later page fails',

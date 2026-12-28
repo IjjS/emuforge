@@ -5,6 +5,7 @@ import type { RequestFailure } from '../../../../../../../lib/aws/request';
 import type { AreaConnection } from '../../../../components/emulator-line';
 import {
   hasMaterialRecords,
+  hasUnidentifiedPending,
   isExternal,
   isReplica,
   MATERIAL_OPERATIONS,
@@ -45,6 +46,7 @@ export interface MaterialRotation {
   retry: () => void;
 }
 
+const NO_UNIQUE_TARGET = 'No unique material target available.';
 export const STAGE_FIRST = 'Stage new material before rotating this key.';
 
 /** What a key's role and origin allow of its rotation. A generated key that is no replica is not limited here. */
@@ -94,6 +96,12 @@ export function useMaterialRotation(connection: AreaConnection, rotated: Rotated
   const { answer } = evidence;
   const waiting = answer === undefined ? [] : pendingMaterialIds(metadata, answer.materials);
   const staged = answer === undefined ? undefined : materialToRotateTo(metadata, answer.materials);
+  const targetReason =
+    waiting.length > 1
+      ? NO_UNIQUE_TARGET
+      : waiting.length === 1 && answer !== undefined && hasUnidentifiedPending(answer.materials)
+        ? `${NO_UNIQUE_TARGET} Another pending version has no ID.`
+        : STAGE_FIRST;
   const reason =
     replicaReason ??
     (rotatable ? undefined : 'Only a symmetric encryption key rotates imported material.') ??
@@ -108,7 +116,7 @@ export function useMaterialRotation(connection: AreaConnection, rotated: Rotated
     (busy ? 'Wait for Studio to confirm the current key state.' : undefined) ??
     (failure !== undefined ? 'Retry the read of the key material first.' : undefined) ??
     (answer === undefined ? 'Wait for Studio to read the key material.' : undefined) ??
-    (staged === undefined ? (waiting.length > 1 ? 'No unique material target available.' : STAGE_FIRST) : undefined);
+    (staged === undefined ? targetReason : undefined);
   return {
     automaticReason,
     replicaReason,
