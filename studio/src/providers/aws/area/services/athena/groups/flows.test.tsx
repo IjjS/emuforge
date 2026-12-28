@@ -193,6 +193,12 @@ describe('the states of the Work groups list', () => {
     renderAthena(athena, WORK_GROUPS_PATH, pages);
     await screen.findByText('Not implemented by the emulator');
     screen.getByText(/501 Not Implemented for ListWorkGroups, so Studio cannot show the work groups\./);
+    expect(isOff('Refresh')).toBe(true);
+    expect(button('Refresh').parentElement?.textContent).toContain(
+      'ListWorkGroups is not implemented by the emulator.',
+    );
+    await press('Refresh');
+    expect(athena.asks(LIST)).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
@@ -609,6 +615,16 @@ describe('the detail of a work group', () => {
     await waitFor(() => expect(reads()).toEqual(operation === GET ? [1, 2, 3] : asked));
   });
 
+  it('says in one plain sentence that the identity for the tags cannot be read', async () => {
+    athena.handlers[IDENTITY] = missing;
+    renderAthena(athena, REPORTS, pages);
+    await waitFor(() =>
+      expect(tagText()).toContain(
+        '501 Not Implemented for GetCallerIdentity, so Studio cannot show the account identity for tags.',
+      ),
+    );
+  });
+
   it('offers no refresh once the emulator implements neither the group nor its tags', async () => {
     athena.handlers[GET] = missing;
     athena.handlers[TAGS] = missing;
@@ -625,7 +641,7 @@ describe('the detail of a work group', () => {
     await waitFor(() => expect(tagText()).toContain('501 Not Implemented for ListTagsForResource'));
     athena.handlers[IDENTITY] = silent;
     await press('Refresh');
-    await waitFor(() => expect(tagText()).toContain('Could not load the account identity for tags.'));
+    await waitFor(() => expect(tagText()).toContain('Could not load account identity for tags.'));
     athena.handlers[IDENTITY] = () => account();
     await press('Retry');
     await waitFor(() => expect(tagText()).toContain('501 Not Implemented for ListTagsForResource'));
@@ -696,7 +712,7 @@ describe('the tags of a work group', () => {
   });
 
   it.each([
-    ['identity', IDENTITY, /Could not load the account identity for tags\./, () => account()],
+    ['identity', IDENTITY, /Could not load account identity for tags\./, () => account()],
     ['tags', TAGS, /Could not load tags\..*Not now\./, () => tagged({ env: 'dev', team: 'a' })],
   ])('keeps the group and offers no edit while the %s cannot be read', async (_what, operation, reason, answer) => {
     athena.handlers[operation] = () =>
@@ -797,6 +813,9 @@ describe('the tags of a work group', () => {
     await waitFor(() => expect(dialogText()).toContain('Tags not saved yet'));
     expect(dialogText()).toMatch(/These keys get a new value:team/);
     expect(dialogText()).toMatch(/already have this value and are not sent:owner/);
+    // The keys follow the notice, before the fields, so they are in view with it in a narrow window.
+    expect(dialogText()).toMatch(/Tags not saved yet.*then save again\.These keys get a new value:team.*Tags to save/);
+    expect(dialogText().match(/These keys get a new value/g)).toHaveLength(1);
     expect(entered()).toEqual([
       ['team', 'z'],
       ['owner', 'b'],

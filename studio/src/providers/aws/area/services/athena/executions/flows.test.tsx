@@ -116,6 +116,14 @@ afterEach(() => {
 });
 
 const press = (name: string) => act(async () => fireEvent.click(screen.getByRole('button', { name })));
+/** Presses all that a pagination offers, and expects each to be disabled. */
+async function pressEveryPage() {
+  for (const name of ['Previous page', 'Page 1', 'Page 2', 'Next page']) {
+    const button = screen.getByRole('button', { name });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    await act(async () => fireEvent.click(button));
+  }
+}
 const says = (text: string | RegExp) => screen.findByText(text);
 const page = () => document.body.textContent;
 const tables = () => createWrapper().findAllTables();
@@ -265,6 +273,46 @@ describe('the history of a work group', () => {
     expect(view.address()).toBe(newPath(QUERY_EXECUTIONS_PATH, 'a'));
   });
 
+  it.each([
+    ['is not listed', () => Response.json({ WorkGroups: [{ Name: 'primary' }] }), /Work group .*gone.* not found/],
+    ['cannot be looked up', () => refused('InternalServerException', 'Try later.', 500), 'Could not load work groups.'],
+  ])('leads to a new query in the group asked for when that %s', async (_what, groups, said) => {
+    athena.handlers[GROUPS] = groups;
+    const view = renderAthena(athena, listPath(QUERY_EXECUTIONS_PATH, 'gone & B'), pages);
+    await says(said);
+    await act(async () => fireEvent.click(screen.getByRole('link', { name: 'Run query' })));
+    expect(view.address()).toBe(newPath(QUERY_EXECUTIONS_PATH, 'gone & B'));
+    expect(athena.asks(LIST)).toEqual([]);
+  });
+
+  it('asks for no page again once one is not implemented, and still leads to a new query', async () => {
+    athena.handlers[LIST] = ({ NextToken }) =>
+      NextToken === undefined
+        ? Response.json({ QueryExecutionIds: ['e1'], NextToken: 'more' })
+        : refused('NotImplemented', 'Not implemented.', 501);
+    const view = renderAthena(athena, HISTORY, pages);
+    await shows('e1');
+    await press('Next page');
+    await says('Not implemented by the emulator');
+    await pressEveryPage();
+    await press('Refresh');
+    expect(athena.asks(LIST)).toHaveLength(2);
+    await act(async () => fireEvent.click(screen.getByRole('link', { name: 'Run query' })));
+    expect(view.address()).toBe(newPath(QUERY_EXECUTIONS_PATH, 'a'));
+  });
+
+  it('is still paged and refreshed when only the summaries are not implemented', async () => {
+    athena.handlers[LIST] = paged('QueryExecutionIds', [['e1'], ['e2']] as unknown as Input[][]);
+    athena.handlers[BATCH] = () => refused('NotImplemented', 'Not implemented.', 501);
+    renderAthena(athena, HISTORY, pages);
+    await says('Not implemented by the emulator');
+    await press('Next page');
+    await shows('e2');
+    await press('Refresh');
+    await waitFor(() => expect(athena.asks(LIST)).toHaveLength(3));
+    await shows('e2');
+  });
+
   it('offers the way back from a further page that came back empty', async () => {
     athena.handlers[LIST] = paged('QueryExecutionIds', [['e1'], []] as unknown as Input[][]);
     renderAthena(athena, HISTORY, pages);
@@ -359,11 +407,16 @@ describe.each(READS)('a failed %s', (operation, address, opener, things, answer,
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
-  it('names an operation the emulator does not implement, with nothing to retry', async () => {
+  it('names an operation the emulator does not implement, with nothing to retry or refresh', async () => {
     await open(() => refused('NotImplemented', 'Not implemented.', 501));
     await says('Not implemented by the emulator');
     expect(page()).toContain(`501 Not Implemented for ${operation}, so Studio cannot show the ${things}.`);
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    const refresh = screen.getByRole('button', { name: opener?.replace('Show', 'Refresh') ?? 'Refresh' });
+    expect(refresh).toHaveAttribute('aria-disabled', 'true');
+    expect(refresh).toHaveAccessibleDescription(`${operation}: Not implemented by the emulator`);
+    await act(async () => fireEvent.click(refresh));
+    expect(athena.asks(operation)).toHaveLength(1);
   });
 });
 
@@ -1072,6 +1125,20 @@ describe('the results', () => {
     const first = { QueryExecutionId: 'e1', MaxResults: 50 };
     const second = { ...first, NextToken: 'more' };
     expect(athena.asks(RESULTS)).toEqual([first, second, second, first]);
+  });
+
+  it('ask for no page again once one is not implemented', async () => {
+    athena.handlers[RESULTS] = ({ NextToken }) =>
+      NextToken === undefined
+        ? Response.json({ ResultSet: { Rows: rowsOf([text('1')]) }, NextToken: 'more' })
+        : refused('NotImplemented', 'Not implemented.', 501);
+    renderAthena(athena, DETAIL, pages);
+    await openResults();
+    await waitFor(() => expect(cells('Query results')).toEqual([['1']]));
+    await press('Next page');
+    await says('Not implemented by the emulator');
+    await pressEveryPage();
+    expect(athena.asks(RESULTS)).toHaveLength(2);
   });
 
   it('say that no rows came only when none did, an absent count told from a zero', async () => {

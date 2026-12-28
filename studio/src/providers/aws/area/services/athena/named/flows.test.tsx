@@ -175,6 +175,8 @@ const typeInDialog = (value: string) =>
     fireEvent.change(typed, { target: { value } });
   });
 
+const notImplemented = () => refused('NotImplemented', 'Not implemented.', 501);
+
 /** Every failure a request can end with, and what a page says of it. */
 const NO_ENGINE = () => Promise.reject<Response>(new TypeError('Failed to fetch'));
 const READ_FAILURES: [string, () => Response | Promise<Response>, RegExp][] = [
@@ -258,7 +260,7 @@ describe('the Named queries list', () => {
     athena.handlers[BATCH] = () => refused('InternalServerException', 'Try later.', 500);
     open(LIST_A);
     await says(/Try later\./);
-    await says('Could not load the details of these named queries.');
+    await says('Could not load details of these named queries.');
     expect(links()).toEqual([[ONE], [TWO]]);
     if (details !== undefined) athena.handlers[BATCH] = details;
     await press('Retry');
@@ -319,6 +321,61 @@ describe('the Named queries list', () => {
     await listsIds('q-1');
     await follow('Create named query');
     expect(view.address()).toBe(NEW_A);
+  });
+
+  it.each([
+    ['is not listed', () => Response.json({ WorkGroups: [{ Name: 'primary' }] }), /Work group .*gone.* not found/],
+    ['cannot be looked up', () => refused('InternalServerException', 'Try later.', 500), 'Could not load work groups.'],
+  ])('leads to creation in the group asked for when that %s', async (_what, groups, said) => {
+    athena.handlers[GROUPS] = groups;
+    const view = open(listPath(NAMED_QUERIES_PATH, 'gone & B'));
+    await says(said);
+    await follow('Create named query');
+    expect(view.address()).toBe(newPath(NAMED_QUERIES_PATH, 'gone & B'));
+    expect(athena.asks(LIST)).toEqual([]);
+  });
+
+  it('asks for no page again once one is not implemented, and still leads to creation', async () => {
+    athena.handlers[LIST] = ({ NextToken }) =>
+      NextToken === undefined ? Response.json({ NamedQueryIds: ['q-1'], NextToken: 'more' }) : notImplemented();
+    const view = open(LIST_A);
+    await listsIds('q-1');
+    await press('Next page');
+    await says('Not implemented by the emulator');
+    const pagination = present(createWrapper().findPagination(), 'the pages');
+    const controls = pagination.findAll('button').map((each) => each.getElement());
+    expect(controls.length).toBeGreaterThan(2);
+    for (const control of controls) await act(async () => fireEvent.click(control));
+    await press('Refresh');
+    expect(athena.asks(LIST)).toHaveLength(2);
+    await follow('Create named query');
+    expect(view.address()).toBe(NEW_A);
+  });
+
+  it('is still paged and refreshed when only the details are not implemented', async () => {
+    lists(['q-1'], ['q-2']);
+    athena.handlers[BATCH] = notImplemented;
+    open(LIST_A);
+    await says(
+      /501 Not Implemented for BatchGetNamedQuery, so Studio cannot show the details of these named queries\./,
+    );
+    expect(links()).toEqual([[ONE]]);
+    await press('Next page');
+    await listsIds('q-2');
+    expect(isOff('Refresh')).toBe(false);
+    await press('Refresh');
+    await waitFor(() => expect(athena.asks(LIST)).toHaveLength(3));
+    await listsIds('q-2');
+  });
+
+  it('does not look the group up again once that is not implemented', async () => {
+    athena.handlers[GROUPS] = notImplemented;
+    open(LIST_A);
+    await says('The named queries were not read, because the work group could not be loaded.');
+    const asked = athena.asks(GROUPS).length;
+    expect(button('Refresh')).toHaveAccessibleDescription(`${GROUPS}: Not implemented by the emulator`);
+    await press('Refresh');
+    expect(athena.asks(GROUPS)).toHaveLength(asked);
   });
 });
 
@@ -551,12 +608,15 @@ describe.each(READERS)('the states of the %s page', (_page, path, operation, loa
   });
 
   it('names an operation the emulator does not implement, with nothing to try again', async () => {
-    athena.handlers[operation] = () => refused('NotImplemented', 'Not implemented.', 501);
+    athena.handlers[operation] = notImplemented;
     open(path);
     await says('Not implemented by the emulator');
     expect(pageText()).toContain(`501 Not Implemented for ${operation}`);
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(isOff('Refresh')).toBe(true);
+    expect(button('Refresh')).toHaveAccessibleDescription(`${operation}: Not implemented by the emulator`);
+    await press('Refresh');
+    expect(athena.asks(operation)).toHaveLength(1);
   });
 
   it('shows nothing of the target before', async () => {
@@ -733,7 +793,7 @@ describe.each(WRITERS)('a %s', (_name, writer) => {
   });
 
   it('is unavailable once the emulator says it does not implement it', async () => {
-    athena.handlers[operation] = () => refused('NotImplemented', 'Not implemented.', 501);
+    athena.handlers[operation] = notImplemented;
     open(path);
     await prepare();
     await send();

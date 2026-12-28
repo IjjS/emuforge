@@ -4,7 +4,6 @@ import CollectionPreferences from '@cloudscape-design/components/collection-pref
 import ContentLayout from '@cloudscape-design/components/content-layout';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
-import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import Table, { type TableProps } from '@cloudscape-design/components/table';
 import { useState } from 'react';
@@ -17,6 +16,8 @@ import { useFollow } from '../../../components/use-follow';
 import type { TokenListing } from '../../../components/use-token-listing';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
+import { Pages } from '../executions/pages';
+import { unavailableReason } from '../executions/unavailable';
 import { itemPath, newPath, PREPARED_STATEMENTS_PATH } from '../paths';
 import { AthenaVisit } from '../shared/athena-visit';
 import { AthenaReadFailure } from '../shared/read-failure';
@@ -49,7 +50,8 @@ function columnsOf(workGroup: string): TableProps.ColumnDefinition<ListedStateme
     {
       id: 'modified',
       header: 'Last modified',
-      minWidth: '22ch',
+      // Its longest word, so the date wraps before a narrow screen pushes it out.
+      minWidth: '14ch',
       cell: ({ LastModifiedTime }) => <ValueText kind="fixed" value={creationDateText(LastModifiedTime)} />,
     },
   ];
@@ -93,22 +95,7 @@ function StatementsTable({ workGroup, listing, pageSize, onPageSize }: Statement
           Statements in <NameText name={workGroup} />
         </Header>
       }
-      pagination={
-        listing.pagesCount > 1 || listing.openEnd ? (
-          <Pagination
-            currentPageIndex={listing.currentPage}
-            pagesCount={listing.pagesCount}
-            openEnd={listing.openEnd}
-            onChange={({ detail }) => listing.goToPage(detail.currentPageIndex)}
-            ariaLabels={{
-              paginationLabel: 'Pages of prepared statements',
-              nextPageLabel: 'Next page',
-              previousPageLabel: 'Previous page',
-              pageLabel: (page) => `Page ${String(page)}`,
-            }}
-          />
-        ) : undefined
-      }
+      pagination={<Pages listing={listing} of="prepared statements" />}
       preferences={
         <CollectionPreferences
           {...modalRoot}
@@ -116,7 +103,7 @@ function StatementsTable({ workGroup, listing, pageSize, onPageSize }: Statement
           confirmLabel="Confirm"
           cancelLabel="Cancel"
           closeAriaLabel="Close modal"
-          disabled={failure?.kind === 'not-implemented'}
+          disabled={unavailableReason(failure) !== undefined}
           preferences={{ pageSize }}
           pageSizePreference={{
             title: 'Page size',
@@ -136,6 +123,7 @@ function ScopedStatements() {
   const workGroup = scope.group?.Name;
   const listing = useStatementListing(workGroup, pageSize);
   const { refresh, failure } = workGroup === undefined ? scope : listing;
+  const unavailable = unavailableReason(failure);
 
   return (
     <ContentLayout
@@ -149,7 +137,8 @@ function ScopedStatements() {
                 iconName="refresh"
                 ariaLabel="Refresh"
                 onClick={refresh}
-                disabled={failure?.kind === 'not-implemented'}
+                disabled={unavailable !== undefined}
+                disabledReason={unavailable}
               />
               <Button
                 variant="primary"

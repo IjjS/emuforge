@@ -23,6 +23,7 @@ import { canStopQueryExecution, executionPhase, hasDiagnostics, queryExecutionDr
 import { QueryResults } from './results';
 import { RuntimeStatistics } from './statistics';
 import { StopButton, StopDialog } from './stop';
+import { unavailableReason } from './unavailable';
 
 /** Back to the history of the group that the address names. */
 function HistoryLink() {
@@ -51,6 +52,7 @@ interface Progress {
 function Execution({ id }: { id: string }) {
   const { visit } = useAthenaPage();
   const { value, failure, loading, refreshing, refresh, watchClosely } = useQueryExecution(id);
+  const unavailable = unavailableReason(failure);
   const state = value?.Status?.State;
   const stoppable = canStopQueryExecution(state);
   const draft = value && queryExecutionDraft(value);
@@ -82,7 +84,8 @@ function Execution({ id }: { id: string }) {
                 ariaLabel="Refresh"
                 loading={refreshing}
                 loadingText="Refreshing query execution"
-                disabled={failure?.kind === 'not-implemented'}
+                disabled={unavailable !== undefined}
+                disabledReason={unavailable}
                 onClick={refresh}
               />
               {stoppable && (
