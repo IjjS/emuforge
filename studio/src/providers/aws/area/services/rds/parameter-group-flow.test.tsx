@@ -566,6 +566,10 @@ async function expectDetailsFailure(...words: string[]) {
   });
 }
 
+/** What the area's own live regions say. */
+const announcements = () =>
+  PAGE.findAll('.aws-area-announcer[aria-live="polite"]').map((region) => text(region.getElement()));
+
 const retryDetails = () => within(detailsCard()).getByRole('button', { name: 'Retry' });
 const groupPath = (kind: Kind, name = 'app') => `${kind.path}/group/${name}`;
 
@@ -1131,9 +1135,11 @@ describe.each(KINDS)('a %s parameter group', (_, kind, other) => {
     const answer = handlers.get(kind.list) as Handler;
     handlers.set(kind.list, () => refused('InternalFailure', 'broke'));
     open(groupPath(kind));
-    // Shown in the group's place, and announced.
-    await expectDetailsFailure(`Could not load ${kind.one}.`);
-    expect(screen.getAllByText(`Could not load ${kind.one}.`)).toHaveLength(2);
+    const failure = `Could not load ${kind.one}.`;
+    // Shown in the group's place.
+    await expectDetailsFailure(failure);
+    // Announced outside it.
+    await waitFor(() => expect(announcements()).toContain(failure));
     await expectNames(['autovacuum']);
     handlers.set(kind.list, answer);
     fireEvent.click(retryDetails());
