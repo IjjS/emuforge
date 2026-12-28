@@ -13,14 +13,26 @@ import type { TagRow } from '../../../lib/tag-rows';
 import type { AthenaRead } from '../queries';
 import { AthenaReadFailure } from '../shared/read-failure';
 import { useAthenaPage } from '../shared/visit';
-import { useTagResource, useUntagResource } from './queries';
+import { useSaveTags, useUntagResource } from './queries';
 import { clearRefusal, unavailableReason } from './refusals';
 import { AddTagsDialog, RemoveTagsDialog } from './tag-dialogs';
 import { TextValue } from './values';
 
+// Beside the selection, both columns fit the table of a 390 px window without scrolling, also while it is empty.
 const COLUMNS: readonly TableProps.ColumnDefinition<TagRow>[] = [
-  { id: 'key', header: 'Key', isRowHeader: true, minWidth: '24ch', cell: ({ key }) => <NameText name={key} /> },
-  { id: 'value', header: 'Value', minWidth: '16ch', cell: ({ value }) => <TextValue kind="text" value={value} /> },
+  {
+    id: 'key',
+    header: 'Key',
+    isRowHeader: true,
+    minWidth: 'min(24ch, 37vw)',
+    cell: ({ key }) => <NameText name={key} />,
+  },
+  {
+    id: 'value',
+    header: 'Value',
+    minWidth: 'min(16ch, 31vw)',
+    cell: ({ value }) => <TextValue kind="text" value={value} />,
+  },
 ];
 
 type OpenDialog =
@@ -35,7 +47,7 @@ interface WorkGroupTagsProps {
 /** The group's tags. They have reads of their own, so neither they nor the group's settings hide the other. */
 export function WorkGroupTags({ name, arn, listing }: WorkGroupTagsProps) {
   const { visit } = useAthenaPage();
-  const save = useTagResource();
+  const save = useSaveTags();
   const removal = useUntagResource();
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [open, setOpen] = useState<OpenDialog>();
@@ -49,6 +61,7 @@ export function WorkGroupTags({ name, arn, listing }: WorkGroupTagsProps) {
   const [outdated, setOutdated] = useState<readonly TagRow[]>();
   const current = items === outdated ? undefined : items;
   const failure = arn.failure ?? listing.failure;
+  const unsupported = unavailableReason(failure);
   const selectedTags = (current ?? []).filter(({ key }) => selected.includes(key));
   const unread = arn.value === undefined || current === undefined ? 'The current tags are not loaded.' : undefined;
   const addReason = unavailableReason(save.failure) ?? unread;
@@ -100,7 +113,8 @@ export function WorkGroupTags({ name, arn, listing }: WorkGroupTagsProps) {
                 <Button
                   iconName="refresh"
                   ariaLabel="Refresh tags"
-                  disabled={failure?.kind === 'not-implemented'}
+                  disabled={unsupported !== undefined}
+                  disabledReason={unsupported}
                   onClick={arn.value === undefined ? arn.refresh : listing.refresh}
                 />
                 <Button
@@ -151,6 +165,7 @@ export function WorkGroupTags({ name, arn, listing }: WorkGroupTagsProps) {
               currentPageIndex={listing.currentPage}
               pagesCount={listing.pagesCount}
               openEnd={listing.openEnd}
+              disabled={unavailableReason(listing.failure) !== undefined}
               onChange={({ detail }) => handlePage(detail.currentPageIndex)}
               ariaLabels={{
                 paginationLabel: 'Pages of tags',

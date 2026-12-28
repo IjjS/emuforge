@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|rds.events|not-built
-Issue-Check-Ids:
+Issue-Check-Ids: studio.rds-request-db-instance-events studio.rds-request-db-instance-events-next studio.rds-request-db-cluster-events studio.rds-request-db-cluster-events-next
 Issue-Commit: 4fe827cf353b884942e2cae067a6fb063e5d2f0f
 
 # Show the events of a DB instance and a DB cluster

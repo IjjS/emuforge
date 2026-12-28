@@ -132,7 +132,7 @@ interface RowGroupsProps<T> {
   children: (row: T, onChange: (row: T) => void, index: number) => ReactNode;
 }
 
-/** Rows that hold rows of their own, numbered in the order they are sent. */
+/** Rows that hold rows of their own, numbered in the order they are sent. What a row holds is set in under its title. */
 export function RowGroups<T>({ rows, onChange, noun, blank, children }: RowGroupsProps<T>) {
   const groups = useRef(new Map<number, HTMLDivElement>());
   const removes = useRef(new Map<number, ButtonProps.Ref>());
@@ -173,16 +173,17 @@ export function RowGroups<T>({ rows, onChange, noun, blank, children }: RowGroup
                     else removes.current.set(index, button);
                   }}
                   formAction="none"
-                  ariaLabel={`Remove ${name}`}
                   onClick={() => {
                     next.current = { at: index, added: false };
                     onChange(without(rows, index));
                   }}
                 >
-                  Remove
+                  {`Remove ${name}`}
                 </Button>
               </SpaceBetween>
-              {children(row, (changed) => onChange(replaceAt(rows, index, changed)), index)}
+              <Box padding={{ left: 'l' }}>
+                {children(row, (changed) => onChange(replaceAt(rows, index, changed)), index)}
+              </Box>
             </SpaceBetween>
           </div>
         );

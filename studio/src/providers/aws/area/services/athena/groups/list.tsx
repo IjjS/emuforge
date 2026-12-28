@@ -134,6 +134,7 @@ function WorkGroupsTable() {
             currentPageIndex={listing.currentPage}
             pagesCount={listing.pagesCount}
             openEnd={listing.openEnd}
+            disabled={unavailable}
             onChange={({ detail }) => listing.goToPage(detail.currentPageIndex)}
             ariaLabels={{
               paginationLabel: 'Pages of work groups',

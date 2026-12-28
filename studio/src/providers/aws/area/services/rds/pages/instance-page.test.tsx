@@ -16,6 +16,8 @@ import { listEngineVersionChoices, readOrderableRows, readUpgradeTargets } from 
 import { getCluster } from '../cluster-api';
 import { MODIFY_INSTANCE, modifyInstance } from '../modify-api';
 import { useInstanceListing } from '../queries';
+import { listResourceTags } from '../resource-tag-api';
+import { readSourceEvents } from '../source-event-api';
 
 // S3 rendered inside the area's layout, with the calls of `api.ts` answered by the case (`api.test.ts` proves the
 // calls against a fake engine).
@@ -51,6 +53,16 @@ vi.mock('../cluster-api', async (importOriginal) => ({
 vi.mock('../../../components/security-group-choices', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../components/security-group-choices')>()),
   readSecurityGroupsById: vi.fn(),
+}));
+
+vi.mock('../resource-tag-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../resource-tag-api')>()),
+  listResourceTags: vi.fn(),
+}));
+
+vi.mock('../source-event-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../source-event-api')>()),
+  readSourceEvents: vi.fn(),
 }));
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -115,6 +127,8 @@ function matchMedia(query: string): MediaQueryList {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(listResourceTags).mockResolvedValue([{ key: 'env', value: 'dev' }]);
+  vi.mocked(readSourceEvents).mockResolvedValue([]);
   vi.mocked(readOrderableRows).mockResolvedValue([
     { DBInstanceClass: 'db.t3.micro', StorageType: 'gp2' },
     { DBInstanceClass: 'db.t3.small', StorageType: 'gp2' },
@@ -268,7 +282,7 @@ async function expectMasterUserName(username: string) {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('a DB instance', () => {
-  it('an available instance with every value → its heading, the four sections with their labels and values, the copy controls', async () => {
+  it('an available instance with every value → its heading, the five sections with their labels and values, the copy controls', async () => {
     vi.mocked(api.getInstance).mockResolvedValue(found());
     open(PATH);
     await loaded();
@@ -276,7 +290,7 @@ describe('a DB instance', () => {
     expect(vi.mocked(api.getInstance).mock.calls[0]?.[1]).toBe('app-db');
     const content = PAGE.findContentLayout()?.getElement() as HTMLElement;
     const headings = within(content).getAllByRole('heading', { level: 2 }).map(text);
-    expect(headings).toEqual(['Connection', 'DB instance details', 'Network', 'Tags']);
+    expect(headings).toEqual(['Connection', 'DB instance details', 'Network', 'Tags', 'Events']);
     expect(
       screen.getByText(
         'The endpoint and the sign-in values as the emulator reports them. The API does not return the master password.',
@@ -315,14 +329,17 @@ describe('a DB instance', () => {
     for (const label of ['Endpoint address', 'Port', 'Master user name', 'Database name', 'ARN', 'Resource ID']) {
       expect(screen.getByRole('button', { name: `Copy ${label}` }), label).toBeInTheDocument();
     }
+    await waitFor(() => expect(PAGE.findTable()?.findRows()).toHaveLength(1));
     const tags = PAGE.findTable();
-    expect((tags?.findRows() ?? []).map((row) => [...row.getElement().querySelectorAll('td, th')].map(text))).toEqual([
-      ['env', 'dev'],
+    expect([2, 3].map((column) => text(tags?.findBodyCell(1, column)?.getElement() as Element))).toEqual([
+      'env',
+      'dev',
     ]);
   });
 
-  it('without a master user name, database name or storage → "-" with no copy control; no group → "No security groups"; no tag → "No tags"', async () => {
+  it('without a master user name, database name or storage → "-" with no copy control; no group → "No security groups"; no tag → "No tags found."', async () => {
     const bare = { ...FULL, securityGroups: [], tags: [] } as Partial<api.DbInstance>;
+    vi.mocked(listResourceTags).mockResolvedValue([]);
     delete bare.masterUsername;
     delete bare.dbName;
     delete bare.allocatedStorage;
@@ -335,7 +352,7 @@ describe('a DB instance', () => {
     expect(screen.queryByRole('button', { name: 'Copy Master user name' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Copy Database name' })).toBeNull();
     expect(pairsOf('Network')['Security groups']).toBe('No security groups');
-    expect(screen.getByText('No tags')).toBeInTheDocument();
+    expect(await screen.findByText('No tags found.')).toBeInTheDocument();
   });
 
   it.each(['postgres', 'mysql', 'mariadb'])('copies the Compose host endpoint of a %s instance', async (engine) => {
@@ -653,7 +670,7 @@ describe('a DB instance', () => {
     expect(vi.mocked(api.actOnInstance).mock.calls[0]?.slice(1, 3)).toEqual(['delete', 'app-db']);
   });
 
-  it('a refusal of "Delete" → the failure in the flash, the dialog closed, the page as it was', async () => {
+  it('a refusal of "Delete" → the failure in the open dialog, the page as it was', async () => {
     vi.mocked(api.getInstance).mockResolvedValue(found());
     vi.mocked(api.actOnInstance).mockRejectedValue(
       new RequestError({
@@ -667,11 +684,10 @@ describe('a DB instance', () => {
     await loaded();
     fireEvent.click(control('Delete'));
     await confirmDelete();
-    await waitFor(() => {
-      expect(flashes('error')).toHaveLength(1);
-    });
-    expect(flashes('error')[0]).toContain('InvalidParameterCombination');
-    expect(screen.queryByRole('dialog')).toBeNull();
+    const refusal = await screen.findByText(/Cannot delete protected DB Instance/);
+    expect(refusal).toHaveTextContent('InvalidParameterCombination');
+    expect(screen.getByRole('dialog')).toContainElement(refusal);
+    expect(flashes('error')).toEqual([]);
     expect(router.state.location.pathname).toBe(PATH);
     await loaded();
   });
@@ -787,13 +803,12 @@ describe('a DB instance', () => {
   });
 
   it("a tag's value that holds markup is shown as text; no password and no field named for one", async () => {
-    vi.mocked(api.getInstance).mockResolvedValue(
-      found({ tags: [{ key: 'x', value: '<img src=x onerror=alert(1)>' }] }),
-    );
+    vi.mocked(api.getInstance).mockResolvedValue(found());
+    vi.mocked(listResourceTags).mockResolvedValue([{ key: 'x', value: '<img src=x onerror=alert(1)>' }]);
     const { container } = { container: document.body };
     open(PATH);
     await loaded();
-    expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeInTheDocument();
+    expect(await screen.findByText('<img src=x onerror=alert(1)>')).toBeInTheDocument();
     expect(container.querySelector('img[src="x"]')).toBeNull();
     expect(container.querySelector('input[type="password"]')).toBeNull();
     for (const term of screen.queryAllByText(/password/i)) {
