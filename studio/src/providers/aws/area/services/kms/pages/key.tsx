@@ -27,6 +27,8 @@ import { Labels } from '../components/labels/labels';
 import { KeyState } from '../components/lifecycle/key-state';
 import { Lifecycle } from '../components/lifecycle/lifecycle';
 import { useLifecycleAction, type LifecycleAction } from '../components/lifecycle/use-lifecycle-action';
+import { KeyMaterial } from '../components/material/key-material';
+import type { MaterialPlace } from '../components/material/material-change';
 import { ChangeNotice, changeAnnouncement } from '../components/replicas/change-notice';
 import type { KeyPlace } from '../components/replicas/regional-change';
 import { RelatedKeys } from '../components/replicas/related-keys';
@@ -176,6 +178,12 @@ function KeyVisit({
     }),
     [engineOrigin, home, keyId, observe, queryClient, region, showKey],
   );
+  // One more after each readback of a change of the material, whose records and rotations then start again.
+  const [materialRevision, setMaterialRevision] = useState(0);
+  const materialPlace = useMemo<MaterialPlace>(
+    () => ({ source: place.source, home, refresh: () => setMaterialRevision((current) => current + 1) }),
+    [home, place],
+  );
   useLayoutEffect(() => {
     if (read.key !== undefined) confirmReadback();
   }, [confirmReadback, read.key]);
@@ -201,6 +209,7 @@ function KeyVisit({
       ? 'Key metadata could not be loaded. Choose Retry to try again.'
       : '';
   const showPanels = openedPanels && !keyMissing;
+  const busy = action.pending !== undefined || action.confirmingState;
   const writesEnabled = offline === undefined && metadata !== undefined && !keyMissing;
   useLayoutEffect(() => {
     if (metadata !== undefined && metadata !== null) hasShownMetadata.current = true;
@@ -256,6 +265,7 @@ function KeyVisit({
       KMS_KEYS.grants(keyId, region),
       KMS_KEYS.rotationStatus(keyId, region),
       KMS_KEYS.rotationHistory(keyId, region),
+      KMS_KEYS.materials(keyId, region),
     ];
     for (const queryKey of panelReads) {
       void queryClient.invalidateQueries({ queryKey });
@@ -350,12 +360,20 @@ function KeyVisit({
                           statusNote={statusNote}
                         />
                         <KeyConfiguration metadata={metadata} />
+                        <KeyMaterial
+                          connection={connection}
+                          metadata={metadata}
+                          place={materialPlace}
+                          changes={changes}
+                          revision={materialRevision}
+                          busy={busy}
+                        />
                         <RelatedKeys
                           connection={connection}
                           metadata={metadata}
                           place={place}
                           changes={changes}
-                          busy={action.pending !== undefined || action.confirmingState}
+                          busy={busy}
                         />
                       </SpaceBetween>
                     ) : null,
@@ -401,6 +419,13 @@ function KeyVisit({
                       region={region}
                       keySpec={metadata?.KeySpec}
                       writesEnabled={writesEnabled}
+                      rotated={{
+                        metadata: metadata ?? undefined,
+                        place: materialPlace,
+                        changes,
+                        revision: materialRevision,
+                        busy: busy || refreshing || failure !== undefined,
+                      }}
                     />
                   ),
                 },

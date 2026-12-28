@@ -22,7 +22,9 @@ import {
   ROTATION_OPERATIONS,
   type RotationAction,
 } from '../../rotation-api';
+import { MaterialVersions } from './material-versions';
 import { RotationHistory } from './rotation-history';
+import { useMaterialRotation, type RotatedKey } from './use-material-rotation';
 import { useRotationRetryFocus } from './use-rotation-retry-focus';
 
 const successMessage = {
@@ -46,11 +48,13 @@ interface RotationProps {
   region?: string | undefined;
   keySpec?: KeyMetadata['KeySpec'];
   writesEnabled?: boolean;
+  /** The key's role, its origin and the changes the page confirms, which limit the actions of a specialized key. */
+  rotated?: RotatedKey | undefined;
 }
 
 let visits = 0;
 
-function RotationVisit({ connection, keyId, region, keySpec, writesEnabled = true }: RotationProps) {
+function RotationVisit({ connection, keyId, region, keySpec, writesEnabled = true, rotated }: RotationProps) {
   const { engineOrigin } = connection;
   const flash = usePageFlash();
   const pageSignal = usePageSignal();
@@ -65,6 +69,10 @@ function RotationVisit({ connection, keyId, region, keySpec, writesEnabled = tru
   const [unavailable, setUnavailable] = useState<Partial<Record<RotationAction, true>>>({});
   const [pending, setPending] = useState<RotationAction>();
   const inFlight = useRef(false);
+  const material = useMaterialRotation(connection, rotated);
+  const { onDemand, automaticReason } = material;
+  const rotateReason = onDemand === undefined ? material.replicaReason : onDemand.reason;
+  const shown = rotated?.revision ?? 0;
   const statusOffline = connectionFailure(connection, ROTATION_OPERATIONS.status);
   const historyOffline = connectionFailure(connection, ROTATION_OPERATIONS.history);
   useEffect(() => {
@@ -75,14 +83,14 @@ function RotationVisit({ connection, keyId, region, keySpec, writesEnabled = tru
     return () => clearTimeout(timer);
   }, [historyFollow]);
   const status = useQuery({
-    queryKey: [...KMS_KEYS.rotationStatus(keyId, region), engineOrigin, visit, revision],
+    queryKey: [...KMS_KEYS.rotationStatus(keyId, region), engineOrigin, visit, revision, shown],
     queryFn: ({ signal }) => getKeyRotationStatus(engineOrigin ?? noEndpoint(), keyId, signal, region),
     enabled: engineOrigin !== undefined && (statusOffline === undefined || statusRetry),
     retry: false,
     gcTime: 0,
   });
   const history = useTokenListing({
-    key: [...KMS_KEYS.rotationHistory(keyId, region), revision],
+    key: [...KMS_KEYS.rotationHistory(keyId, region), revision, shown],
     endpoint: engineOrigin,
     operation: ROTATION_OPERATIONS.history,
     enabled: historyOffline === undefined || historyRetry,
@@ -115,6 +123,11 @@ function RotationVisit({ connection, keyId, region, keySpec, writesEnabled = tru
 
   const handleAction = async (action: RotationAction) => {
     if (writeBlocked || engineOrigin === undefined || unavailable[action] || inFlight.current) return;
+    if ((action === 'rotate' ? rotateReason : automaticReason) !== undefined) return;
+    if (action === 'rotate' && onDemand !== undefined) {
+      onDemand.rotate();
+      return;
+    }
     const initiatingFocus = document.activeElement;
     const showResult = (item: FlashItem) => {
       if (document.activeElement !== initiatingFocus) {
@@ -197,12 +210,14 @@ function RotationVisit({ connection, keyId, region, keySpec, writesEnabled = tru
                     disabled={
                       pending !== action &&
                       (writeBlocked ||
+                        automaticReason !== undefined ||
                         pending !== undefined ||
                         enabled === undefined ||
                         statusFailure !== undefined ||
                         unavailable[action] === true)
                     }
                     {...(unavailable[action] ? { ariaDescribedby: reasonFor(action) } : {})}
+                    {...(automaticReason === undefined ? {} : { disabledReason: automaticReason })}
                     loading={pending === action}
                     onClick={() => void handleAction(action)}
                   >
@@ -211,10 +226,13 @@ function RotationVisit({ connection, keyId, region, keySpec, writesEnabled = tru
                 ))}
                 <Button
                   disabled={
-                    pending !== 'rotate' && (writeBlocked || pending !== undefined || unavailable.rotate === true)
+                    pending !== 'rotate' &&
+                    onDemand?.pending !== true &&
+                    (writeBlocked || rotateReason !== undefined || pending !== undefined || unavailable.rotate === true)
                   }
                   {...(unavailable.rotate ? { ariaDescribedby: reasonFor('rotate') } : {})}
-                  loading={pending === 'rotate'}
+                  {...(rotateReason === undefined ? {} : { disabledReason: rotateReason })}
+                  loading={pending === 'rotate' || onDemand?.pending === true}
                   onClick={() => void handleAction('rotate')}
                 >
                   Rotate now
@@ -231,44 +249,51 @@ function RotationVisit({ connection, keyId, region, keySpec, writesEnabled = tru
         <div className="aws-area-announcer" role="status" aria-label="Rotation settings read status" aria-atomic="true">
           {statusRecovery !== undefined && <span key={status.errorUpdateCount}>{statusRecovery.firstText}.</span>}
         </div>
-        {statusRecovery !== undefined ? (
-          <div ref={retryRegion}>
-            <ReadFailure
-              state={statusRecovery}
-              onRetry={() => {
-                setStatusRetry(true);
-                void status.refetch();
-              }}
-            />
-          </div>
-        ) : status.data === undefined ? (
-          <StatusIndicator type="loading">Loading rotation settings…</StatusIndicator>
-        ) : (
-          <KeyValuePairs
-            columns={3}
-            items={[
-              {
-                label: 'Automatic rotation',
-                value:
-                  enabled === undefined ? (
-                    '–'
-                  ) : (
-                    <StatusIndicator type={enabled ? 'success' : 'stopped'}>
-                      {enabled ? 'Enabled' : 'Disabled'}
-                    </StatusIndicator>
+        <SpaceBetween size="l">
+          {statusRecovery !== undefined ? (
+            <div ref={retryRegion}>
+              <ReadFailure
+                state={statusRecovery}
+                onRetry={() => {
+                  setStatusRetry(true);
+                  void status.refetch();
+                }}
+              />
+            </div>
+          ) : status.data === undefined ? (
+            <StatusIndicator type="loading">Loading rotation settings…</StatusIndicator>
+          ) : (
+            <KeyValuePairs
+              columns={3}
+              items={[
+                {
+                  label: 'Automatic rotation',
+                  value:
+                    enabled === undefined ? (
+                      '–'
+                    ) : (
+                      <StatusIndicator type={enabled ? 'success' : 'stopped'}>
+                        {enabled ? 'Enabled' : 'Disabled'}
+                      </StatusIndicator>
+                    ),
+                },
+                {
+                  label: 'Rotation period',
+                  value: (
+                    <ValueText kind="fixed" value={period === undefined ? undefined : `${period} days`} none="–" />
                   ),
-              },
-              {
-                label: 'Rotation period',
-                value: <ValueText kind="fixed" value={period === undefined ? undefined : `${period} days`} none="–" />,
-              },
-              {
-                label: 'Next rotation date',
-                value: <ValueText kind="fixed" value={nextDate === NO_DATE ? undefined : nextDate} none="–" />,
-              },
-            ]}
-          />
-        )}
+                },
+                {
+                  label: 'Next rotation date',
+                  value: <ValueText kind="fixed" value={nextDate === NO_DATE ? undefined : nextDate} none="–" />,
+                },
+              ]}
+            />
+          )}
+          {material.versions !== undefined && (
+            <MaterialVersions versions={material.versions} connection={connection} onRetry={material.retry} />
+          )}
+        </SpaceBetween>
       </Container>
       <RotationHistory
         connection={connection}
@@ -283,7 +308,7 @@ function RotationVisit({ connection, keyId, region, keySpec, writesEnabled = tru
   );
 }
 
-export function Rotation({ connection, keyId, region, keySpec, writesEnabled = true }: RotationProps) {
+export function Rotation({ connection, keyId, region, keySpec, writesEnabled = true, rotated }: RotationProps) {
   // The AWS area remounts the page on a target change. A health poll alone must not replace this visit.
   return (
     <RotationVisit
@@ -293,6 +318,7 @@ export function Rotation({ connection, keyId, region, keySpec, writesEnabled = t
       region={region}
       keySpec={keySpec}
       writesEnabled={writesEnabled}
+      rotated={rotated}
     />
   );
 }

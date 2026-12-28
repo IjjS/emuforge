@@ -7,6 +7,7 @@ import {
   type RotationsListEntry,
 } from '@aws-sdk/client-kms';
 
+import { RequestError, UNREADABLE_ANSWER } from '../../../../../lib/aws/request';
 import type { TokenPage } from '../../components/use-token-listing';
 import { sendKms } from './api';
 
@@ -53,6 +54,28 @@ export async function listKeyRotations(
   );
   const items = response.Rotations ?? [];
   return response.Truncated && response.NextMarker ? { items, next: response.NextMarker } : { items };
+}
+
+/** Every completed rotation of the key, for a decision that needs all of them. */
+export async function listAllKeyRotations(
+  endpoint: string,
+  keyId: string,
+  signal: AbortSignal,
+  region?: string,
+): Promise<RotationsListEntry[]> {
+  const rotations: RotationsListEntry[] = [];
+  const followed = new Set<string>();
+  let marker: string | undefined;
+  do {
+    const page: TokenPage<RotationsListEntry> = await listKeyRotations(endpoint, keyId, marker, signal, region);
+    rotations.push(...page.items);
+    marker = page.next;
+    if (marker !== undefined && followed.has(marker)) {
+      throw new RequestError({ kind: 'other', operation: ROTATION_OPERATIONS.history, code: UNREADABLE_ANSWER });
+    }
+    if (marker !== undefined) followed.add(marker);
+  } while (marker !== undefined);
+  return rotations;
 }
 
 export async function changeKeyRotation(
