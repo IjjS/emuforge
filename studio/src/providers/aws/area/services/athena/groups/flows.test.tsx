@@ -1,17 +1,33 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { present } from '../../../../../../test/home-test-kit';
 import { creationDateText } from '../../../components/format-date';
-import { WORK_GROUPS_PATH } from '../paths';
-import { FakeAthena, paged, refused, renderAthena, type Pages } from '../shared/athena-kit.test';
+import { editPath, itemPath, WORK_GROUPS_PATH } from '../paths';
+import { FakeAthena, flashText, paged, refused, renderAthena, type Pages } from '../shared/athena-kit.test';
+import { WorkGroupPage } from './detail';
 import { WorkGroupsPage } from './list';
 
 const LIST = 'ListWorkGroups';
 
-const pages: Pages = ({ pathname, connection }) =>
-  pathname === WORK_GROUPS_PATH ? <WorkGroupsPage connection={connection} /> : <p>Elsewhere</p>;
+const GET = 'GetWorkGroup';
+const IDENTITY = 'GetCallerIdentity';
+const TAGS = 'ListTagsForResource';
+const TAG = 'TagResource';
+const UNTAG = 'UntagResource';
+const DELETE = 'DeleteWorkGroup';
+
+const pages: Pages = ({ pathname, connection }) => {
+  if (pathname === WORK_GROUPS_PATH) return <WorkGroupsPage connection={connection} />;
+  // The area gives a page the segment decoded once.
+  const id = pathname.match(/\/work-groups\/item\/([^/]+)$/)?.[1];
+  return id === undefined ? (
+    <p>Elsewhere</p>
+  ) : (
+    <WorkGroupPage connection={connection} params={{ id: decodeURIComponent(id) }} />
+  );
+};
 
 let athena: FakeAthena;
 
@@ -202,5 +218,683 @@ describe('the states of the Work groups list', () => {
     expect(rows()).toEqual([]);
     await answer(1, listed('second'));
     await shows('second');
+  });
+});
+
+const ARN = 'arn:aws:athena:us-east-1:123456789012:workgroup/reports';
+const REPORTS = itemPath(WORK_GROUPS_PATH, 'reports');
+
+const group = (more: object = {}) => Response.json({ WorkGroup: { Name: 'reports', State: 'ENABLED', ...more } });
+const account = (id = '123456789012') =>
+  new Response(
+    `<GetCallerIdentityResponse><GetCallerIdentityResult><Account>${id}</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`,
+    { headers: { 'content-type': 'text/xml' } },
+  );
+const tagged = (tags: Record<string, string>) =>
+  Response.json({ Tags: Object.entries(tags).map(([Key, Value]) => ({ Key, Value })) });
+const refusal = (message = 'Not now.') => refused('InvalidRequestException', message);
+const lost = () => Promise.reject(new TypeError('Failed to fetch'));
+const silent = () => refused('EmulatorUnavailable', 'Connection refused.', 502);
+const denied = () => refused('AccessDeniedException', 'No permission.');
+const missing = () => refused('NotImplemented', 'Not implemented.', 501);
+
+const wrapper = () => createWrapper();
+/** The page's buttons, without those of a dialog. Each name is one of the page's own. */
+const button = (name: string) => screen.getByRole('button', { name });
+const isOff = (name: string) => {
+  const element = button(name);
+  return element.hasAttribute('disabled') || element.getAttribute('aria-disabled') === 'true';
+};
+const ready = () =>
+  waitFor(() => {
+    screen.getByRole('heading', { name: 'Details' });
+    expect(isOff('Add or overwrite tags')).toBe(false);
+  });
+
+/** What stands beside a label, in every place that has it. */
+const valuesOf = (label: string) =>
+  wrapper()
+    .findAllKeyValuePairs()
+    .flatMap((pairs) => pairs.findItems())
+    .filter((item) => item.findLabel()?.getElement().textContent === label)
+    .map((item) => item.findValue()?.getElement().textContent?.trim());
+const structure = (title: string) =>
+  present(screen.getByRole('heading', { name: title }).parentElement?.parentElement, title).textContent;
+
+const tagTable = () =>
+  present(
+    wrapper()
+      .findAllTables()
+      .find((each) => each.find('table')?.getElement().getAttribute('aria-label') === 'Tags'),
+    'the tags',
+  );
+const tagRows = () =>
+  tagTable()
+    .findRows()
+    .map((row) => [...row.getElement().children].slice(1).map(({ textContent }) => textContent));
+const tagText = () => tagTable().getElement().textContent;
+const selectTag = (row: number) =>
+  act(async () => present(tagTable().findRowSelectionArea(row), `row ${String(row)}`).click());
+
+const dialog = () => present(wrapper().findModal(), 'the dialog');
+const dialogText = () => dialog().getElement().textContent;
+const dialogButton = (name: string) => within(dialog().getElement()).getByRole('button', { name });
+const inDialog = (name: string) => act(async () => dialogButton(name).click());
+const isSendable = (name: string) =>
+  !dialogButton(name).hasAttribute('disabled') && dialogButton(name).getAttribute('aria-disabled') !== 'true';
+const confirmInput = () => present(dialog().findContent().findInput(), 'the name field');
+const type = (text: string) => act(async () => confirmInput().setInputValue(text));
+const noDialog = () => waitFor(() => expect(wrapper().findModal()).toBeNull());
+
+const editor = () => present(dialog().findContent().findAttributeEditor(), 'the tag rows');
+const enter = async (row: number, key: string, value: string) => {
+  const field = (column: number) =>
+    present(editor().findRow(row)?.findField(column)?.findControl()?.findInput(), 'field');
+  await act(async () => field(1).setInputValue(key));
+  await act(async () => field(2).setInputValue(value));
+};
+const entered = () =>
+  editor()
+    .findRows()
+    .map((row) =>
+      [1, 2].map((column) => row.findField(column)?.findControl()?.findInput()?.findNativeInput().getElement().value),
+    );
+const addRow = () => act(async () => editor().findAddButton().click());
+
+function play() {
+  athena.handlers[LIST] = () => listed('primary');
+  athena.handlers[GET] = () => group();
+  athena.handlers[IDENTITY] = () => account();
+  athena.handlers[TAGS] = () => tagged({ env: 'dev', team: 'a' });
+}
+
+async function open(path = REPORTS) {
+  const view = renderAthena(athena, path, pages);
+  await ready();
+  return view;
+}
+
+describe('the detail of a work group', () => {
+  beforeEach(play);
+
+  it('shows every returned setting', async () => {
+    const CreationTime = 1_798_419_221;
+    athena.handlers[GET] = () =>
+      group({
+        State: 'DISABLED',
+        Description: 'two  spaces',
+        CreationTime,
+        IdentityCenterApplicationArn: 'arn:aws:sso::123456789012:application/app',
+        Configuration: {
+          ResultConfiguration: {
+            OutputLocation: 's3://results/a//b/',
+            ExpectedBucketOwner: '000011112222',
+            AclConfiguration: { S3AclOption: 'BUCKET_OWNER_FULL_CONTROL' },
+            EncryptionConfiguration: { EncryptionOption: 'SSE_KMS', KmsKey: 'alias/results' },
+          },
+          ManagedQueryResultsConfiguration: { Enabled: true, EncryptionConfiguration: { KmsKey: 'alias/managed' } },
+          EnforceWorkGroupConfiguration: true,
+          PublishCloudWatchMetricsEnabled: false,
+          BytesScannedCutoffPerQuery: 10_000_000,
+          RequesterPaysEnabled: true,
+          EnableMinimumEncryptionConfiguration: false,
+          EngineVersion: { SelectedEngineVersion: 'AUTO', EffectiveEngineVersion: 'Athena engine version 3' },
+          AdditionalConfiguration: 'extra',
+          ExecutionRole: 'arn:aws:iam::123456789012:role/run',
+          CustomerContentEncryptionConfiguration: { KmsKey: 'alias/content' },
+          IdentityCenterConfiguration: {
+            EnableIdentityCenter: false,
+            IdentityCenterInstanceArn: 'arn:aws:sso:::instance/one',
+          },
+          QueryResultsS3AccessGrantsConfiguration: {
+            EnableS3AccessGrants: true,
+            CreateUserLevelPrefix: false,
+            AuthenticationType: 'DIRECTORY_IDENTITY',
+          },
+          MonitoringConfiguration: {
+            CloudWatchLoggingConfiguration: { Enabled: true, LogGroup: '/athena/logs', LogStreamNamePrefix: 'first' },
+            ManagedLoggingConfiguration: { Enabled: false, KmsKey: 'alias/logs' },
+            S3LoggingConfiguration: { Enabled: true, KmsKey: 'alias/s3', LogLocation: 's3://logs/a/' },
+          },
+          EngineConfiguration: { CoordinatorDpuSize: 1, DefaultExecutorDpuSize: 2, MaxConcurrentDpus: 20 },
+        },
+      });
+    await open();
+    const shown = {
+      State: 'DISABLED',
+      Description: 'two  spaces',
+      Created: creationDateText(new Date(CreationTime * 1000)),
+      ARN,
+      'Output location': 's3://results/a//b/',
+      'Expected bucket owner': '000011112222',
+      'Object ACL': 'BUCKET_OWNER_FULL_CONTROL',
+      'Requested encryption': 'SSE_KMS',
+      'Result encryption key': 'alias/results',
+      'Managed query results': 'Yes',
+      'Managed storage key': 'alias/managed',
+      'Enforce work group settings': 'Yes',
+      'Scan limit per query': '10,000,000 bytes',
+      'Publish CloudWatch metrics': 'No',
+      'Requester pays': 'Yes',
+      'Enforce minimum encryption': 'No',
+      'Selected engine version': 'AUTO',
+      'Effective engine version': 'Athena engine version 3',
+      'Execution role': 'arn:aws:iam::123456789012:role/run',
+      'Customer content key': 'alias/content',
+      'Coordinator size': '1 DPU',
+      'Default executor size': '2 DPU',
+      'Maximum concurrent DPUs': '20',
+      'Send to CloudWatch Logs': 'Yes',
+      'Log group': '/athena/logs',
+      'Log stream prefix': 'first',
+      'Keep managed logs': 'No',
+      'Managed logs key': 'alias/logs',
+      'Send to S3': 'Yes',
+      'Log location': 's3://logs/a/',
+      'S3 logs key': 'alias/s3',
+      'Use Identity Center': 'No',
+      'Identity Center instance': 'arn:aws:sso:::instance/one',
+      'Identity Center application': 'arn:aws:sso::123456789012:application/app',
+      'Use S3 access grants': 'Yes',
+      'Authentication type': 'DIRECTORY_IDENTITY',
+      'Create user-level prefix': 'No',
+    };
+    expect(Object.fromEntries(Object.keys(shown).map((label) => [label, valuesOf(label)]))).toEqual(
+      Object.fromEntries(Object.entries(shown).map(([label, value]) => [label, [value]])),
+    );
+    expect(athena.asks(GET)).toEqual([{ WorkGroup: 'reports' }]);
+  });
+
+  it('tells absent, blank, false, zero and empty apart', async () => {
+    athena.handlers[GET] = () =>
+      group({
+        Description: '',
+        Configuration: {
+          ResultConfiguration: {},
+          RequesterPaysEnabled: false,
+          BytesScannedCutoffPerQuery: 0,
+          AdditionalConfiguration: '',
+          MonitoringConfiguration: { CloudWatchLoggingConfiguration: { Enabled: true, LogTypes: {} } },
+          EngineConfiguration: { MaxConcurrentDpus: 0, SparkProperties: {}, Classifications: [] },
+        },
+      });
+    await open();
+    expect(valuesOf('Description')).toEqual(['Empty text']);
+    expect(valuesOf('Additional configuration')).toEqual(['Empty text']);
+    expect(valuesOf('Created')).toEqual(['No value returned']);
+    expect(valuesOf('Requester pays')).toEqual(['No']);
+    expect(valuesOf('Publish CloudWatch metrics')).toEqual(['No value returned']);
+    expect(valuesOf('Scan limit per query')).toEqual(['0 bytes']);
+    expect(valuesOf('Maximum concurrent DPUs')).toEqual(['0']);
+    expect(valuesOf('Coordinator size')).toEqual(['No value returned']);
+    expect(valuesOf('Log types')).toEqual(['Empty map']);
+    expect(valuesOf('Spark properties')).toEqual(['Empty map']);
+    expect(valuesOf('Additional engine settings')).toEqual(['No value returned']);
+    expect(valuesOf('Classifications')).toEqual(['Empty list']);
+    expect(structure('Result location')).toContain('Returned without settings');
+    expect(structure('Managed storage')).toContain('No value returned');
+  });
+
+  it('says that no configuration came', async () => {
+    await open();
+    screen.getByText('The emulator returned no configuration.');
+  });
+
+  it('keeps configuration text and maps off the page until they are asked for', async () => {
+    athena.handlers[GET] = () =>
+      group({
+        Configuration: {
+          AdditionalConfiguration: 'private  text',
+          MonitoringConfiguration: {
+            CloudWatchLoggingConfiguration: {
+              Enabled: true,
+              LogTypes: { privateDriver: ['privateOut', ''], privateNone: [] },
+            },
+          },
+          EngineConfiguration: {
+            AdditionalConfigs: { 'private.a': 'private one' },
+            SparkProperties: { 'private.b': '' },
+            Classifications: [
+              { Name: 'private-env', Properties: { 'private.c': 'private two' } },
+              { Name: 'private-bare', Properties: {} },
+            ],
+          },
+        },
+      });
+    const view = await open();
+    expect(view.container.innerHTML).not.toContain('private');
+    const reveal = async (name: string) => {
+      await press(name);
+      const section = present(button(name).closest('[class*="awsui_root"]'), name);
+      return section.textContent;
+    };
+    expect(await reveal('Additional configuration')).toContain('private  text');
+    expect(await reveal('Log types (2 entries)')).toMatch(
+      /privateDriver.*privateOut.*Empty text.*privateNone.*Empty list/,
+    );
+    expect(await reveal('Additional engine settings (1 entry)')).toMatch(/private\.a.*private one/);
+    expect(await reveal('Spark properties (1 entry)')).toMatch(/private\.b.*Empty text/);
+    expect(await reveal('Classifications (2 entries)')).toMatch(
+      /private-env.*private\.c.*private two.*private-bare.*Empty map/,
+    );
+    await press('Additional configuration');
+    expect(view.container.textContent).not.toContain('private  text');
+    await view.switchTarget('second');
+    await ready();
+    expect(view.container.innerHTML).not.toContain('private');
+  });
+
+  it('leads to the SQL of the group and to its edit form, dots included', async () => {
+    athena.handlers[GET] = () => Response.json({ WorkGroup: { Name: '..' } });
+    const view = await open(itemPath(WORK_GROUPS_PATH, '..'));
+    expect(athena.asks(GET)).toEqual([{ WorkGroup: '..' }]);
+    const href = (name: string) => screen.getByRole('link', { name }).getAttribute('href');
+    expect(href('Query executions')).toBe('/aws/athena/query-executions?workGroup=..');
+    expect(href('Named queries')).toBe('/aws/athena/named-queries?workGroup=..');
+    expect(href('Prepared statements')).toBe('/aws/athena/prepared-statements?workGroup=..');
+    await act(async () => fireEvent.click(screen.getByRole('link', { name: 'Edit' })));
+    expect(view.address()).toBe(editPath(WORK_GROUPS_PATH, '..'));
+  });
+
+  it('asks nothing for an address that names no group', async () => {
+    renderAthena(athena, `${WORK_GROUPS_PATH}/item/reports`, pages);
+    await screen.findByText('This address names no work group.');
+    expect(athena.sent).toEqual([]);
+  });
+
+  it('shows a refusal of the group as it came, never as an absent group, and recovers', async () => {
+    athena.handlers[GET] = () => refusal('WorkGroup is not found.');
+    renderAthena(athena, REPORTS, pages);
+    await screen.findByText('Could not load work group.');
+    screen.getByText(/InvalidRequestException/);
+    screen.getByText(/WorkGroup is not found\./);
+    expect(screen.queryByText(/Work group .*not found\.$/)).toBeNull();
+    expect(isOff('Delete')).toBe(true);
+    await waitFor(() => expect(tagRows()).toHaveLength(2));
+    athena.handlers[GET] = () => group();
+    await press('Retry');
+    await ready();
+    expect(isOff('Delete')).toBe(false);
+  });
+
+  it.each([
+    ['denied', denied, /Access denied.*GetWorkGroup was refused: No permission\./, true],
+    ['not implemented', missing, /501 Not Implemented for GetWorkGroup, so Studio cannot show the work group\./, false],
+    ['left without an engine', lost, /The EmuForge engine at .* did not answer/, true],
+    ['left without an emulator', silent, /The emulator did not answer.*Connection refused\./, true],
+  ])('says why the group is %s in the place of what it showed', async (_what, answer, reason, retry) => {
+    const view = await open();
+    athena.handlers[GET] = answer;
+    await press('Refresh');
+    await waitFor(() => expect(view.container.textContent).toMatch(reason));
+    expect(screen.queryByRole('heading', { name: 'Details' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry' }) !== null).toBe(retry);
+  });
+
+  it('shows nothing of the target before, not even its late answer', async () => {
+    const answer = athena.hold(GET);
+    const view = renderAthena(athena, REPORTS, pages);
+    await screen.findByText('Loading work group…');
+    await view.switchTarget('second');
+    await answer(0, group({ Description: 'late' }));
+    await screen.findByText('Loading work group…');
+    expect(screen.queryByText('late')).toBeNull();
+    await answer(1, group({ Description: 'current' }));
+    await screen.findByText('current');
+  });
+});
+
+describe('the tags of a work group', () => {
+  beforeEach(play);
+
+  it('reads them by the exact ARN, page by page, and again on refresh', async () => {
+    athena.handlers[TAGS] = paged('Tags', [[{ Key: 'env', Value: 'two  spaces' }], [{ Key: 'blank', Value: '' }]]);
+    athena.handlers[IDENTITY] = () => account('210987654321');
+    await open();
+    expect(tagRows()).toEqual([['env', 'two  spaces']]);
+    await press('Next page');
+    await waitFor(() => expect(tagRows()).toEqual([['blank', 'Empty text']]));
+    await press('Refresh tags');
+    await waitFor(() => expect(athena.asks(TAGS)).toHaveLength(3));
+    await waitFor(() => expect(tagRows()).toEqual([['blank', 'Empty text']]));
+    const first = { ResourceARN: 'arn:aws:athena:us-east-1:210987654321:workgroup/reports' };
+    const second = { ...first, NextToken: 't1' };
+    expect(athena.asks(TAGS)).toEqual([first, second, second]);
+  });
+
+  it.each([
+    ['identity', IDENTITY, /Could not load the account identity for tags\./, () => account()],
+    ['tags', TAGS, /Could not load tags\..*Not now\./, () => tagged({ env: 'dev', team: 'a' })],
+  ])('keeps the group and offers no edit while the %s cannot be read', async (_what, operation, reason, answer) => {
+    athena.handlers[operation] = () =>
+      operation === IDENTITY
+        ? new Response(
+            '<ErrorResponse><Error><Code>Throttling</Code><Message>Not now.</Message></Error></ErrorResponse>',
+            {
+              status: 400,
+              headers: { 'content-type': 'text/xml' },
+            },
+          )
+        : refusal();
+    renderAthena(athena, REPORTS, pages);
+    await waitFor(() => expect(tagText()).toMatch(reason));
+    await screen.findByRole('heading', { name: 'Details' });
+    expect(isOff('Add or overwrite tags')).toBe(true);
+    expect(isOff('Remove tags')).toBe(true);
+    expect(isOff('Delete')).toBe(false);
+    athena.handlers[operation] = answer;
+    await press('Retry');
+    await ready();
+    expect(tagRows()).toEqual([
+      ['env', 'dev'],
+      ['team', 'a'],
+    ]);
+  });
+
+  it('warns of overwriting and sends only the rows that change something', async () => {
+    athena.handlers[TAG] = () => Response.json({});
+    await open();
+    await press('Add or overwrite tags');
+    expect(dialogText()).toContain('A matching key replaces its saved value.');
+    expect(isSendable('Save tags')).toBe(true);
+    await enter(1, 'env', 'dev');
+    expect(isSendable('Save tags')).toBe(false);
+    await addRow();
+    await enter(2, 'team', '');
+    await addRow();
+    await enter(3, 'new', '');
+    expect(dialogText()).toMatch(/These keys get a new value:team/);
+    expect(dialogText()).toMatch(/already have this value and are not sent:env/);
+    athena.handlers[TAGS] = () => tagged({ env: 'dev', team: '', new: '' });
+    await inDialog('Save tags');
+    await waitFor(() => expect(flashText()).toBe('Tags updated.'));
+    await noDialog();
+    expect(athena.asks(TAG)).toEqual([
+      {
+        ResourceARN: ARN,
+        Tags: [
+          { Key: 'team', Value: '' },
+          { Key: 'new', Value: '' },
+        ],
+      },
+    ]);
+    await waitFor(() => expect(tagRows()).toHaveLength(3));
+  });
+
+  it('shows the rule of a row and sends nothing until every row follows it', async () => {
+    await open();
+    await press('Add or overwrite tags');
+    expect(dialogText()).toContain('Use 1 to 128 characters for a key, each key once, and up to 256 for a value.');
+    await enter(1, '', 'value');
+    await inDialog('Save tags');
+    expect(dialogText()).toContain('Enter a key.');
+    await enter(1, 'k'.repeat(129), 'value');
+    expect(dialogText()).toContain('A key can have up to 128 characters.');
+    await enter(1, 'key', 'v'.repeat(257));
+    expect(dialogText()).toContain('A value can have up to 256 characters.');
+    await enter(1, 'key', 'value');
+    await addRow();
+    await enter(2, 'key', 'other');
+    expect(dialogText()).toContain('This key is already used.');
+    await inDialog('Save tags');
+    expect(athena.asks(TAG)).toEqual([]);
+  });
+
+  it('asks before it drops entered rows', async () => {
+    await open();
+    await press('Add or overwrite tags');
+    await inDialog('Cancel');
+    await noDialog();
+    await press('Add or overwrite tags');
+    await enter(1, 'key', 'value');
+    await inDialog('Cancel');
+    expect(dialogText()).toContain('Discard what you entered?');
+    await inDialog('Keep editing');
+    expect(entered()).toEqual([['key', 'value']]);
+    await inDialog('Cancel');
+    await inDialog('Discard');
+    await noDialog();
+    expect(athena.asks(TAG)).toEqual([]);
+  });
+
+  it('removes the selected keys alone, once the group is typed', async () => {
+    athena.handlers[UNTAG] = () => Response.json({});
+    await open();
+    await waitFor(() => expect(isOff('Remove tags')).toBe(true));
+    await selectTag(2);
+    await press('Remove tags');
+    expect(dialogText()).toContain('Remove the selected tags from reports in the local emulator?');
+    expect(dialogText()).toContain('Selected keys:team');
+    expect(dialogText()).not.toContain('env');
+    await type('report');
+    expect(isSendable('Remove tags')).toBe(false);
+    await type('reports');
+    athena.handlers[TAGS] = () => tagged({ env: 'dev' });
+    await inDialog('Remove tags');
+    await waitFor(() => expect(flashText()).toBe('Tags removed.'));
+    await noDialog();
+    expect(athena.asks(UNTAG)).toEqual([{ ResourceARN: ARN, TagKeys: ['team'] }]);
+    await waitFor(() => expect(tagRows()).toEqual([['env', 'dev']]));
+    expect(isOff('Remove tags')).toBe(true);
+  });
+
+  it('keeps what was entered or selected after a refusal, and reads the tags again on request', async () => {
+    athena.handlers[TAG] = () => refusal('Group gone.');
+    athena.handlers[UNTAG] = () => refusal('Group gone.');
+    await open();
+    await press('Add or overwrite tags');
+    await enter(1, 'key', 'value');
+    await inDialog('Save tags');
+    await waitFor(() => expect(dialogText()).toMatch(/Update tags failed.*InvalidRequestException: Group gone\./));
+    expect(entered()).toEqual([['key', 'value']]);
+    expect(flashText()).toBe('');
+    await inDialog('Cancel');
+    await inDialog('Discard');
+    await selectTag(1);
+    await press('Remove tags');
+    await type('reports');
+    await inDialog('Remove tags');
+    await waitFor(() => expect(dialogText()).toMatch(/Remove tags failed.*InvalidRequestException: Group gone\./));
+    expect(dialogText()).toContain('Selected keys:env');
+    expect(confirmInput().findNativeInput().getElement().value).toBe('reports');
+    await inDialog('Cancel');
+    expect(isOff('Remove tags')).toBe(false);
+    expect(flashText()).toBe('');
+    athena.handlers[TAGS] = () => refused('ResourceNotFoundException', 'No such ARN.');
+    await press('Refresh tags');
+    await waitFor(() => expect(tagText()).toMatch(/Could not load tags\..*ResourceNotFoundException: No such ARN\./));
+    screen.getByRole('heading', { name: 'Details' });
+  });
+
+  it.each([
+    ['denied', denied, /Access denied.*TagResource was refused: No permission\./, true],
+    ['left without an engine', lost, /did not answer.*may have made the change/, true],
+    ['left without an emulator', silent, /The emulator did not answer.*may have made the change/, true],
+    ['not implemented', missing, /501 Not Implemented for TagResource/, false],
+  ])('says why a save was %s', async (_what, answer, reason, again) => {
+    athena.handlers[TAG] = answer;
+    await open();
+    await press('Add or overwrite tags');
+    await enter(1, 'key', 'value');
+    await inDialog('Save tags');
+    await waitFor(() => expect(dialogText()).toMatch(reason));
+    expect(isSendable('Save tags')).toBe(again);
+    await inDialog('Cancel');
+    await inDialog('Discard');
+    expect(isOff('Add or overwrite tags')).toBe(!again);
+    expect(athena.asks(TAG)).toHaveLength(1);
+  });
+
+  it.each([
+    ['answers', () => tagged({ env: 'test' }), /envtest/],
+    ['fails', () => refusal(), /Could not load tags\./],
+  ])('keeps the success when the new read of the tags %s before the group', async (_what, answer, shown) => {
+    athena.handlers[TAG] = () => Response.json({});
+    await open();
+    const answerGroup = athena.hold(GET);
+    await press('Refresh');
+    await ready();
+    await press('Add or overwrite tags');
+    await enter(1, 'env', 'test');
+    athena.handlers[TAGS] = answer;
+    await inDialog('Save tags');
+    await waitFor(() => expect(tagText()).toMatch(shown));
+    expect(flashText()).toBe('Tags updated.');
+    await answerGroup(0, group({ Description: 'after' }));
+    await screen.findByText('after');
+    expect(flashText()).toBe('Tags updated.');
+  });
+
+  it('shows no out-of-date tags after a change, and allows none to start from them', async () => {
+    athena.handlers[TAG] = () => Response.json({});
+    await open();
+    await press('Add or overwrite tags');
+    await enter(1, 'env', 'test');
+    const answer = athena.hold(TAGS);
+    await inDialog('Save tags');
+    await noDialog();
+    expect(tagText()).toContain('Loading tags…');
+    expect(tagRows()).toEqual([]);
+    expect(isOff('Add or overwrite tags')).toBe(true);
+    await answer(0, tagged({ env: 'test' }));
+    await waitFor(() => expect(tagRows()).toEqual([['env', 'test']]));
+    expect(isOff('Add or overwrite tags')).toBe(false);
+  });
+
+  it('sends one request, and tells nothing of it on another page', async () => {
+    const answer = athena.hold(TAG);
+    const view = await open();
+    await press('Add or overwrite tags');
+    await enter(1, 'key', 'value');
+    await inDialog('Save tags');
+    const form = present(dialog().findContent().find('form'), 'the form').getElement();
+    await act(async () => fireEvent.submit(form));
+    await inDialog('Cancel');
+    expect(entered()).toEqual([['key', 'value']]);
+    await view.go(WORK_GROUPS_PATH);
+    await answer(0, Response.json({}));
+    await shows('primary');
+    expect(flashText()).toBe('');
+    expect(athena.asks(TAG)).toHaveLength(1);
+  });
+});
+
+describe('the deletion of a work group', () => {
+  beforeEach(play);
+
+  const RECURSIVE_TEXT = 'Allow deletion with query history or named queries present.';
+  const mode = () => present(dialog().findContent().findRadioGroup(), 'the choice');
+  const chooseRecursive = () => act(async () => present(mode().findInputByValue('recursive'), 'recursive').click());
+  const chosen = () =>
+    mode()
+      .findButtons()
+      .map((each) => each.findNativeInput().getElement().checked);
+
+  it('is not available for primary', async () => {
+    athena.handlers[GET] = () => Response.json({ WorkGroup: { Name: 'primary' } });
+    await open(itemPath(WORK_GROUPS_PATH, 'primary'));
+    expect(isOff('Delete')).toBe(true);
+    await press('Delete');
+    expect(wrapper().findModal()).toBeNull();
+  });
+
+  it('warns, asks for the name, and leaves the recursive option out unless it is chosen', async () => {
+    athena.handlers[DELETE] = () => Response.json({});
+    const view = await open();
+    await press('Delete');
+    const text = dialogText();
+    expect(text).toContain('Delete work group reports from the local emulator?');
+    expect(text).toContain('Deleting this work group can remove prepared statements.');
+    expect(text).toContain(
+      'Query history can be lost. Named queries may remain and appear again if you reuse this work group name.',
+    );
+    expect(text).toContain('Request deletion without recursive removal.');
+    expect(text).toContain(RECURSIVE_TEXT);
+    expect(chosen()).toEqual([true, false]);
+    expect(isSendable('Delete')).toBe(false);
+    await type('Reports');
+    expect(isSendable('Delete')).toBe(false);
+    await type('reports');
+    await inDialog('Delete');
+    await shows('primary');
+    expect(view.address()).toBe(WORK_GROUPS_PATH);
+    expect(flashText()).toBe('Work group reports deleted.');
+    expect(athena.asks(DELETE)).toEqual([{ WorkGroup: 'reports' }]);
+  });
+
+  it('never becomes recursive by itself, and keeps the choice after a refusal', async () => {
+    athena.handlers[DELETE] = () => refusal('WorkGroup reports is not empty');
+    await open();
+    await press('Delete');
+    await type('reports');
+    await inDialog('Delete');
+    await waitFor(() => expect(dialogText()).toMatch(/Delete work group failed.*WorkGroup reports is not empty/));
+    expect(chosen()).toEqual([true, false]);
+    await inDialog('Delete');
+    await waitFor(() => expect(isSendable('Delete')).toBe(true));
+    await chooseRecursive();
+    await inDialog('Delete');
+    await waitFor(() => expect(athena.asks(DELETE)).toHaveLength(3));
+    await waitFor(() => expect(isSendable('Delete')).toBe(true));
+    expect(chosen()).toEqual([false, true]);
+    expect(athena.asks(DELETE)).toEqual([
+      { WorkGroup: 'reports' },
+      { WorkGroup: 'reports' },
+      { WorkGroup: 'reports', RecursiveDeleteOption: true },
+    ]);
+    expect(flashText()).toBe('');
+  });
+
+  it.each([
+    ['before the list answers', () => listed('primary')],
+    ['and the list cannot be read', () => refusal()],
+  ])('keeps its result when the group is gone %s', async (_what, answer) => {
+    athena.handlers[DELETE] = () => {
+      athena.handlers[GET] = () => refusal('WorkGroup is not found.');
+      return Response.json({});
+    };
+    const view = await open();
+    const answerList = athena.hold(LIST);
+    await press('Delete');
+    await type('reports');
+    await inDialog('Delete');
+    await waitFor(() => expect(view.address()).toBe(WORK_GROUPS_PATH));
+    expect(flashText()).toBe('Work group reports deleted.');
+    await answerList(0, answer());
+    await waitFor(() => expect(table().getElement().textContent).toMatch(/primary|Could not load work groups\./));
+    expect(flashText()).toBe('Work group reports deleted.');
+  });
+
+  it('sends one request, and tells nothing of it once the page was left', async () => {
+    const answer = athena.hold(DELETE);
+    const view = await open();
+    await press('Delete');
+    await type('reports');
+    await inDialog('Delete');
+    await act(async () =>
+      fireEvent.keyDown(confirmInput().findNativeInput().getElement(), { key: 'Enter', keyCode: 13 }),
+    );
+    await inDialog('Cancel');
+    dialog();
+    const other = itemPath(WORK_GROUPS_PATH, 'other');
+    athena.handlers[GET] = () => Response.json({ WorkGroup: { Name: 'other' } });
+    await view.go(other);
+    await answer(0, Response.json({}));
+    await ready();
+    expect(view.address()).toBe(other);
+    expect(flashText()).toBe('');
+    expect(athena.asks(DELETE)).toHaveLength(1);
+  });
+
+  it('is not offered again once the emulator does not implement it', async () => {
+    athena.handlers[DELETE] = missing;
+    await open();
+    await press('Delete');
+    await type('reports');
+    await inDialog('Delete');
+    await waitFor(() => expect(dialogText()).toMatch(/501 Not Implemented for DeleteWorkGroup/));
+    expect(isSendable('Delete')).toBe(false);
+    await inDialog('Cancel');
+    expect(isOff('Delete')).toBe(true);
   });
 });
