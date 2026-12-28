@@ -79,13 +79,13 @@ const group: OriginGroup = {
 const origins = createOriginsDraft(counted([origin, spare]));
 const groups = createOriginGroupsDraft(counted([group]));
 const targets = behaviorTargets(origins, groups);
-const CONFIG: DefaultCacheBehavior = {
+const UNMANAGED: DefaultCacheBehavior = {
   TargetOriginId: 'primary',
   ViewerProtocolPolicy: 'https-only',
-  CachePolicyId: 'cache-id',
   Compress: false,
   SmoothStreaming: false,
 };
+const CONFIG: DefaultCacheBehavior = { ...UNMANAGED, CachePolicyId: 'cache-id' };
 const FORWARDED = {
   QueryString: true,
   Cookies: { Forward: 'whitelist' as const, WhitelistedNames: counted(['sid']) },
@@ -96,11 +96,17 @@ const LAMBDA_A = 'arn:aws:lambda:us-east-1:000000000000:function:edge';
 const LAMBDA_B = 'arn:aws:lambda:us-east-1:111122223333:function:edge';
 const LIVE = 'arn:aws:cloudfront::000000000000:function/viewer';
 const LOG = 'arn:aws:cloudfront::000000000000:realtime-log-config/requests';
+const CONFLICT = 'Remove the cache policy or clear Forwarded values and all TTLs.';
+const NO_POLICY: DefaultCacheBehavior = { ...UNMANAGED, MinTTL: 0 };
+const TTL_LABELS = ['Minimum TTL', 'Default TTL', 'Maximum TTL'] as const;
 const ENCRYPTION_LABEL = 'Field-level encryption config';
 const ENCRYPTION_ID = 'encryption-id';
 
 const FIXTURES: Record<string, ChoiceOption[]> = {
-  ListCachePolicies: [{ value: 'cache-id', label: 'cache-id', description: 'Cached · managed · Policy for tests' }],
+  ListCachePolicies: [
+    { value: 'cache-id', label: 'cache-id', description: 'Cached · managed · Policy for tests' },
+    { value: 'custom-id', label: 'custom-id', description: 'Own · custom · Policy made for one path' },
+  ],
   ListOriginRequestPolicies: [
     { value: 'request-id', label: 'request-id', description: 'Request · custom · Forward headers' },
   ],
@@ -122,14 +128,23 @@ const FIXTURES: Record<string, ChoiceOption[]> = {
 
 type Context = 'default' | 'path';
 interface Fixture {
+  /** The editor whose output is saved, and the one shown unless `both` are. */
   context?: Context;
+  both?: boolean;
   starting?: DefaultCacheBehavior;
   paths?: CacheBehaviors | undefined;
   pathValidation?: { editing: boolean };
   choices?: BehaviorTargets;
 }
 
-function mount({ context = 'default', starting, paths, pathValidation, choices = targets }: Fixture = {}) {
+function mount({
+  context = 'default',
+  both = false,
+  starting,
+  paths,
+  pathValidation,
+  choices = targets,
+}: Fixture = {}) {
   const saved = vi.fn<(value: DefaultCacheBehavior | CacheBehaviors | undefined) => void>();
   function Form({ current }: { current: BehaviorTargets }) {
     const [main, setMain] = useState(() => createDefaultBehaviorDraft(starting));
@@ -150,7 +165,7 @@ function mount({ context = 'default', starting, paths, pathValidation, choices =
           if (context === 'path' && !hasPathBehaviorErrors(pathErrors)) saved(pathBehaviorsOutput(ordered));
         }}
       >
-        {context === 'default' ? (
+        {(both || context === 'default') && (
           <DefaultBehaviorEditor
             draft={main}
             targets={current}
@@ -158,7 +173,8 @@ function mount({ context = 'default', starting, paths, pathValidation, choices =
             errors={submitted ? mainErrors : undefined}
             onChange={setMain}
           />
-        ) : (
+        )}
+        {(both || context === 'path') && (
           <PathBehaviorsEditor
             draft={ordered}
             targets={current}
@@ -245,6 +261,23 @@ async function chooseHeld(label: string, value: string, index = 0) {
   await act(async () => control.openDropdown());
   await waitFor(() => expect(control.findDropdown().findOptionByValue(value)).not.toBeNull());
   await act(async () => control.selectOptionByValue(value));
+}
+
+function input(label: string, index = 0) {
+  const control = createWrapper(field(label, index).getElement()).findInput();
+  if (!control) throw new Error(`Missing input for ${label}`);
+  return control.findNativeInput().getElement();
+}
+
+function expectChosen(label: string, value: string) {
+  expect(select(label).findTrigger().getElement()).toHaveTextContent(value);
+}
+
+function expectRefused(saved: ReturnType<typeof mount>['saved']) {
+  submit();
+  expect(field('Cache policy').findError()?.getElement()).toHaveTextContent(CONFLICT);
+  expect(field('Cache policy').findError()?.getElement()).toBeVisible();
+  expect(saved).not.toHaveBeenCalled();
 }
 
 function expectOptions(label: string, options: readonly string[], multiple = false) {
@@ -610,6 +643,379 @@ describe.each(['default', 'path'] as const)('%s behavior', (context) => {
       ...(context === 'path' ? { PathPattern: '/assets/*' } : {}),
     });
   });
+
+  function stored(value: DefaultCacheBehavior) {
+    return context === 'path' ? { ...value, PathPattern: '/assets/*' } : value;
+  }
+
+  it('places the cache policy after the other held choices, directly before forwarding and the TTLs', () => {
+    mount({ context, starting: { ...CONFIG, ForwardedValues: FORWARDED } });
+    openPath(true);
+    const labels = createWrapper(document.body)
+      .findAllFormFields()
+      .map((item) => item.findLabel()?.getElement().textContent?.trim());
+    const at = labels.indexOf('Cache policy');
+    expect(labels.slice(at - 1, at + 2)).toStrictEqual([
+      'Realtime log config',
+      'Cache policy',
+      'Forward query strings',
+    ]);
+    expect(labels.indexOf('Minimum TTL')).toBeGreaterThan(at);
+  });
+
+  it('refuses a custom cache policy with forwarding and keeps both choices', async () => {
+    const { saved } = mount({ context });
+    openPath(false);
+    if (context === 'path') enter('Path pattern', '/static/*');
+    choose('Target origin or origin group', 'primary');
+    choose('Viewer protocol policy', 'https-only');
+    await chooseHeld('Cache policy', 'custom-id');
+    click('Set forwarded values');
+    choose('Forward query strings', 'true');
+    choose('Cookie forwarding', 'all');
+    expect(field('Cache policy').findError()).toBeNull();
+
+    expectRefused(saved);
+    expectChosen('Cache policy', 'custom-id');
+    expectChosen('Forward query strings', 'true');
+    expectChosen('Cookie forwarding', 'all');
+  });
+
+  it('refuses a cache policy chosen after forwarding neither query strings nor cookies', async () => {
+    const { saved } = mount({ context, starting: NO_POLICY });
+    openPath(true);
+    enter('Minimum TTL', '');
+    addForwarding();
+    await chooseHeld('Cache policy', 'cache-id');
+
+    expectRefused(saved);
+    expectChosen('Cache policy', 'cache-id');
+    expectChosen('Forward query strings', 'false');
+    expectChosen('Cookie forwarding', 'none');
+  });
+
+  it.each(TTL_LABELS.flatMap((label) => [[label, '0'] as const, [label, '60'] as const]))(
+    'refuses a cache policy with only %s %s',
+    (label, value) => {
+      const { saved } = mount({ context, starting: CONFIG });
+      openPath(true);
+      enter(label, value);
+
+      expectRefused(saved);
+      expectChosen('Cache policy', 'cache-id');
+      for (const each of TTL_LABELS) expect(input(each)).toHaveDisplayValue(each === label ? value : '');
+    },
+  );
+
+  it('refuses until forwarding and every TTL beside the cache policy are cleared', () => {
+    const { saved } = mount({ context, starting: CONFIG });
+    openPath(true);
+    addForwarding();
+    enter('Minimum TTL', '0');
+    enter('Default TTL', '60');
+    enter('Maximum TTL', '120');
+
+    expectRefused(saved);
+    click('Clear forwarded values');
+    expectRefused(saved);
+    enter('Minimum TTL', '');
+    expectRefused(saved);
+    enter('Default TTL', '');
+    expectRefused(saved);
+    enter('Maximum TTL', '');
+    expect(field('Cache policy').findError()).toBeNull();
+    submit();
+    expect(saved).toHaveBeenCalledTimes(1);
+    expect(savedBehavior(saved, context)).toStrictEqual(stored(CONFIG));
+  });
+
+  it('keeps the TTL and forwarding checks after the cache policy is removed', async () => {
+    const { saved } = mount({ context, starting: CONFIG });
+    openPath(true);
+    click('Set forwarded values');
+    expectRefused(saved);
+
+    await chooseHeld('Cache policy', '');
+    submit();
+    expect(field('Cache policy').findError()).toBeNull();
+    expect(field('Minimum TTL').findError()?.getElement()).toHaveTextContent(
+      'Enter a minimum TTL when no cache policy is selected.',
+    );
+    expect(field('Forward query strings').findError()?.getElement()).toHaveTextContent(
+      'Choose whether to forward query strings.',
+    );
+    expect(field('Cookie forwarding').findError()?.getElement()).toHaveTextContent('Choose a cookie forwarding mode.');
+
+    choose('Forward query strings', 'true');
+    choose('Cookie forwarding', 'whitelist');
+    click('Add cookie name');
+    enter('Minimum TTL', '-1');
+    submit();
+    expect(field('Minimum TTL').findError()?.getElement()).toHaveTextContent('Enter a nonnegative whole number.');
+    expect(field('Cookie name 1').findError()?.getElement()).toHaveTextContent('Fill in this entry or remove it.');
+
+    enter('Cookie name 1', 'sid');
+    enter('Minimum TTL', '90');
+    enter('Default TTL', '60');
+    enter('Maximum TTL', '30');
+    submit();
+    expect(field('Default TTL').findError()?.getElement()).toHaveTextContent(
+      'Default TTL must be greater than or equal to Minimum TTL.',
+    );
+    expect(field('Maximum TTL').findError()?.getElement()).toHaveTextContent(
+      'Maximum TTL must be greater than or equal to Default TTL.',
+    );
+    expect(saved).not.toHaveBeenCalled();
+
+    enter('Minimum TTL', '0');
+    enter('Maximum TTL', '120');
+    submit();
+    const expected = {
+      ...stored(UNMANAGED),
+      MinTTL: 0,
+      ForwardedValues: {
+        QueryString: true,
+        Cookies: { Forward: 'whitelist', WhitelistedNames: counted(['sid']) },
+      },
+    };
+    expect(saved).toHaveBeenCalledTimes(1);
+    expect(savedBehavior(saved, context)).toStrictEqual({ ...expected, DefaultTTL: 60, MaxTTL: 120 });
+
+    enter('Default TTL', '');
+    enter('Maximum TTL', '');
+    submit();
+    expect(saved).toHaveBeenCalledTimes(2);
+    expect(savedBehavior(saved, context)).toStrictEqual(expected);
+  });
+
+  const EXTERNAL_REST = {
+    ...UNMANAGED,
+    AllowedMethods: { ...counted(['GET', 'GET'] as Method[]), CachedMethods: counted(['OPTIONS'] as Method[]) },
+    OriginRequestPolicyId: 'external-request',
+    FunctionAssociations: { Quantity: 0 },
+  };
+  const EXTERNAL = {
+    ...EXTERNAL_REST,
+    ForwardedValues: { ...FORWARDED, Cookies: { ...FORWARDED.Cookies, Forward: 'none' as const } },
+  };
+
+  function expectExternalKept(saved: ReturnType<typeof mount>['saved']) {
+    expect(saved).toHaveBeenCalledTimes(1);
+    const output = savedBehavior(saved, context);
+    expect(output).toStrictEqual(stored({ ...EXTERNAL, MinTTL: 0, SmoothStreaming: true }));
+    expect(output?.ForwardedValues).toBe(EXTERNAL.ForwardedValues);
+    expect(output?.AllowedMethods).toBe(EXTERNAL.AllowedMethods);
+    expect(output?.FunctionAssociations).toBe(EXTERNAL.FunctionAssociations);
+  }
+
+  it('shows a stored cache policy with forwarding through refusal and keeps the rest once the policy is removed', async () => {
+    const { saved } = mount({ context, starting: { ...EXTERNAL, CachePolicyId: 'external-cache' } });
+    openPath(true);
+    choose('Smooth streaming', 'true');
+
+    expectRefused(saved);
+    expectChosen('Cache policy', 'external-cache');
+    expectChosen('Forward query strings', 'true');
+    expectChosen('Cookie forwarding', 'none');
+    expect(input('Query string key 1')).toHaveValue('lang');
+    expect(input('Header name 1')).toHaveValue('Host');
+
+    await chooseHeld('Cache policy', '');
+    enter('Minimum TTL', '0');
+    submit();
+    expectExternalKept(saved);
+  });
+
+  it('shows stored TTLs beside a cache policy through refusal and omits them once cleared', () => {
+    const kept = { ...EXTERNAL_REST, CachePolicyId: 'external-cache' };
+    const { saved } = mount({ context, starting: { ...kept, MinTTL: 0, DefaultTTL: 60, MaxTTL: 120 } });
+    openPath(true);
+    const expectValues = () => {
+      expectChosen('Cache policy', 'external-cache');
+      expect(TTL_LABELS.map((label) => input(label).value)).toStrictEqual(['0', '60', '120']);
+    };
+    expectValues();
+    expectRefused(saved);
+    expectValues();
+
+    for (const label of TTL_LABELS) enter(label, '');
+    submit();
+    expect(saved).toHaveBeenCalledTimes(1);
+    expect(savedBehavior(saved, context)).toStrictEqual(stored(kept));
+  });
+
+  it('retains compatible external forwarding, duplicate values and untouched empty wrappers', () => {
+    const { saved } = mount({ context, starting: { ...EXTERNAL, MinTTL: 0 } });
+    openPath(true);
+    choose('Smooth streaming', 'true');
+    submit();
+    expectExternalKept(saved);
+  });
+});
+
+describe('stored cache policy', () => {
+  const STORED = 'stored-id';
+
+  function deferred() {
+    let resolve!: (page: { items: ChoiceOption[]; next?: string }) => void;
+    const promise = new Promise((settle) => {
+      resolve = settle;
+    });
+    return { promise, resolve };
+  }
+
+  function policy(value: string, description: string): ChoiceOption {
+    return { value, label: value, description };
+  }
+
+  function trigger(index = 0) {
+    return select('Cache policy', index).findTrigger().getElement();
+  }
+
+  function loadMoreButton(index: number) {
+    const footer = select('Cache policy', index).findDropdownFooter()?.getElement();
+    return footer && createWrapper(footer).findButton()?.getElement();
+  }
+
+  function policyReads() {
+    return readChoices.mock.calls.filter(([operation]) => operation === 'ListCachePolicies').map(([, token]) => token);
+  }
+
+  it('describes managed and later custom choices before opening and reads each opening afresh', async () => {
+    let version = 'loaded';
+    // Every page answers at once, and the custom policy is on the last of them.
+    const later = ['custom:', 'custom:second', 'custom:third', 'custom:fourth'];
+    readChoices.mockImplementation(async (_operation, token: string | undefined) => {
+      const page = token === undefined ? 0 : later.indexOf(token) + 1;
+      if (page === later.length) return { items: [policy('custom-id', `Own · custom · ${version}`)] };
+      const item = page === 0 ? policy('cache-id', `Cached · managed · ${version}`) : policy(`other-${page}`, 'Other');
+      return { items: [item], next: later[page] };
+    });
+    mount({
+      both: true,
+      starting: CONFIG,
+      paths: counted([{ ...CONFIG, PathPattern: '/static/*', CachePolicyId: 'custom-id' }]),
+    });
+    click('Path behavior 1');
+    await waitFor(() => expect(trigger(1)).toHaveTextContent('Own · custom · loaded'));
+    expect(trigger(1)).toHaveTextContent('custom-id');
+    expect(trigger(0)).toHaveTextContent('cache-id');
+    expect(trigger(0)).toHaveTextContent('Cached · managed · loaded');
+    // Both behaviors share one lookup.
+    expect(policyReads()).toStrictEqual([undefined, ...later]);
+
+    for (const [index, id, name] of [
+      [0, 'cache-id', 'Cached · managed'],
+      [1, 'custom-id', 'Own · custom'],
+    ] as const) {
+      for (const opening of ['first', 'second']) {
+        version = `${opening} opening ${index}`;
+        const before = policyReads().length;
+        const control = select('Cache policy', index);
+        await act(async () => control.openDropdown());
+        for (const page of index === 1 ? later.keys() : []) {
+          const shown = page === 0 ? 'cache-id' : `other-${page}`;
+          await waitFor(() => expect(control.findDropdown().findOptionByValue(shown)).not.toBeNull());
+          await waitFor(() => expect(loadMoreButton(index)).toHaveAccessibleName('Load more'));
+          act(() => loadMoreButton(index)?.click());
+        }
+        await waitFor(() =>
+          expect(control.findDropdown().findOptionByValue(id)?.findDescription()?.getElement()).toHaveTextContent(
+            `${name} · ${version}`,
+          ),
+        );
+        expect(trigger(index)).toHaveTextContent(`${name} · ${version}`);
+        expect(policyReads().slice(before)).toStrictEqual(index === 1 ? [undefined, ...later] : [undefined]);
+        await act(async () => control.closeDropdown());
+      }
+    }
+  });
+
+  describe.each(['default', 'path'] as const)('%s behavior', (context) => {
+    const starting = { ...CONFIG, CachePolicyId: STORED };
+
+    function open() {
+      const view = mount({ context, starting });
+      if (context === 'path') click('Path behavior 1');
+      return view;
+    }
+
+    it('marks a policy missing from the whole list until it is replaced', async () => {
+      const { saved } = open();
+      await waitFor(() => expect(trigger()).toHaveTextContent(NOT_IN_LIST));
+      expect(trigger()).toHaveTextContent(STORED);
+      choose('Compress', 'true');
+      submit();
+      expect(savedBehavior(saved, context)).toMatchObject({ CachePolicyId: STORED, Compress: true });
+      expect(trigger()).toHaveTextContent(NOT_IN_LIST);
+
+      await chooseHeld('Cache policy', 'custom-id');
+      expect(trigger()).toHaveTextContent('Own · custom · Policy made for one path');
+      expect(trigger()).not.toHaveTextContent(NOT_IN_LIST);
+      submit();
+      expect(savedBehavior(saved, context)).toMatchObject({ CachePolicyId: 'custom-id' });
+    });
+
+    it.each([
+      ['first', []],
+      ['later', [{ items: FIXTURES.ListCachePolicies, next: 'custom:' }]],
+    ])('keeps the ID and offers Retry when the %s page fails', async (_page, pages) => {
+      for (const page of pages) readChoices.mockResolvedValueOnce(page);
+      readChoices
+        .mockRejectedValueOnce(new RequestError({ kind: 'other', operation: 'ListCachePolicies', code: 'Unavailable' }))
+        .mockResolvedValueOnce({ items: [policy(STORED, 'Found · custom · After retry')] });
+      const { saved } = open();
+      const retry = await screen.findByRole('button', { name: 'Retry' });
+      expect(field('Cache policy').getElement()).toContainElement(retry);
+      expect(screen.getByText('The cache policies could not be read')).toBeVisible();
+      expect(trigger()).toHaveTextContent(STORED);
+      expect(trigger()).not.toHaveTextContent(NOT_IN_LIST);
+
+      fireEvent.click(retry);
+      await waitFor(() => expect(trigger()).toHaveTextContent('Found · custom · After retry'));
+      expect(trigger()).toHaveTextContent(STORED);
+      expect(trigger()).toHaveFocus();
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      const failed = pages.length === 0 ? undefined : 'custom:';
+      expect(policyReads()).toStrictEqual([...pages.map(() => undefined), failed, failed]);
+      submit();
+      expect(savedBehavior(saved, context)?.CachePolicyId).toBe(STORED);
+    });
+
+    it.each([
+      ['a replacement', 'custom-id', 'Own · custom · Policy made for one path'],
+      ['a clear', '', 'Not set'],
+    ])('keeps %s made while the first lookup is pending', async (_change, value, shown) => {
+      const lookup = deferred();
+      readChoices.mockReturnValueOnce(lookup.promise);
+      const { saved } = mount({
+        context,
+        both: true,
+        starting,
+        paths: counted([{ ...starting, PathPattern: '/assets/*' }]),
+      });
+      click('Path behavior 1');
+      const [edited, untouched] = context === 'default' ? [0, 1] : [1, 0];
+      expect(trigger(edited)).toHaveTextContent(STORED);
+      await chooseHeld('Cache policy', value, edited);
+      expect(trigger(edited)).toHaveTextContent(shown);
+      expect(trigger(untouched)).not.toHaveTextContent('Late');
+
+      await act(async () =>
+        lookup.resolve({
+          items: [policy(STORED, 'Late · custom · Stored'), policy('custom-id', 'Late · custom · Replacement')],
+        }),
+      );
+      // The other behavior still holds the stored policy, so its description shows that the late page has arrived.
+      await waitFor(() => expect(trigger(untouched)).toHaveTextContent('Late · custom · Stored'));
+      expect(trigger(edited)).toHaveTextContent(shown);
+      expect(trigger(edited)).not.toHaveTextContent(STORED);
+      expect(trigger(edited)).not.toHaveTextContent('Late');
+      if (value === '') enter('Minimum TTL', '0', edited);
+      submit();
+      expect(savedBehavior(saved, context)?.CachePolicyId).toBe(value === '' ? undefined : value);
+    });
+  });
 });
 
 describe('path precedence and targets', () => {
@@ -957,17 +1363,16 @@ describe('caching and trust', () => {
     expect(savedBehavior(saved, 'default')).not.toHaveProperty('GrpcConfig');
   });
 
-  it('sends policy IDs and forwarding together, with held encryption and logging', async () => {
-    const { saved } = mount({ starting: { ...CONFIG, CachePolicyId: undefined } });
+  it('sends the other policy IDs and forwarding together, with held encryption and logging', async () => {
+    const { saved } = mount({ starting: NO_POLICY });
     addForwarding();
-    await chooseHeld('Cache policy', 'cache-id');
     await chooseHeld('Origin request policy', 'request-id');
     await chooseHeld('Response headers policy', 'response-id');
     await chooseHeld('Field-level encryption config', 'encryption-id');
     await chooseHeld('Realtime log config', LOG);
     submit();
     expect(saved).toHaveBeenLastCalledWith({
-      ...CONFIG,
+      ...NO_POLICY,
       OriginRequestPolicyId: 'request-id',
       ResponseHeadersPolicyId: 'response-id',
       FieldLevelEncryptionId: 'encryption-id',
@@ -1001,7 +1406,7 @@ describe('caching and trust', () => {
     ['0', '20', '10', 'Maximum TTL must be greater than or equal to Default TTL.'],
     ['10', '', '5', 'Maximum TTL must be greater than or equal to Minimum TTL.'],
   ])('rejects unordered TTLs (%s, %s, %s)', (min, def, max, message) => {
-    const { saved } = mount({ starting: CONFIG });
+    const { saved } = mount({ starting: NO_POLICY });
     enter('Minimum TTL', min);
     enter('Default TTL', def);
     enter('Maximum TTL', max);
@@ -1013,7 +1418,7 @@ describe('caching and trust', () => {
   it.each(['none', 'all', 'whitelist'] as const)(
     'sends %s cookie forwarding and discards disabled query keys',
     (mode) => {
-      const { saved } = mount({ starting: { ...CONFIG, ForwardedValues: FORWARDED } });
+      const { saved } = mount({ starting: { ...NO_POLICY, ForwardedValues: FORWARDED } });
       choose('Cookie forwarding', mode);
       choose('Forward query strings', 'false');
       submit();
@@ -1033,7 +1438,7 @@ describe('caching and trust', () => {
     ['header name', 'Header name', 'Headers'],
     ['query string key', 'Query string key', 'QueryStringCacheKeys'],
   ] as const)('accepts ten entries and blocks adding an eleventh %s', (item, label, key) => {
-    const { saved } = mount({ starting: CONFIG });
+    const { saved } = mount({ starting: NO_POLICY });
     click('Set forwarded values');
     choose('Forward query strings', 'true');
     choose('Cookie forwarding', 'whitelist');
@@ -1109,22 +1514,6 @@ describe('caching and trust', () => {
       TrustedSigners: { Enabled: false, ...counted([]) },
       TrustedKeyGroups: { Enabled: false, ...counted([]) },
     });
-  });
-
-  it('retains unfamiliar external combinations, duplicate values and untouched empty wrappers', () => {
-    const start = {
-      ...CONFIG,
-      ForwardedValues: { ...FORWARDED, Cookies: { ...FORWARDED.Cookies, Forward: 'none' as const } },
-      AllowedMethods: { ...counted(['GET', 'GET'] as Method[]), CachedMethods: counted(['OPTIONS'] as Method[]) },
-      OriginRequestPolicyId: 'external-request',
-      FunctionAssociations: { Quantity: 0 },
-    };
-    const { saved } = mount({ starting: start });
-    choose('Smooth streaming', 'true');
-    submit();
-    expect(saved).toHaveBeenLastCalledWith({ ...start, SmoothStreaming: true });
-    expect(savedBehavior(saved, 'default')?.ForwardedValues).toBe(start.ForwardedValues);
-    expect(savedBehavior(saved, 'default')?.AllowedMethods).toBe(start.AllowedMethods);
   });
 });
 
@@ -1248,7 +1637,7 @@ describe('function associations', () => {
     await act(async () => control.openDropdown());
     await waitFor(() => expect(control.findTrigger().getElement()).toHaveTextContent('Updated description'));
     await act(async () => control.closeDropdown());
-    expect(readChoices.mock.calls).toEqual([
+    expect(readChoices.mock.calls.filter(([operation]) => operation === 'LambdaListFunctions')).toEqual([
       ['LambdaListFunctions', undefined],
       ['LambdaListFunctions', undefined],
     ]);
@@ -1315,6 +1704,11 @@ describe.each([
   ['Field-level encryption config', 'ListFieldLevelEncryptionConfigs', 'encryption-id', 'Protect fields'],
   ['Realtime log config', 'ListRealtimeLogConfigs', LOG, 'requests · 25%'],
 ] as const)('%s held choices', (label, operation, value, description) => {
+  // The stored cache policy is looked up as the form opens; these cases hold the picker's own reads.
+  function holdStoredLookup() {
+    readChoices.mockReturnValueOnce(new Promise(() => undefined));
+  }
+
   it('keeps the selected value and shows its listed description', async () => {
     mount({ starting: HELD_CONFIG });
     const control = select(label);
@@ -1324,6 +1718,7 @@ describe.each([
   });
 
   it('marks an absent stored value only after the last page and retains it in the output', async () => {
+    holdStoredLookup();
     if (operation === 'ListVersionsByFunction') {
       listVersions.mockImplementation(async (parent: string, marker: string | undefined) =>
         marker === undefined
@@ -1352,6 +1747,7 @@ describe.each([
   });
 
   it('retains the stored value when a lookup fails and offers Retry', async () => {
+    holdStoredLookup();
     const read = operation === 'ListVersionsByFunction' ? listVersions : readChoices;
     read.mockRejectedValueOnce(new RequestError({ kind: 'other', operation, code: 'Unavailable' }));
     const { saved } = mount({ starting: HELD_CONFIG });

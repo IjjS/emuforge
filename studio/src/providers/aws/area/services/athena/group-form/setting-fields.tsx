@@ -27,14 +27,15 @@ interface TextFieldProps {
   start: string;
   value: string;
   onChange: (value: string) => void;
+  rows?: number;
 }
 
 /** A text that can hold line breaks. They are drawn as the browser has them, and a text that is not edited is kept. */
-export function TextField({ label, constraint, error, start, value, onChange }: TextFieldProps) {
+export function TextField({ label, constraint, error, start, value, onChange, rows = 2 }: TextFieldProps) {
   return (
     <FormField label={label} constraintText={constraint} {...optional({ errorText: error })}>
       <Textarea
-        rows={2}
+        rows={rows}
         value={normalizeLineBreaks(value)}
         invalid={error !== undefined}
         onChange={({ detail }) => onChange(detail.value === normalizeLineBreaks(start) ? start : detail.value)}

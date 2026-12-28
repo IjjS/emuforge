@@ -76,7 +76,7 @@ export function text(value: unknown): string | undefined {
 }
 
 /** `value` when it is a finite number. */
-function numberOf(value: unknown): number | undefined {
+export function numberOf(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
@@ -327,12 +327,16 @@ export const ACTION_OPERATIONS: Readonly<Record<InstanceAction, string>> = {
   delete: OPERATIONS.deleteDBInstance,
 };
 
-/** "Start", "Stop", "Reboot" or "Delete" of the one DB instance `id`; a delete with no final snapshot. */
+/**
+ * "Start", "Stop", "Reboot" or "Delete" of the one DB instance `id`. A delete asks for the final DB snapshot
+ * `finalSnapshotName` when it is given, and otherwise skips the final snapshot.
+ */
 export async function actOnInstance(
   endpoint: string,
   action: InstanceAction,
   id: string,
   signal: AbortSignal,
+  finalSnapshotName?: string,
 ): Promise<void> {
   const input = { DBInstanceIdentifier: id };
   await sendRds(
@@ -347,7 +351,15 @@ export async function actOnInstance(
         case 'reboot':
           return client.send(new RebootDBInstanceCommand(input), { abortSignal });
         case 'delete':
-          return client.send(new DeleteDBInstanceCommand({ ...input, SkipFinalSnapshot: true }), { abortSignal });
+          return client.send(
+            new DeleteDBInstanceCommand({
+              ...input,
+              ...(finalSnapshotName === undefined
+                ? { SkipFinalSnapshot: true }
+                : { FinalDBSnapshotIdentifier: finalSnapshotName }),
+            }),
+            { abortSignal },
+          );
       }
     },
     signal,

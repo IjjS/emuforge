@@ -17,6 +17,7 @@ export const SNAPSHOT_OPERATIONS = {
 
 export interface ClusterSnapshot {
   id: string;
+  arn?: string;
   sourceId?: string;
   engine?: string;
   status: string;
@@ -39,7 +40,11 @@ export async function listClusterSnapshots(endpoint: string, marker: string | un
       : [
           withValues<ClusterSnapshot>(
             { id, status: text(snapshot.Status) ?? '' },
-            { sourceId: text(snapshot.DBClusterIdentifier), engine: text(snapshot.Engine) },
+            {
+              arn: text(snapshot.DBClusterSnapshotArn),
+              sourceId: text(snapshot.DBClusterIdentifier),
+              engine: text(snapshot.Engine),
+            },
           ),
         ];
   });

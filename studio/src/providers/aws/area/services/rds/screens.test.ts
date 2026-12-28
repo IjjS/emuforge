@@ -41,6 +41,50 @@ describe("RDS's screens", () => {
     }
   });
 
+  it('the DB snapshots at their entry, which is active', () => {
+    const path = '/aws/rds/db-snapshots';
+    expect(title(path)).toBe('DB snapshots');
+    expect(crumbs(path)).toEqual([{ text: 'DB snapshots' }]);
+    expect(screenAt(path).navigation.activeHref).toBe(path);
+  });
+
+  it('the restore of a DB snapshot below its list, whose entry stays active', () => {
+    const path = '/aws/rds/db-snapshots/restore/{id}';
+    expect(title(path, { id: 'rds:app-db' })).toBe('Restore DB snapshot');
+    expect(crumbs(path, { id: 'rds:app-db' })).toEqual([
+      { text: 'DB snapshots', href: '/aws/rds/db-snapshots' },
+      { text: 'Restore DB snapshot' },
+    ]);
+    expect(screenAt(path).navigation.activeHref).toBe('/aws/rds/db-snapshots');
+  });
+
+  it('the DB subnet groups at their entry and their create form below it, the entry active on both', () => {
+    const path = '/aws/rds/db-subnet-groups';
+    expect(title(path)).toBe('DB subnet groups');
+    expect(crumbs(path)).toEqual([{ text: 'DB subnet groups' }]);
+    expect(title(`${path}/create`)).toBe('Create DB subnet group');
+    expect(crumbs(`${path}/create`)).toEqual([
+      { text: 'DB subnet groups', href: path },
+      { text: 'Create DB subnet group' },
+    ]);
+    for (const at of [path, `${path}/create`]) expect(screenAt(at).navigation.activeHref).toBe(path);
+  });
+
+  it.each([
+    ['/aws/rds/db-parameter-groups', 'DB parameter group'],
+    ['/aws/rds/db-cluster-parameter-groups', 'DB cluster parameter group'],
+  ])('the parameter groups at %s, their create form and a group below it, the entry active on each', (path, one) => {
+    const list = { text: `${one}s`, href: path };
+    const group = `${path}/group/{name}`;
+    expect(title(path)).toBe(`${one}s`);
+    expect(crumbs(path)).toEqual([{ text: `${one}s` }]);
+    expect(title(`${path}/create`)).toBe(`Create ${one}`);
+    expect(crumbs(`${path}/create`)).toEqual([list, { text: `Create ${one}` }]);
+    expect(title(group, { name: 'default.postgres18' })).toBe('default.postgres18');
+    expect(crumbs(group, { name: 'default.postgres18' })).toEqual([list, { text: 'default.postgres18' }]);
+    for (const at of [path, `${path}/create`, group]) expect(screenAt(at).navigation.activeHref).toBe(path);
+  });
+
   it('every screen has a path below /aws/rds, a title, crumbs and a navigation, and no path twice', () => {
     const paths: string[] = [];
     for (const screen of SCREENS) {

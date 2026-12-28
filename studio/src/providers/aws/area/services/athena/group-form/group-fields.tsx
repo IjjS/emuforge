@@ -16,14 +16,13 @@ import {
   SavedIdentityCenter,
 } from '../advanced/access-fields';
 import type { AdvancedDraft } from '../advanced/advanced';
-import { same } from '../advanced/collections';
 import { EngineFields } from '../advanced/engine-fields';
 import { MonitoringFields } from '../advanced/monitoring-fields';
 import { Section } from '../groups/settings';
 import { Pairs } from '../groups/values';
 import { FixedField } from '../results/controls';
 import type { WorkGroupDetail } from '../shared/work-groups';
-import { DESCRIPTION_RULE, groupDraft, NAME_RULE, STATES, type GroupDraft, type GroupErrors } from './draft';
+import { DESCRIPTION_RULE, groupDraft, isChanged, NAME_RULE, STATES, type GroupDraft, type GroupErrors } from './draft';
 import { EncryptionFields, OutputFields } from './output-fields';
 import { ContentFields, ManagedFields, QueryControlFields, TextField } from './setting-fields';
 
@@ -35,7 +34,7 @@ interface OptionalSectionProps {
   contents: string;
   /** What the group holds of this section, on an edit. */
   saved: readonly unknown[];
-  /** A setting here differs from what the form opened with, as every one with an error does. */
+  /** A setting here would be sent, or has an entry that cannot be. */
   changed: boolean;
   children: ReactNode;
 }
@@ -51,7 +50,7 @@ function OptionalSection({ title, contents, saved, changed, children }: Optional
     <ExpandableSection
       variant="container"
       headerText={title}
-      headerDescription={contents}
+      headerDescription={changed ? `Has changes and stays open. ${contents}` : contents}
       headingTagOverride="h2"
       expanded={open}
       onChange={({ detail }) => setOpen(changed || detail.expanded)}
@@ -100,6 +99,7 @@ function DetailFields({ saved, draft, onChange, errors }: GroupFieldsProps) {
       <TextField
         label="Description - optional"
         constraint={DESCRIPTION_RULE}
+        rows={4}
         error={errors?.description}
         start={saved?.Description ?? ''}
         value={draft.description}
@@ -117,7 +117,8 @@ export function GroupFields({ saved, draft, onChange, errors }: GroupFieldsProps
   const configuration = saved?.Configuration;
   const { settings, advanced } = draft;
   const start = groupDraft(saved);
-  const { advanced: startAdvanced, settings: startSettings } = start;
+  /** Whether these settings alone make a change, judged as the whole draft is for "Save changes" and "Cancel". */
+  const differs = (part: Partial<GroupDraft>) => isChanged({ ...start, ...part }, saved);
   const change = (part: Partial<GroupDraft>) => onChange({ ...draft, ...part });
   const changeAdvanced = (part: Partial<AdvancedDraft>) => change({ advanced: { ...advanced, ...part } });
   const result = {
@@ -152,7 +153,7 @@ export function GroupFields({ saved, draft, onChange, errors }: GroupFieldsProps
         title="Result encryption"
         contents="Encryption mode and KMS key"
         saved={[configuration?.ResultConfiguration?.EncryptionConfiguration]}
-        changed={!same([draft.result.mode, draft.result.key], [start.result.mode, start.result.key])}
+        changed={differs({ result: { ...start.result, mode: draft.result.mode, key: draft.result.key } })}
       >
         <EncryptionFields {...result} />
       </OptionalSection>
@@ -160,7 +161,7 @@ export function GroupFields({ saved, draft, onChange, errors }: GroupFieldsProps
         title="Managed storage"
         contents="Managed query results and their key"
         saved={[configuration?.ManagedQueryResultsConfiguration]}
-        changed={!same(settings.managed, startSettings.managed)}
+        changed={differs({ settings: { ...start.settings, managed: settings.managed } })}
       >
         <ManagedFields
           saved={configuration?.ManagedQueryResultsConfiguration}
@@ -178,7 +179,9 @@ export function GroupFields({ saved, draft, onChange, errors }: GroupFieldsProps
           configuration?.RequesterPaysEnabled,
           configuration?.EnableMinimumEncryptionConfiguration,
         ]}
-        changed={!same([settings.cutoff, settings.switches], [startSettings.cutoff, startSettings.switches])}
+        changed={differs({
+          settings: { ...start.settings, cutoff: settings.cutoff, switches: settings.switches },
+        })}
       >
         <QueryControlFields {...own} />
       </OptionalSection>
@@ -191,12 +194,10 @@ export function GroupFields({ saved, draft, onChange, errors }: GroupFieldsProps
           configuration?.CustomerContentEncryptionConfiguration,
           configuration?.AdditionalConfiguration,
         ]}
-        changed={
-          !same(
-            [advanced.engineVersion, advanced.role, settings.contentKey, settings.additional],
-            [startAdvanced.engineVersion, startAdvanced.role, startSettings.contentKey, startSettings.additional],
-          )
-        }
+        changed={differs({
+          settings: { ...start.settings, contentKey: settings.contentKey, additional: settings.additional },
+          advanced: { ...start.advanced, engineVersion: advanced.engineVersion, role: advanced.role },
+        })}
       >
         <SpaceBetween size="l">
           <EngineVersionField
@@ -216,7 +217,7 @@ export function GroupFields({ saved, draft, onChange, errors }: GroupFieldsProps
         title="Engine configuration"
         contents="DPU sizes, Spark properties and classifications"
         saved={[configuration?.EngineConfiguration]}
-        changed={!same(advanced.engine, startAdvanced.engine)}
+        changed={differs({ advanced: { ...start.advanced, engine: advanced.engine } })}
       >
         <EngineFields
           saved={configuration?.EngineConfiguration}
@@ -227,9 +228,9 @@ export function GroupFields({ saved, draft, onChange, errors }: GroupFieldsProps
       </OptionalSection>
       <OptionalSection
         title="Monitoring"
-        contents="Logs to CloudWatch Logs, managed storage and S3"
+        contents="CloudWatch logs, managed logs and S3 logs"
         saved={[configuration?.MonitoringConfiguration]}
-        changed={!same(advanced.monitoring, startAdvanced.monitoring)}
+        changed={differs({ advanced: { ...start.advanced, monitoring: advanced.monitoring } })}
       >
         <MonitoringFields
           saved={configuration?.MonitoringConfiguration}
@@ -242,7 +243,9 @@ export function GroupFields({ saved, draft, onChange, errors }: GroupFieldsProps
         title="Identity and access grants"
         contents="Identity Center and S3 access grants"
         saved={[configuration?.IdentityCenterConfiguration, configuration?.QueryResultsS3AccessGrantsConfiguration]}
-        changed={!same([advanced.identity, advanced.grants], [startAdvanced.identity, startAdvanced.grants])}
+        changed={differs({
+          advanced: { ...start.advanced, identity: advanced.identity, grants: advanced.grants },
+        })}
       >
         <SpaceBetween size="l">
           {saved === undefined ? (
@@ -253,7 +256,7 @@ export function GroupFields({ saved, draft, onChange, errors }: GroupFieldsProps
           ) : (
             <SpaceBetween size="xs">
               <SavedIdentityCenter saved={configuration?.IdentityCenterConfiguration} />
-              <Box color="text-body-secondary">Set when the work group was created. It cannot be changed.</Box>
+              <Box color="text-body-secondary">Only a new work group can set Identity Center.</Box>
             </SpaceBetween>
           )}
           <Subsection title="S3 access grants">

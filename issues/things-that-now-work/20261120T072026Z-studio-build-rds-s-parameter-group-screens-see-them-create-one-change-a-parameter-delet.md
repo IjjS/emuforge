@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: feature
 Issue-Source: plan
 Issue-Key: studio|rds.parameter-groups|not-built
-Issue-Check-Ids:
+Issue-Check-Ids: studio.rds-request-parameter-families studio.rds-request-parameter-families-next studio.rds-request-db-group-create studio.rds-request-db-group-create-tags studio.rds-request-db-group-reads studio.rds-request-db-group-reads-next studio.rds-request-db-group-detail studio.rds-request-db-parameters studio.rds-request-db-parameters-next studio.rds-request-db-group-edit studio.rds-request-db-group-delete studio.rds-request-cluster-group-create studio.rds-request-cluster-group-create-tags studio.rds-request-cluster-group-reads studio.rds-request-cluster-group-reads-next studio.rds-request-cluster-group-detail studio.rds-request-cluster-parameters studio.rds-request-cluster-parameters-next studio.rds-request-cluster-group-edit studio.rds-request-cluster-group-delete
 Issue-Commit: 4fe827cf353b884942e2cae067a6fb063e5d2f0f
 
 # Build RDS's parameter group screens: see them, create one, change a parameter, delete one
