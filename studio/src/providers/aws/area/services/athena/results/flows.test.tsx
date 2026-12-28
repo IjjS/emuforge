@@ -226,6 +226,23 @@ describe('bucket and key choices', () => {
 });
 
 describe('saved references', () => {
+  it('shows the date of a bucket in the list, not in the closed field', async () => {
+    const form = renderFields({ OutputLocation: 's3://first/x' });
+    const field = choiceField(BUCKET);
+    await waitFor(() => expect(field.shown()).toBe(`first${bucketArn('first')}`));
+    await field.open();
+    const created = `Created ${creationDateText(new Date(MADE))}`;
+    await waitFor(() => expect(field.options()).toHaveLength(3));
+    expect(field.options().slice(1)).toEqual([
+      `first${bucketArn('first')}${created}`,
+      `second${bucketArn('second')}${created}`,
+    ]);
+    await field.close();
+    await field.choose('second');
+    expect(field.shown()).toBe(`second${bucketArn('second')}`);
+    await form.sends({ OutputLocation: 's3://second/x' });
+  });
+
   it.each([
     ['an alias', 'alias/two'],
     ['an ID', 'two'],

@@ -35,6 +35,12 @@ function heldSource<T>(source: ChoiceSource<T>): ChoiceSource<Held<T>> {
   };
 }
 
+function withoutTags(option: ChoiceOption): ChoiceOption {
+  const rest = { ...option };
+  delete rest.tags;
+  return rest;
+}
+
 /** The held reference exactly as it is sent, with what the list says of the choice it names. */
 function referenceOption(reference: string, choice: SavedChoice): ChoiceOption {
   const label = reference === '' ? 'Blank' : reference;
@@ -71,6 +77,8 @@ export interface HeldFieldProps<T> {
   unlisted?: boolean;
   /** The parent to choose first: "an encryption mode". */
   lockedBy?: string | undefined;
+  /** The tags of a choice are too long for the closed field at the narrowest width: only the open list shows them. */
+  tagsInListOnly?: boolean;
 }
 
 /**
@@ -91,6 +99,7 @@ export function HeldField<T>({
   unset,
   unlisted = false,
   lockedBy,
+  tagsInListOnly = false,
 }: HeldFieldProps<T>) {
   const { connection } = useAthenaPage();
   const [picked, setPicked] = useState<{ reference: string; option: ChoiceOption }>();
@@ -102,6 +111,7 @@ export function HeldField<T>({
         : undefined;
   const lookup = useSavedChoice(source, known === undefined && lockedBy === undefined ? value : undefined, matches);
   const choice = known ?? lookup.choice;
+  const held = value === undefined ? undefined : referenceOption(value, choice);
   const checking = value !== undefined && lockedBy === undefined && choice.state === 'checking';
 
   return (
@@ -125,7 +135,7 @@ export function HeldField<T>({
           fixedDescription={unset?.description}
           lockedBy={lockedBy}
           invalid={error !== undefined}
-          value={value === undefined ? undefined : { option: referenceOption(value, choice) }}
+          value={held && { option: tagsInListOnly ? withoutTags(held) : held }}
           onChange={(next) => {
             if (next?.item === undefined) {
               onChange(undefined);

@@ -3,6 +3,7 @@ import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Container from '@cloudscape-design/components/container';
 import CopyToClipboard from '@cloudscape-design/components/copy-to-clipboard';
+import ExpandableSection from '@cloudscape-design/components/expandable-section';
 import Header from '@cloudscape-design/components/header';
 import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
@@ -18,8 +19,13 @@ import { OnDemand } from './on-demand';
 import type { ExecutionDetail } from './requests';
 import { LiteralText, NoValue, Pairs, Returned, StateText, TimingPairs } from './values';
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return <Container header={<Header variant="h2">{title}</Header>}>{children}</Container>;
+/** What few developers need of an execution, closed until asked for. Its values are read already and no secret. */
+function Closed({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+  return (
+    <ExpandableSection variant="container" headerText={title} headerDescription={description} headingTagOverride="h2">
+      {children}
+    </ExpandableSection>
+  );
 }
 
 function DateValue({ date }: { date: Date | undefined }) {
@@ -36,10 +42,10 @@ function WorkGroupLink({ name }: { name: string | undefined }) {
   );
 }
 
-function Overview({ execution }: { execution: ExecutionDetail }) {
+export function Overview({ execution }: { execution: ExecutionDetail }) {
   const { Status: status, QueryExecutionContext: context, EngineVersion: engine } = execution;
   return (
-    <Section title="Overview">
+    <Container header={<Header variant="h2">Overview</Header>}>
       <SpaceBetween size="l">
         <Pairs
           items={[
@@ -74,7 +80,7 @@ function Overview({ execution }: { execution: ExecutionDetail }) {
           ]}
         />
       </SpaceBetween>
-    </Section>
+    </Container>
   );
 }
 
@@ -84,8 +90,8 @@ function ErrorPairs({ error }: { error: AthenaError }) {
   return (
     <Pairs
       items={[
-        { label: 'Error category', value: <Returned value={codeText(error.ErrorCategory)} /> },
-        { label: 'Error type', value: <Returned value={codeText(error.ErrorType)} /> },
+        { label: 'Emulator error category code', value: <Returned value={codeText(error.ErrorCategory)} /> },
+        { label: 'Emulator error type code', value: <Returned value={codeText(error.ErrorType)} /> },
         { label: 'Retryable', value: <Returned value={error.Retryable} /> },
       ]}
     />
@@ -93,7 +99,7 @@ function ErrorPairs({ error }: { error: AthenaError }) {
 }
 
 /** The state's reason and the error's message can repeat the SQL, so they wait for a request of their own. */
-function Diagnostics({ status }: { status: QueryExecutionStatus }) {
+export function Diagnostics({ status }: { status: QueryExecutionStatus }) {
   const [open, setOpen] = useState(false);
   const { StateChangeReason: reason, AthenaError: error } = status;
   const texts = [
@@ -137,7 +143,7 @@ function Diagnostics({ status }: { status: QueryExecutionStatus }) {
   );
 }
 
-function Sql({ sql, parameters }: { sql: string | undefined; parameters: readonly string[] | undefined }) {
+export function Sql({ sql, parameters }: { sql: string | undefined; parameters: readonly string[] | undefined }) {
   const [open, setOpen] = useState(false);
   return (
     <OnDemand
@@ -180,7 +186,7 @@ function Sql({ sql, parameters }: { sql: string | undefined; parameters: readonl
   );
 }
 
-function ResultSettings({ execution }: { execution: ExecutionDetail }) {
+export function ResultSettings({ execution }: { execution: ExecutionDetail }) {
   const {
     ResultConfiguration: output,
     ManagedQueryResultsConfiguration: managed,
@@ -190,7 +196,7 @@ function ResultSettings({ execution }: { execution: ExecutionDetail }) {
   } = execution;
   const byAge = reuse?.ResultReuseByAgeConfiguration;
   return (
-    <Section title="Result settings">
+    <Closed title="Result settings" description="Encryption, access and result reuse, as returned.">
       <Pairs
         items={[
           { label: 'Encryption mode', value: <Returned value={output?.EncryptionConfiguration?.EncryptionOption} /> },
@@ -230,47 +236,36 @@ function ResultSettings({ execution }: { execution: ExecutionDetail }) {
               ]),
         ]}
       />
-    </Section>
+    </Closed>
   );
 }
 
-function ExecutionStatistics({ statistics }: { statistics: ExecutionDetail['Statistics'] }) {
-  if (statistics === undefined)
-    return (
-      <Section title="Execution statistics">
+export function ExecutionStatistics({ statistics }: { statistics: ExecutionDetail['Statistics'] }) {
+  return (
+    <Closed title="Execution statistics" description="Timings and data scanned, as returned.">
+      {statistics === undefined ? (
         <NoValue />
-      </Section>
-    );
-  return (
-    <Section title="Execution statistics">
-      <SpaceBetween size="l">
-        <TimingPairs timings={statistics} />
-        <Pairs
-          items={[
-            { label: 'Data scanned', value: <Returned value={bytesText(statistics.DataScannedInBytes)} /> },
-            { label: 'DPU count', value: <Returned value={statistics.DpuCount} /> },
-            {
-              label: 'Data manifest location',
-              value: (
-                <CopyValue label="Data manifest location" value={statistics.DataManifestLocation} none={<NoValue />} />
-              ),
-            },
-          ]}
-        />
-      </SpaceBetween>
-    </Section>
-  );
-}
-
-/** All that one read says of an execution. */
-export function ExecutionDetails({ execution }: { execution: ExecutionDetail }) {
-  return (
-    <SpaceBetween size="l">
-      <Overview execution={execution} />
-      {execution.Status !== undefined && <Diagnostics status={execution.Status} />}
-      <Sql sql={execution.Query} parameters={execution.ExecutionParameters} />
-      <ResultSettings execution={execution} />
-      <ExecutionStatistics statistics={execution.Statistics} />
-    </SpaceBetween>
+      ) : (
+        <SpaceBetween size="l">
+          <TimingPairs timings={statistics} />
+          <Pairs
+            items={[
+              { label: 'Data scanned', value: <Returned value={bytesText(statistics.DataScannedInBytes)} /> },
+              { label: 'DPU count', value: <Returned value={statistics.DpuCount} /> },
+              {
+                label: 'Data manifest location',
+                value: (
+                  <CopyValue
+                    label="Data manifest location"
+                    value={statistics.DataManifestLocation}
+                    none={<NoValue />}
+                  />
+                ),
+              },
+            ]}
+          />
+        </SpaceBetween>
+      )}
+    </Closed>
   );
 }

@@ -364,6 +364,16 @@ it('joins a batch to its IDs in their order, with a reason of its own for each o
 describe('what a page hands to the next', () => {
   const NAMED: QueryDraft = { kind: 'named', workGroup: 'a', sql: ' SELECT  1\n', database: 'sales' };
   const STATEMENT: QueryDraft = { kind: 'statement', workGroup: 'a', sql: 'EXECUTE "Of:Mine"' };
+  const PREPARED: QueryDraft = { ...STATEMENT, definition: ' SELECT ?\n-- "saved"' };
+  const COPY: QueryDraft = {
+    kind: 'execution',
+    workGroup: 'a',
+    sql: ' SELECT ?, ?, ?\n',
+    catalog: 'other',
+    database: 'sales',
+    parameters: ["'x y'", '1', "'x y'"],
+  };
+  const BARE_COPY: QueryDraft = { kind: 'execution', workGroup: 'a', sql: 'SELECT 1' };
   const EDITOR_A = newPath(QUERY_EXECUTIONS_PATH, 'a');
   const EDITOR_B = newPath(QUERY_EXECUTIONS_PATH, 'b');
   const SAVED = itemPath(NAMED_QUERIES_PATH, '1', 'a');
@@ -391,38 +401,69 @@ describe('what a page hands to the next', () => {
     taken = [];
   });
 
-  it.each([NAMED, STATEMENT])('gives the editor the exact $kind draft and sends nothing', async (draft) => {
+  it.each<[string, QueryDraft]>([
+    ['a named query', NAMED],
+    ['a statement', STATEMENT],
+    ['a statement with its definition', PREPARED],
+    ['a copy of an execution', COPY],
+    ['a copy without context or parameters', BARE_COPY],
+    ['a copy with a database and no catalog', { ...BARE_COPY, database: 'sales' }],
+  ])('gives the editor exactly %s and sends nothing', async (_what, draft) => {
+    const stored = vi.spyOn(Storage.prototype, 'setItem');
     const view = renderAthena(athena, SAVED, pagesWith(draft), { strict: true });
     await press('Open');
     expect(view.address()).toBe(EDITOR_A);
-    expect(taken.at(-1)).toEqual(draft);
+    expect(taken.at(-1)).toStrictEqual(draft);
     expect(flashText()).toBe('Query loaded into editor.');
     expect(athena.sent).toEqual([]);
-    expect(JSON.stringify(view.router.state.location)).not.toContain(draft.sql.trim().slice(0, 7));
+    // The address is the whole of what the browser keeps, and no announcement repeats the query.
+    expect(view.router.state.location).toMatchObject({ search: '?workGroup=a', hash: '', state: null });
+    expect(stored).not.toHaveBeenCalled();
+    for (const region of document.querySelectorAll('[aria-live], [role="status"], [role="alert"]')) {
+      expect(region.textContent).not.toMatch(/SELECT|EXECUTE/);
+    }
   });
 
-  it.each<[string, Move]>([
-    ['another group and back', async (view) => (await view.go(EDITOR_B), await view.go(-1))],
-    ['another group', (view) => view.go(EDITOR_B)],
-    ['another target', (view) => view.switchTarget('second')],
-    ['Back and Forward', async (view) => (await view.go(-1), await view.go(1))],
-  ])('does not give it again after %s', async (_what, move) => {
-    const view = renderAthena(athena, SAVED, pagesWith(NAMED));
-    await press('Open');
-    expect(screen.queryByText('blank')).toBeNull();
-    await move(view);
-    await says('blank');
-    expect(flashText()).toBe('');
-  });
+  describe.each([
+    ['a named query', NAMED],
+    ['a statement with its definition', PREPARED],
+    ['a copy of an execution', COPY],
+  ])('%s', (_kind, draft) => {
+    it.each<[string, Move]>([
+      ['another group and back', async (view) => (await view.go(EDITOR_B), await view.go(-1))],
+      ['another group', (view) => view.go(EDITOR_B)],
+      ['another target', (view) => view.switchTarget('second')],
+      ['Back and Forward', async (view) => (await view.go(-1), await view.go(1))],
+    ])('is not given again after %s', async (_what, move) => {
+      const view = renderAthena(athena, SAVED, pagesWith(draft));
+      await press('Open');
+      expect(screen.queryByText('blank')).toBeNull();
+      await move(view);
+      await says('blank');
+      expect(flashText()).toBe('');
+    });
 
-  it('drops the draft when the document is left, and starts blank on a load', async () => {
-    const view = renderAthena(athena, SAVED, pagesWith(NAMED));
-    await press('Open');
-    await act(async () => window.dispatchEvent(new Event('pagehide')));
-    await says('blank');
-    view.unmount();
-    renderAthena(athena, EDITOR_A, pagesWith(NAMED));
-    await says('blank');
+    it('is not given to another address', async () => {
+      const view = renderAthena(athena, SAVED, pagesWith(draft));
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+        await view.router.navigate(EDITOR_B);
+      });
+      await says('blank');
+      await view.go(EDITOR_A);
+      await says('blank');
+      expect(taken.every((each) => each === undefined)).toBe(true);
+    });
+
+    it('goes when the document is left, and a load starts blank', async () => {
+      const view = renderAthena(athena, SAVED, pagesWith(draft));
+      await press('Open');
+      await act(async () => window.dispatchEvent(new Event('pagehide')));
+      await says('blank');
+      view.unmount();
+      renderAthena(athena, EDITOR_A, pagesWith(draft));
+      await says('blank');
+    });
   });
 });
 
