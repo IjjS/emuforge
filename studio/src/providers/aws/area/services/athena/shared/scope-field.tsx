@@ -8,6 +8,7 @@ import { workGroupChoices } from './choices';
 import { AthenaReadFailure } from './read-failure';
 import type { WorkGroupScope } from './scope';
 import { useAthenaPage } from './visit';
+import { isScopeGroup } from './work-groups';
 
 function scopeError({ state, requested }: WorkGroupScope): string | undefined {
   if (state === 'unchosen') return 'Choose a work group.';
@@ -35,7 +36,10 @@ export function ScopeField({ scope }: { scope: WorkGroupScope }) {
           invalid={error !== undefined}
           value={scope.group}
           onChange={(group) => {
-            if (group !== undefined && group.Name !== scope.requested) scope.choose(group.Name);
+            if (group === undefined) return;
+            // The list is newer than what the scope was read from: the group this address asks for is there now.
+            if (scope.state !== 'listed' && isScopeGroup(group, scope.requested)) scope.refresh();
+            else if (group.Name !== scope.requested) scope.choose(group.Name);
           }}
         />
       </FormField>
