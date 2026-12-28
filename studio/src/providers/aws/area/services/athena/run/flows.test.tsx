@@ -1003,7 +1003,8 @@ describe('a copy of an execution in the editor', () => {
     await openSaved({ ...COPY, catalog, database: 'sales' });
     if (catalog === undefined) await choiceField('Data catalog').choose('away');
     await waitFor(() => expect(athena.asks(DATABASES)).toHaveLength(1));
-    await waitFor(() => expect(choiceField('Database').error()).toBe('Database sales not found in away.'));
+    await says('Database sales not found in away.');
+    expect(choiceField('Database').error()).toBe('Database sales not found in away.');
     expect(choiceField('Database').shown()).toContain('sales');
     blockedWith(REPLACE);
     await press('Review query');
@@ -1016,7 +1017,8 @@ describe('a copy of an execution in the editor', () => {
   it('looks for the name in every catalog that is chosen', async () => {
     await openSaved({ ...COPY, database: 'sales' });
     await choiceField('Data catalog').choose('away');
-    await waitFor(() => expect(choiceField('Database').error()).toBe('Database sales not found in away.'));
+    await says('Database sales not found in away.');
+    expect(choiceField('Database').error()).toBe('Database sales not found in away.');
     blockedWith(REPLACE);
     await choiceField('Data catalog').choose('AwsDataCatalog');
     await run({ Catalog: 'AwsDataCatalog', Database: 'sales' });
