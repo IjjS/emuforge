@@ -13,6 +13,7 @@ import { ValueText } from '../../../../components/value-text';
 import {
   deletableMaterials,
   hasMaterialRecords,
+  hasMaterialToDelete,
   MATERIAL_OPERATIONS,
   type IdentifiedMaterial,
 } from '../../material-api';
@@ -23,6 +24,7 @@ import { materialDescription } from './material-text';
 import { useMaterialRead } from './use-material-read';
 
 export const DELETE_MATERIAL = 'Delete imported key material';
+export const NO_MATERIAL = 'KMS returns no imported material for this key.';
 
 /** The 501 of a deletion is about the kind of version chosen, or about the key alone. */
 export const KEY_ALONE = 'key';
@@ -41,7 +43,7 @@ export function DeleteMaterialDialog({
   metadata: KeyMetadata;
   place: MaterialPlace;
   changes: KeyChanges;
-  /** Why the key gives up no material now. */
+  /** Why the key gives up no material now, whatever the dialog reads of it. */
   blockedReason: string | undefined;
   onDismiss: () => void;
 }) {
@@ -82,6 +84,7 @@ export function DeleteMaterialDialog({
   const unavailable = changes.isUnavailable({ operation: MATERIAL_OPERATIONS.delete, configuration });
   const reason =
     blockedReason ??
+    (answer === undefined || hasMaterialToDelete(metadata, answer.materials) ? undefined : NO_MATERIAL) ??
     (byId && (target === undefined || lost) ? 'Choose the version to delete.' : undefined) ??
     (unavailable
       ? `Not implemented by the emulator (${MATERIAL_OPERATIONS.delete})${byId ? ` for ${configuration} material` : ''}.`

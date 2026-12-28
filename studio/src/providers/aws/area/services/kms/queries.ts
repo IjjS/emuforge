@@ -180,6 +180,28 @@ export function useKeyMaterials(
   });
 }
 
+/** Every record of a key's material, for what a page of them cannot tell. Another `revision` reads them again. */
+export function useMaterialInventory(
+  endpoint: string | undefined,
+  keyId: string,
+  enabled: boolean,
+  revision: number,
+  region?: string,
+) {
+  const query = useQuery({
+    queryKey: [...KMS_KEYS.materials(keyId, region), 'inventory', endpoint, revision],
+    queryFn: ({ signal }) => listAllKeyMaterials(endpoint ?? noEndpoint(), keyId, signal, region),
+    enabled: enabled && endpoint !== undefined,
+    retry: false,
+    gcTime: 0,
+  });
+  return {
+    /** Nothing while a read is under way or after one failed. */
+    materials: query.isFetching || query.isError ? undefined : query.data,
+    failed: query.isError && !query.isFetching,
+  };
+}
+
 /** What decides on a rotation of imported material: every record of it and every completed rotation. */
 export function useRotationMaterial(
   endpoint: string | undefined,

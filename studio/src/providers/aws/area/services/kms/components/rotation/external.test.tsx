@@ -361,6 +361,11 @@ describe('what a role and an origin allow', () => {
       reason: 'No unique material target available.',
     },
     {
+      what: 'one of two staged versions has no ID',
+      held: () => world({}, [row(M1, 'CURRENT'), row(M2, 'PENDING_ROTATION'), row(undefined, 'PENDING_ROTATION')]),
+      reason: 'No unique material target available. Another pending version has no ID.',
+    },
+    {
       what: 'the key is Disabled',
       held: () => staged({ KeyState: 'Disabled' }),
       reason: 'The key must be Enabled. It is Disabled.',
@@ -376,6 +381,13 @@ describe('what a role and an origin allow', () => {
     expect(isUsable(pageButton(ROTATE))).toBe(false);
     fireEvent.click(pageButton(ROTATE));
     expect(calls('RotateKeyOnDemand')).toHaveLength(0);
+  });
+
+  it('rotates to the staged version beside a pending row that holds no imported material', async () => {
+    const unimported = row(undefined, 'PENDING_ROTATION', { ImportState: 'PENDING_IMPORT' });
+    const { calls } = await openRotation(world({}, [row(M1, 'CURRENT'), unimported, row(M2, 'PENDING_ROTATION')]));
+    await rotate();
+    await waitFor(() => expect(calls('RotateKeyOnDemand')).toHaveLength(1));
   });
 
   it('asks for no rotation from a part of the records, and reads them again on Retry', async () => {
