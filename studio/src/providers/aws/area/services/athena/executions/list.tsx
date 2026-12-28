@@ -70,26 +70,26 @@ function summaryCell(read: (summary: ExecutionSummary) => ReactNode) {
   return SummaryCell;
 }
 
+/** The state leads, so a narrow screen tells runs apart. An ID wraps before a column is pushed out of a wide one. */
 const COLUMNS: TableProps.ColumnDefinition<HistoryRow>[] = [
+  { id: 'state', header: 'State', minWidth: '17ch', cell: ({ summary }) => <StateCell summary={summary} /> },
   {
     id: 'id',
     header: 'Query execution ID',
     isRowHeader: true,
-    // A whole ID of 36 characters on one line, beside the padding of the cell.
-    minWidth: 'calc(38ch + 32px)',
+    minWidth: '24ch',
     cell: ({ id, workGroup }) => <ExecutionLink id={id} workGroup={workGroup} />,
   },
-  { id: 'state', header: 'State', minWidth: '18ch', cell: ({ summary }) => <StateCell summary={summary} /> },
   {
     id: 'submitted',
     header: 'Submitted',
-    minWidth: '22ch',
+    minWidth: '24ch',
     cell: summaryCell(({ submittedAt }) => <ValueText kind="fixed" value={creationDateText(submittedAt)} />),
   },
   {
     id: 'duration',
     header: 'Duration',
-    minWidth: '14ch',
+    minWidth: '13ch',
     cell: summaryCell(({ durationMillis }) => <ValueText kind="fixed" value={durationText(durationMillis)} none="-" />),
   },
   {

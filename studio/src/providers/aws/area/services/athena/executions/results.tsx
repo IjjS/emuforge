@@ -144,7 +144,14 @@ function ShownPage({ page, mode }: { page: ResultPage; mode: ResultMode }) {
   );
 }
 
-export function QueryResults({ id, pending }: { id: string; pending: boolean }) {
+interface QueryResultsProps {
+  id: string;
+  pending: boolean;
+  /** Said of an execution that failed. Its results can still be asked for, and what the emulator answers is shown. */
+  failed?: string | undefined;
+}
+
+export function QueryResults({ id, pending, failed }: QueryResultsProps) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<ResultMode>('rows');
   const listing = useQueryResults(id, mode, pending, open);
@@ -154,7 +161,7 @@ export function QueryResults({ id, pending }: { id: string; pending: boolean }) 
     <OnDemand
       title="Results"
       what="results"
-      closed="The results are read when you show them."
+      closed={failed ?? 'The results are read when you show them.'}
       open={open}
       onToggle={setOpen}
       actions={
@@ -167,6 +174,7 @@ export function QueryResults({ id, pending }: { id: string; pending: boolean }) 
       }
     >
       <SpaceBetween size="m">
+        {failed !== undefined && <Box color="text-body-secondary">{failed}</Box>}
         <FormField label="Result type">
           <RadioGroup
             items={MODES}
