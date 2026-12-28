@@ -124,6 +124,16 @@ async function pressEveryPage() {
     await act(async () => fireEvent.click(button));
   }
 }
+/** Chooses 50 executions a page in the preferences of the history. */
+async function chooseFiftyAPage() {
+  const preferences = present(createWrapper().findCollectionPreferences(), 'the preferences');
+  await act(async () => preferences.findTriggerButton().click());
+  const modal = present(preferences.findModal(), 'the dialog');
+  const sizes = present(modal.findPageSizePreference(), 'the page sizes').findOptions();
+  const fifty = sizes.map((size) => size.findNativeInput()).find((input) => input.getElement().value === '50');
+  await act(async () => present(fifty, 'the page size 50').click());
+  await act(async () => present(modal.findConfirmButton(), 'Confirm').click());
+}
 const says = (text: string | RegExp) => screen.findByText(text);
 const page = () => document.body.textContent;
 const tables = () => createWrapper().findAllTables();
@@ -229,13 +239,7 @@ describe('the history of a work group', () => {
     await shows('e1');
     await press('Next page');
     await shows('e2');
-    const preferences = present(createWrapper().findCollectionPreferences(), 'the preferences');
-    await act(async () => preferences.findTriggerButton().click());
-    const modal = present(preferences.findModal(), 'the dialog');
-    const sizes = present(modal.findPageSizePreference(), 'the page sizes').findOptions();
-    const fifty = sizes.map((size) => size.findNativeInput()).find((input) => input.getElement().value === '50');
-    await act(async () => present(fifty, 'the page size 50').click());
-    await act(async () => present(modal.findConfirmButton(), 'Confirm').click());
+    await chooseFiftyAPage();
     await shows('e1');
     expect(athena.asks(LIST).at(-1)).toEqual({ WorkGroup: 'a', MaxResults: 50 });
     await press('Next page');
@@ -311,6 +315,68 @@ describe('the history of a work group', () => {
     await press('Refresh');
     await waitFor(() => expect(athena.asks(LIST)).toHaveLength(3));
     await shows('e2');
+  });
+
+  it('asks for no summaries again on a visit once they are not implemented, and keeps the reason', async () => {
+    athena.handlers[LIST] = paged('QueryExecutionIds', [['e1'], ['e2']] as unknown as Input[][]);
+    athena.handlers[BATCH] = () => refused('NotImplemented', 'Not implemented.', 501);
+    renderAthena(athena, HISTORY, pages);
+    const holds = async (id: string, lists: number) => {
+      await waitFor(() => expect(athena.asks(LIST)).toHaveLength(lists));
+      await shows(id);
+      expect(page()).toContain(`501 Not Implemented for ${BATCH}, so Studio cannot show the query execution details.`);
+      expect(cells('Query executions')).toEqual([['Details unavailable', id, '', '', '', '']]);
+      expect(screen.getByRole('link', { name: id })).toHaveAttribute('href', itemPath(QUERY_EXECUTIONS_PATH, id, 'a'));
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      expect(athena.asks(BATCH)).toEqual([{ QueryExecutionIds: ['e1'] }]);
+    };
+    await says('Not implemented by the emulator');
+    await holds('e1', 1);
+    await press('Refresh');
+    await holds('e1', 2);
+    await press('Next page');
+    await holds('e2', 3);
+    await press('Previous page');
+    await holds('e1', 4);
+    await chooseFiftyAPage();
+    await holds('e1', 5);
+    expect(athena.asks(LIST).at(-1)).toEqual({ WorkGroup: 'a', MaxResults: 50 });
+  });
+
+  it.each<[string, (view: ReturnType<typeof renderAthena>) => Promise<void>]>([
+    ['another group', (view) => view.go(listPath(QUERY_EXECUTIONS_PATH, 'b'))],
+    ['another target', (view) => view.switchTarget('second')],
+    [
+      'a return to the same address',
+      async (view) => {
+        await view.go('/elsewhere');
+        await view.go(HISTORY);
+      },
+    ],
+  ])('asks for the summaries anew on the next visit: %s', async (_what, leave) => {
+    athena.handlers[LIST] = () => listed('e1');
+    athena.handlers[BATCH] = () => refused('NotImplemented', 'Not implemented.', 501);
+    const view = renderAthena(athena, HISTORY, pages);
+    await says('Not implemented by the emulator');
+    athena.handlers[BATCH] = batch;
+    await leave(view);
+    await waitFor(() => expect(cells('Query executions').map(([state]) => state)).toEqual(['SUCCEEDED']));
+    expect(screen.queryByText('Not implemented by the emulator')).toBeNull();
+    expect(athena.asks(BATCH)).toHaveLength(2);
+  });
+
+  it('asks for the summaries of the next page after an ordinary failure', async () => {
+    athena.handlers[LIST] = paged('QueryExecutionIds', [['e1'], ['e2']] as unknown as Input[][]);
+    athena.handlers[BATCH] = () => refused('InternalServerException', 'Try later.', 500);
+    renderAthena(athena, HISTORY, pages);
+    await says('Could not load query execution details.');
+    athena.handlers[BATCH] = batch;
+    await press('Next page');
+    await waitFor(() =>
+      expect(cells('Query executions').map(([state, id]) => [id, state])).toEqual([['e2', 'SUCCEEDED']]),
+    );
+    expect(screen.queryByText('Could not load query execution details.')).toBeNull();
+    expect(athena.asks(BATCH)).toEqual([{ QueryExecutionIds: ['e1'] }, { QueryExecutionIds: ['e2'] }]);
   });
 
   it('offers the way back from a further page that came back empty', async () => {

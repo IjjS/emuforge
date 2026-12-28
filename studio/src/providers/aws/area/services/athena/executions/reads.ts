@@ -1,7 +1,9 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 
+import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { useAthenaListing, useAthenaRead, useAthenaWrite, type ReadKey } from '../queries';
 import { MAX_PAGE_SIZE, tokenPage } from '../shared/pages';
+import { useAthenaPage } from '../shared/visit';
 import {
   BATCH_GET_QUERY_EXECUTION,
   batchGetQueryExecution,
@@ -19,6 +21,7 @@ import {
   type ResultMode,
 } from './requests';
 import { afterRereadWait } from './reread';
+import { unavailableReason } from './unavailable';
 
 /** Every list of executions, in every group. */
 export const QUERY_EXECUTION_LISTS: ReadKey = [LIST_QUERY_EXECUTIONS];
@@ -28,9 +31,13 @@ let pagesRead = 0;
 
 /**
  * The executions of a group: the IDs a page at a time, and a read of its own for what is known of the shown ones.
- * That one belongs to one answer of the list, so it is made once for each, a refresh included.
+ * That one belongs to one answer of the list, so it is made once for each, a refresh included. Once the emulator said
+ * that it does not implement it, it is not made again on the visit, and its failure stays for every page.
  */
 export function useQueryExecutionHistory(workGroup: string, limit: number) {
+  const { visit } = useAthenaPage();
+  const [unimplemented, setUnimplemented] = useState<{ visit: number; failure: RequestFailure }>();
+  const held = unimplemented?.visit === visit.id ? unimplemented.failure : undefined;
   const listing = useAthenaListing({
     key: [...QUERY_EXECUTION_LISTS, workGroup, limit],
     read: async (endpoint, token, signal) => {
@@ -47,10 +54,14 @@ export function useQueryExecutionHistory(workGroup: string, limit: number) {
   const ids = shown.map(({ id }) => id);
   const summaries = useAthenaRead({
     key: [BATCH_GET_QUERY_EXECUTION, shown[0]?.answer ?? null, ...ids],
-    enabled: ids.length > 0,
+    enabled: ids.length > 0 && held === undefined,
     read: (endpoint, signal) => batchGetQueryExecution(endpoint, ids, signal),
   });
-  return { listing, summaries };
+  const { failure } = summaries;
+  if (held === undefined && failure !== undefined && unavailableReason(failure) !== undefined) {
+    setUnimplemented({ visit: visit.id, failure });
+  }
+  return { listing, summaries: { ...summaries, failure: held ?? failure } };
 }
 
 /**
