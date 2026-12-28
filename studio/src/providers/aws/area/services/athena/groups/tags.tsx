@@ -84,7 +84,7 @@ export function WorkGroupTags({ name, arn, listing }: WorkGroupTagsProps) {
 
   let empty = <Box color="inherit">No tags found.</Box>;
   if (arn.failure !== undefined) {
-    empty = <AthenaReadFailure failure={arn.failure} things="the account identity for tags" onRetry={arn.refresh} />;
+    empty = <AthenaReadFailure failure={arn.failure} things="account identity for tags" onRetry={arn.refresh} />;
   } else if (listing.failure !== undefined) {
     empty = <AthenaReadFailure failure={listing.failure} things="tags" onRetry={listing.refresh} />;
   } else if (listing.pastEnd) {

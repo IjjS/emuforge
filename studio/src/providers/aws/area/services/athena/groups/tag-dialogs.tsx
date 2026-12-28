@@ -34,7 +34,7 @@ function Keys({ children, keys }: { children: ReactNode; keys: readonly string[]
   );
 }
 
-/** Why a save was held back. Nothing was sent, and the lists of keys below it say what it is about. */
+/** Why a save was held back. Nothing was sent, and the lists of keys right below it say what it is about. */
 function HeldNotice({ occurrence, hasChanges }: { occurrence: TagSaveResult; hasChanges: boolean }) {
   return (
     <DialogRefusal occurrence={occurrence}>
@@ -81,6 +81,13 @@ export function AddTagsDialog({ name, arn, saved: shown, write, onAccepted, onDi
   const blocked =
     unavailableReason(failure) ??
     (rows.length === 0 || (isValid && changed.length === 0) ? 'Add a tag or change a value to save.' : undefined);
+
+  const comparison = (replaced.length > 0 || unchanged.length > 0) && (
+    <SpaceBetween size="m">
+      {replaced.length > 0 && <Keys keys={replaced}>These keys get a new value:</Keys>}
+      {unchanged.length > 0 && <Keys keys={unchanged}>These keys already have this value and are not sent:</Keys>}
+    </SpaceBetween>
+  );
 
   function handleSaved(result: TagSaveResult) {
     if (result.kind === 'sent') {
@@ -166,6 +173,7 @@ export function AddTagsDialog({ name, arn, saved: shown, write, onAccepted, onDi
               />
             )}
             {held !== undefined && <HeldNotice occurrence={held} hasChanges={changed.length > 0} />}
+            {held !== undefined && comparison}
             <TagsField
               ref={field}
               header="Tags to save"
@@ -177,8 +185,7 @@ export function AddTagsDialog({ name, arn, saved: shown, write, onAccepted, onDi
               readOnly={pending}
               guidance={GUIDANCE}
             />
-            {replaced.length > 0 && <Keys keys={replaced}>These keys get a new value:</Keys>}
-            {unchanged.length > 0 && <Keys keys={unchanged}>These keys already have this value and are not sent:</Keys>}
+            {held === undefined && comparison}
           </SpaceBetween>
         </form>
       </AreaModal>
