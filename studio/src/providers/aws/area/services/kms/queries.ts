@@ -7,7 +7,9 @@ import type { AreaConnection } from '../../components/emulator-line';
 import { readFailureState as areaReadFailureState } from '../../components/failure-states';
 import { failureOf, noEndpoint, useTokenListing } from '../../components/use-token-listing';
 import { describeKey, KMS_OPERATIONS, listCustomerKeys } from './api';
+import { listAllKeyMaterials, listKeyMaterials, MATERIAL_OPERATIONS } from './material-api';
 import { DEFAULT_REGION } from './region';
+import { listAllKeyRotations } from './rotation-api';
 
 /** What a key's panels read, each under a key of its own in one Region. */
 function panelKey(panel: string) {
@@ -31,6 +33,8 @@ export const KMS_KEYS = {
   grants: panelKey('grants'),
   rotationStatus: panelKey('rotation-status'),
   rotationHistory: panelKey('rotation-history'),
+  /** Every read of the records of a key's material, a page or all of them. */
+  materials: panelKey('materials'),
 };
 
 /** The key list of `region`. Another `visit` of the same Region starts from its first page again. */
@@ -118,6 +122,53 @@ export function useRelatedKeyStates(
     reading: query.isFetching,
     retry: () => void query.refetch(),
   }));
+}
+
+/** The records of a key's material, a page at a time. Another `revision` starts from the first page again. */
+export function useKeyMaterials(
+  endpoint: string | undefined,
+  keyId: string,
+  enabled: boolean,
+  revision: number,
+  region?: string,
+) {
+  return useTokenListing({
+    key: [...KMS_KEYS.materials(keyId, region), 'page', revision],
+    endpoint,
+    enabled,
+    operation: MATERIAL_OPERATIONS.list,
+    read: (at, marker, signal) => listKeyMaterials(at, keyId, marker, signal, region),
+  });
+}
+
+/** What decides on a rotation of imported material: every record of it and every completed rotation. */
+export function useRotationMaterial(
+  endpoint: string | undefined,
+  keyId: string,
+  enabled: boolean,
+  revision: number,
+  region?: string,
+) {
+  const query = useQuery({
+    queryKey: [...KMS_KEYS.materials(keyId, region), 'rotation', endpoint, revision],
+    queryFn: async ({ signal }) => {
+      const at = endpoint ?? noEndpoint();
+      const [materials, completed] = await Promise.all([
+        listAllKeyMaterials(at, keyId, signal, region),
+        listAllKeyRotations(at, keyId, signal, region),
+      ]);
+      return { materials, completed };
+    },
+    enabled: enabled && endpoint !== undefined,
+    retry: false,
+    gcTime: 0,
+  });
+  return {
+    /** Nothing while a read is under way or after one failed: an earlier answer decides nothing. */
+    answer: query.isFetching || query.isError ? undefined : query.data,
+    failure: query.isError && !query.isFetching ? failureOf(query.error, MATERIAL_OPERATIONS.list) : undefined,
+    retry: () => void query.refetch(),
+  };
 }
 
 /** A connection failure reported by the frame before the page issues a read. */
