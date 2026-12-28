@@ -26,12 +26,13 @@ const rotationCommands = {
   rotate: RotateKeyOnDemandCommand,
 };
 
-export function getKeyRotationStatus(endpoint: string, keyId: string, signal: AbortSignal) {
+export function getKeyRotationStatus(endpoint: string, keyId: string, signal: AbortSignal, region?: string) {
   return sendKms(
     endpoint,
     ROTATION_OPERATIONS.status,
     (client, abortSignal) => client.send(new GetKeyRotationStatusCommand({ KeyId: keyId }), { abortSignal }),
     signal,
+    region,
   );
 }
 
@@ -40,6 +41,7 @@ export async function listKeyRotations(
   keyId: string,
   marker: string | undefined,
   signal: AbortSignal,
+  region?: string,
 ): Promise<TokenPage<RotationsListEntry>> {
   const response = await sendKms(
     endpoint,
@@ -47,12 +49,19 @@ export async function listKeyRotations(
     (client, abortSignal) =>
       client.send(new ListKeyRotationsCommand({ KeyId: keyId, Marker: marker }), { abortSignal }),
     signal,
+    region,
   );
   const items = response.Rotations ?? [];
   return response.Truncated && response.NextMarker ? { items, next: response.NextMarker } : { items };
 }
 
-export async function changeKeyRotation(endpoint: string, keyId: string, action: RotationAction, signal: AbortSignal) {
+export async function changeKeyRotation(
+  endpoint: string,
+  keyId: string,
+  action: RotationAction,
+  signal: AbortSignal,
+  region?: string,
+) {
   const Command = rotationCommands[action];
   await sendKms(
     endpoint,
@@ -61,5 +70,6 @@ export async function changeKeyRotation(endpoint: string, keyId: string, action:
       await client.send(new Command({ KeyId: keyId }), { abortSignal });
     },
     signal,
+    region,
   );
 }

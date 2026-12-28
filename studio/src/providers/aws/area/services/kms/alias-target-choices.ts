@@ -34,6 +34,7 @@ async function readAliases(
   endpoint: string,
   name: string,
   signal: AbortSignal,
+  region?: string,
 ): Promise<{ aliases: Map<string, string[]>; target: string | undefined }> {
   const aliases = new Map<string, string[]>();
   let target: string | undefined;
@@ -45,6 +46,7 @@ async function readAliases(
       KMS_OPERATIONS.listAliases,
       (client, abortSignal) => client.send(new ListAliasesCommand(input), { abortSignal }),
       signal,
+      region,
     );
     for (const alias of page.Aliases ?? []) {
       const id = text(alias.TargetKeyId);
@@ -70,6 +72,7 @@ async function readKeys(
   reading: Reading,
   token: string | undefined,
   signal: AbortSignal,
+  region?: string,
 ): Promise<TargetPage> {
   const items: AliasTargetChoice[] = [];
   let marker = token;
@@ -80,11 +83,12 @@ async function readKeys(
       KMS_OPERATIONS.listKeys,
       (client, abortSignal) => client.send(new ListKeysCommand(input), { abortSignal }),
       signal,
+      region,
     );
     for (const listed of page.Keys ?? []) {
       const id = text(listed.KeyId);
       if (id === undefined || reading.present === undefined || id === reading.present.id) continue;
-      const key = await describeKey(endpoint, id, signal);
+      const key = await describeKey(endpoint, id, signal, region);
       const arn = text(key?.Arn);
       if (key === null || arn === undefined || !takes(key, reading.present)) continue;
       const spec = text(key.KeySpec);
@@ -104,24 +108,28 @@ async function readKeys(
   const next = marker;
   return next === undefined
     ? { items }
-    : { items, next, readNext: (nextSignal) => readKeys(endpoint, reading, next, nextSignal) };
+    : { items, next, readNext: (nextSignal) => readKeys(endpoint, reading, next, nextSignal, region) };
 }
 
 /**
  * The customer managed keys the alias `alias` can move to, as a field's source, read again from the emulator on each
  * opening: the same usage as the alias's present key and, for an encryption key, the same kind; not pending deletion;
- * the present key left out.
+ * the present key left out. Every page is read in `region`, the emulator's default Region when none is given.
  */
-export function aliasTargetChoices(endpoint: string | undefined, alias: string): ChoiceSource<AliasTargetChoice> {
+export function aliasTargetChoices(
+  endpoint: string | undefined,
+  alias: string,
+  region?: string,
+): ChoiceSource<AliasTargetChoice> {
   return {
-    key: ['kms', 'alias-targets', alias],
+    key: ['kms', 'alias-targets', alias, region ?? null],
     endpoint,
     operation: KMS_OPERATIONS.listKeys,
     filtering: 'local',
     readAgainOnOpen: true,
     read: async (at, _text, _token, signal) => {
-      const { aliases, target } = await readAliases(at, alias, signal);
-      const key = target === undefined ? null : await describeKey(at, target, signal);
+      const { aliases, target } = await readAliases(at, alias, signal, region);
+      const key = target === undefined ? null : await describeKey(at, target, signal, region);
       const reading: Reading = {
         aliases,
         present:
@@ -133,7 +141,7 @@ export function aliasTargetChoices(endpoint: string | undefined, alias: string):
                 symmetric: key.KeySpec === 'SYMMETRIC_DEFAULT',
               },
       };
-      return readKeys(at, reading, undefined, signal);
+      return readKeys(at, reading, undefined, signal, region);
     },
     optionOf: (key) => {
       const description = [key.aliases.join(', '), key.spec, key.state, key.description].filter(Boolean).join(' · ');

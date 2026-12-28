@@ -30,34 +30,50 @@ export interface CustomerKey {
   description: string | undefined;
 }
 
-const clients = new Map<string, KMSClient>();
+// A read keeps the factory's defaults: the SDK retries it and a refused session is renewed. Every other operation is
+// sent at most once, so an operation this module does not know yet is never replayed.
+const READ_OPERATION = /^(?:Describe|Get|List)/;
 
-function kmsClient(endpoint: string): KMSClient {
-  let client = clients.get(endpoint);
+const readClients = new Map<string, KMSClient>();
+const writeClients = new Map<string, KMSClient>();
+
+function kmsClient(endpoint: string, operation: string, region: string | undefined): KMSClient {
+  const singleAttempt = !READ_OPERATION.test(operation);
+  const clients = singleAttempt ? writeClients : readClients;
+  const scope = JSON.stringify([endpoint, region]);
+  let client = clients.get(scope);
   if (client === undefined) {
-    client = createAwsClient(KMSClient, { endpoint });
-    clients.set(endpoint, client);
+    client = createAwsClient(KMSClient, { endpoint, signingRegion: region, singleAttempt });
+    clients.set(scope, client);
   }
   return client;
 }
 
+/** One request of `operation`, signed for `region`: the emulator's default Region when none is given. */
 export function sendKms<T>(
   endpoint: string,
   operation: string,
   send: (client: KMSClient, abortSignal: AbortSignal) => Promise<T>,
   signal: AbortSignal,
+  region?: string,
 ): Promise<T> {
-  return sendRequest(operation, (abortSignal) => send(kmsClient(endpoint), abortSignal), signal);
+  return sendRequest(operation, (abortSignal) => send(kmsClient(endpoint, operation, region), abortSignal), signal);
 }
 
 /** Return null when KMS reports that the key no longer exists. */
-export async function describeKey(endpoint: string, keyId: string, signal: AbortSignal): Promise<KeyMetadata | null> {
+export async function describeKey(
+  endpoint: string,
+  keyId: string,
+  signal: AbortSignal,
+  region?: string,
+): Promise<KeyMetadata | null> {
   const operation = KMS_OPERATIONS.describeKey;
   const answer = await sendKms(
     endpoint,
     operation,
     (client, abortSignal) => client.send(new DescribeKeyCommand({ KeyId: keyId }), { abortSignal }),
     signal,
+    region,
   ).catch((error: unknown) => {
     if (error instanceof RequestError && error.failure.kind === 'other' && error.failure.code === 'NotFoundException') {
       return null;
@@ -77,12 +93,14 @@ export async function listKeyAliases(
   keyId: string,
   marker: string | undefined,
   signal: AbortSignal,
+  region?: string,
 ): Promise<TokenPage<string>> {
   const answer = await sendKms(
     endpoint,
     KMS_OPERATIONS.listAliases,
     (client, abortSignal) => client.send(new ListAliasesCommand({ KeyId: keyId, Marker: marker }), { abortSignal }),
     signal,
+    region,
   );
   const items = (answer.Aliases ?? []).flatMap(({ AliasName, TargetKeyId }) =>
     TargetKeyId === keyId && AliasName ? [AliasName] : [],
@@ -94,6 +112,7 @@ export async function listCustomerKeys(
   endpoint: string,
   marker: string | undefined,
   signal: AbortSignal,
+  region?: string,
 ): Promise<TokenPage<CustomerKey>> {
   const answer = await sendKms(
     endpoint,
@@ -101,15 +120,16 @@ export async function listCustomerKeys(
     (client, abortSignal) =>
       client.send(new ListKeysCommand({ Limit: KEY_PAGE_SIZE, Marker: marker }), { abortSignal }),
     signal,
+    region,
   );
   const listed = await Promise.all(
     (answer.Keys ?? []).map(async ({ KeyId }) => {
       if (!KeyId) return undefined;
 
-      const key = await describeKey(endpoint, KeyId, signal);
+      const key = await describeKey(endpoint, KeyId, signal, region);
       if (key?.KeyManager !== 'CUSTOMER') return undefined;
 
-      const aliases = await listKeyAliases(endpoint, KeyId, undefined, signal);
+      const aliases = await listKeyAliases(endpoint, KeyId, undefined, signal, region);
       return { id: KeyId, aliases: aliases.items, state: key.KeyState, description: key.Description };
     }),
   );
@@ -128,7 +148,12 @@ export interface NewKey {
 }
 
 /** Creates a key of the chosen kind with key material KMS generates, and returns its ID. */
-export async function createKeyOfKind(endpoint: string, key: NewKey, signal: AbortSignal): Promise<string> {
+export async function createKeyOfKind(
+  endpoint: string,
+  key: NewKey,
+  signal: AbortSignal,
+  region?: string,
+): Promise<string> {
   const answer = await sendKms(
     endpoint,
     CREATE_KEY,
@@ -147,6 +172,7 @@ export async function createKeyOfKind(endpoint: string, key: NewKey, signal: Abo
         { abortSignal },
       ),
     signal,
+    region,
   );
   const keyId = answer.KeyMetadata?.KeyId;
   if (!keyId) throw new RequestError({ kind: 'other', operation: CREATE_KEY, code: UNREADABLE_ANSWER });

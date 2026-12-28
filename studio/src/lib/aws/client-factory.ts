@@ -18,8 +18,9 @@ export { EngineSessionError, type EngineSessionFailure } from './engine-session'
 const ENGINE_ENDPOINT = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})$/;
 const MAX_PORT = 65535;
 
-// The emulator's region (infra/aws-emulator/env.sh). Set here so the SDK never looks it up in the environment.
-const REGION = 'us-east-1';
+// The emulator's region (infra/aws-emulator/env.sh), which a client signs for when it is given no other. Set here so
+// the SDK never looks it up in the environment.
+const DEFAULT_SIGNING_REGION = 'us-east-1';
 
 // Requests are signed SigV4 with this fixed placeholder credential (requirement R1, R2 of issue 13). It is not an AWS
 // key and not a secret: it ships in the public bundle and the engine, which re-signs upstream with the emulator's key,
@@ -43,6 +44,11 @@ export interface AwsClientOptions {
    * origin and the channel path its configuration named (`engineBase`).
    */
   endpoint: string;
+  /**
+   * The Region every request of the client is signed for, `us-east-1` when not given. It decides the signature's
+   * scope alone: the address, the credential and the transport stay the factory's.
+   */
+  signingRegion?: string | undefined;
 }
 
 /**
@@ -244,11 +250,14 @@ type FactorySetting = (typeof FACTORY_SETTINGS)[number];
 
 // Options every client shares. Each one that the SDK would otherwise resolve from the environment or a shared
 // config file, and that decides where a request goes or how it is authenticated, is set here.
-function commonConfig({ endpoint }: AwsClientOptions, rejectedRedirects = NO_METHODS) {
+function commonConfig(
+  { endpoint, signingRegion = DEFAULT_SIGNING_REGION }: AwsClientOptions,
+  rejectedRedirects = NO_METHODS,
+) {
   const checked = checkedEndpoint(endpoint);
   return {
     endpoint: checked.endpoint,
-    region: REGION,
+    region: signingRegion,
     disableHostPrefix: true,
     useDualstackEndpoint: false,
     useFipsEndpoint: false,
