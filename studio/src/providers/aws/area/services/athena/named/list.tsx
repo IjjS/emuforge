@@ -77,7 +77,8 @@ function columns(workGroup: string | undefined): TableProps.ColumnDefinition<Row
     {
       id: 'id',
       header: 'Query ID',
-      minWidth: '24ch',
+      // A whole ID of 36 characters on one line, beside the padding of the cell.
+      minWidth: 'calc(38ch + 32px)',
       cell: ({ id, found }) => {
         const text = <ValueText kind="name" value={id} />;
         return found?.value?.name ? (
