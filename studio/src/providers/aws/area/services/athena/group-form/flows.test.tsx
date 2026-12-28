@@ -570,6 +570,7 @@ describe('an edit of a work group', () => {
       'Encryption mode',
       'Managed storage key',
       'Customer content key',
+      'Create user-level prefix',
     ]);
     const boxes = screen.getAllByRole('checkbox', { name: /^Remove / });
     expect(boxes).toHaveLength(2);

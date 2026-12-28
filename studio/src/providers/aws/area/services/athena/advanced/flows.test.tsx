@@ -159,6 +159,17 @@ const hasField = (label: string) =>
     .findAllFormFields()
     .some((each) => each.findLabel()?.getElement().textContent === label);
 
+/** The fields and titled groups drawn right after another one, with no space of the layout between them. */
+const touching = (inside: HTMLElement) => {
+  const parts = [
+    ...new ElementWrapper(inside).findAllFormFields().map((each) => each.getElement()),
+    ...within(inside).queryAllByRole('group'),
+  ];
+  return parts
+    .filter((part) => parts.some((other) => other === part.nextElementSibling))
+    .map((part) => part.textContent);
+};
+
 /** Choose the fixed first choice of a field, which has no value of its own to be found by. */
 async function chooseFirst(label: string, name = 'Not set') {
   const { select } = choiceField(label);
@@ -485,10 +496,47 @@ describe('S3 access grants', () => {
     await form.sends({ QueryResultsS3AccessGrantsConfiguration: { ...GRANTS, EnableS3AccessGrants: false } });
     await choiceField('Use S3 access grants').choose('Yes');
     await form.sends(undefined);
-    await chooseFirst('Create user-level prefix');
+  });
+
+  it.each([
+    [true, 'Yes'],
+    [false, 'No'],
+  ])('clears a saved user-level prefix of %s by "Remove", and keeps it otherwise', async (prefix, choice) => {
+    const grants = { ...GRANTS, CreateUserLevelPrefix: prefix };
+    const form = renderFields({ QueryResultsS3AccessGrantsConfiguration: grants });
+    const { shown, choose } = choiceField('Create user-level prefix');
+    expect(shown()).toBe(`${choice}Send ${String(prefix)} for a user-level prefix.`);
+    await form.sends(undefined);
+    await choiceField('Use S3 access grants').choose('No');
+    await form.sends({ QueryResultsS3AccessGrantsConfiguration: { ...grants, EnableS3AccessGrants: false } });
+    await choiceField('Use S3 access grants').choose('Yes');
+    await chooseFirst('Create user-level prefix', 'Remove');
+    expect(shown()).toBe('RemoveClear the saved user-level prefix.');
     await form.sends({
       QueryResultsS3AccessGrantsConfiguration: { EnableS3AccessGrants: true, AuthenticationType: DIRECTORY },
     });
+    await choose(choice);
+    await form.sends(undefined);
+  });
+
+  it('offers "Not set" for a user-level prefix the group does not hold', async () => {
+    const grants = { EnableS3AccessGrants: true, AuthenticationType: DIRECTORY } as const;
+    const form = renderFields({ QueryResultsS3AccessGrantsConfiguration: grants });
+    const { shown, choose } = choiceField('Create user-level prefix');
+    expect(shown()).toBe('Not setLeave this setting out of the request.');
+    await choose('No');
+    await form.sends({ QueryResultsS3AccessGrantsConfiguration: { ...grants, CreateUserLevelPrefix: false } });
+    await chooseFirst('Create user-level prefix');
+    await form.sends(undefined);
+  });
+
+  it('keeps the fields it opens apart', async () => {
+    renderFields();
+    await choiceField('Use S3 access grants').choose('Yes');
+    const opened = field('Create user-level prefix').getElement().parentElement?.parentElement;
+    const parts = present(opened, 'the opened fields');
+    expect(parts).toContainElement(field('Authentication type').getElement());
+    expect(touching(parts)).toEqual([]);
   });
 });
 
@@ -541,6 +589,21 @@ describe('monitoring', () => {
         S3LoggingConfiguration: { Enabled: true, KmsKey: keyArn('two'), LogLocation: 's3://logs/a  b//' },
       },
     });
+  });
+
+  it('keeps the parts of an added log type apart, under a removal that names it', async () => {
+    renderFields();
+    await choiceField('Send to CloudWatch Logs').choose('Yes');
+    await send('Log types');
+    await press('Add log type');
+    await press('Add log type');
+    const second = group('Log type 2');
+    await press('Add value', second);
+    field('Value', 0, second);
+    // The name field and the list of values are the two parts of a log type.
+    expect(field('Name', 0, second).getElement().nextElementSibling).toBeNull();
+    expect(touching(group('Log types'))).toEqual([]);
+    expect(screen.getByRole('button', { name: 'Remove log type 2' })).toHaveTextContent('Remove log type 2');
   });
 
   it('checks the stream prefix and the names of log types', async () => {
@@ -679,6 +742,22 @@ describe('engine settings', () => {
         Classifications: [{ Name: 'a-first', Properties: { p: 'v' } }],
       },
     });
+  });
+
+  it('keeps the parts of an added classification apart, under a removal that names it', async () => {
+    renderFields();
+    await send('Classifications');
+    await press('Add classification');
+    await press('Add classification');
+    const second = group('Classification 2');
+    await send('Properties', second);
+    expect(touching(group('Classifications'))).toEqual([]);
+    await press('Add property', second);
+    field('Key', 0, second);
+    expect(field('Name', 0, second).getElement().nextElementSibling).toBeNull();
+    expect(screen.getByRole('button', { name: 'Remove classification 2' })).toHaveTextContent(
+      'Remove classification 2',
+    );
   });
 
   it('refuses a row without a key, a key used twice and a classification without a name', async () => {

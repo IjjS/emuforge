@@ -85,7 +85,7 @@ function CloudWatchFields({ saved, draft, onChange, errors = {} }: MonitoringFie
         {(rows, onRows) => (
           <RowGroups rows={rows} onChange={onRows} noun="log type" blank={(): LogTypeRow => ({ key: '', values: [] })}>
             {(row, onRow, index) => (
-              <>
+              <SpaceBetween size="l">
                 <FormField label="Name" {...optional({ errorText: errors.types?.[index] })}>
                   <Input
                     value={row.key}
@@ -95,7 +95,7 @@ function CloudWatchFields({ saved, draft, onChange, errors = {} }: MonitoringFie
                   />
                 </FormField>
                 <TextRows rows={row.values} onChange={(values) => onRow({ ...row, values })} />
-              </>
+              </SpaceBetween>
             )}
           </RowGroups>
         )}
