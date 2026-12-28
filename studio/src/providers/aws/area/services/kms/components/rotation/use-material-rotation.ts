@@ -13,7 +13,7 @@ import {
 } from '../../material-api';
 import { connectionFailure, useRotationMaterial } from '../../queries';
 import type { KeyChanges } from '../../reconcile';
-import { relatedKeys } from '../../replica-api';
+import { relatedKeys, type RelatedKey } from '../../replica-api';
 import { ROTATION_OPERATIONS } from '../../rotation-api';
 import { MATERIAL_ROTATION, rotationChange, type MaterialPlace } from '../material/material-change';
 
@@ -40,6 +40,8 @@ export interface MaterialRotation {
   versions:
     | { current: string | undefined; staged: readonly string[]; reading: boolean; failure: RequestFailure | undefined }
     | undefined;
+  /** The replicas of such a key, none of which a rotation of the primary gives any material. */
+  replicas: readonly RelatedKey[];
   retry: () => void;
 }
 
@@ -66,17 +68,27 @@ export function useMaterialRotation(connection: AreaConnection, rotated: Rotated
     evidence.retry();
   };
   if (rotated === undefined || metadata === undefined) {
-    return { automaticReason: undefined, onDemand: undefined, replicaReason: undefined, versions: undefined, retry };
+    return {
+      automaticReason: undefined,
+      onDemand: undefined,
+      replicaReason: undefined,
+      versions: undefined,
+      replicas: [],
+      retry,
+    };
   }
 
-  const primaryRegion = relatedKeys(metadata).find(({ role }) => role === 'primary')?.region;
+  const related = relatedKeys(metadata);
+  const primaryRegion = related.find(({ role }) => role === 'primary')?.region;
   const replicaReason = replica
     ? `Only the primary key takes this action.${primaryRegion === undefined ? '' : ` Open the key in ${primaryRegion}.`}`
     : undefined;
   const automaticReason =
     replicaReason ??
     (external ? 'KMS rotates only material it generates. The material of this key is imported.' : undefined);
-  if (!external) return { automaticReason, onDemand: undefined, replicaReason, versions: undefined, retry };
+  if (!external) {
+    return { automaticReason, onDemand: undefined, replicaReason, versions: undefined, replicas: [], retry };
+  }
 
   const { place, changes, busy } = rotated;
   const { answer } = evidence;
@@ -115,6 +127,7 @@ export function useMaterialRotation(connection: AreaConnection, rotated: Rotated
     versions: rotatable
       ? { current: metadata.CurrentKeyMaterialId, staged: waiting, reading: answer === undefined, failure }
       : undefined,
+    replicas: rotatable ? related.filter(({ role }) => role === 'replica') : [],
     retry,
   };
 }

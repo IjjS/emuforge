@@ -22,7 +22,7 @@ import {
   ROTATION_OPERATIONS,
   type RotationAction,
 } from '../../rotation-api';
-import { MaterialVersions } from './material-versions';
+import { MaterialVersions, ReplicaMaterial } from './material-versions';
 import { RotationHistory } from './rotation-history';
 import { useMaterialRotation, type RotatedKey } from './use-material-rotation';
 import { useRotationRetryFocus } from './use-rotation-retry-focus';
@@ -293,6 +293,7 @@ function RotationVisit({ connection, keyId, region, keySpec, writesEnabled = tru
           {material.versions !== undefined && (
             <MaterialVersions versions={material.versions} connection={connection} onRetry={material.retry} />
           )}
+          {material.replicas.length > 0 && <ReplicaMaterial replicas={material.replicas} />}
         </SpaceBetween>
       </Container>
       <RotationHistory

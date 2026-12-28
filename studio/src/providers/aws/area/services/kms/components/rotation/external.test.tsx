@@ -309,6 +309,35 @@ describe('what a role and an origin allow', () => {
     ]);
   });
 
+  it('names each replica of an external primary, what it needs around a rotation, and the way to it', async () => {
+    const IRELAND = 'eu-west-1';
+    const metadata = relationship('PRIMARY');
+    metadata.MultiRegionConfiguration.ReplicaKeys.push({
+      Arn: `arn:aws:kms:${IRELAND}:000000000000:key/${KEY}`,
+      Region: IRELAND,
+    });
+    await openRotation(staged(metadata));
+    const replicas = screen.getByRole('group', { name: 'Imported material of the replicas' });
+    expect(replicas).toHaveTextContent('Each replica keeps its own imported material.');
+    expect(replicas).toHaveTextContent('import the staged version into each replica in its own Region');
+    expect(replicas).toHaveTextContent('After the rotation, sync each replica');
+    const links = within(replicas).getAllByRole('link');
+    expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+      [HOME, keyPath(KEY, HOME)],
+      [IRELAND, keyPath(KEY, IRELAND)],
+    ]);
+  });
+
+  it.each([
+    { kind: 'an external single-Region key', metadata: {} },
+    { kind: 'an external replica', metadata: relationship('REPLICA') },
+    { kind: 'a generated primary', metadata: { ...relationship('PRIMARY'), Origin: 'AWS_KMS' } },
+    { kind: 'an external HMAC primary', metadata: { ...relationship('PRIMARY'), KeySpec: 'HMAC_256' } },
+  ])('says nothing of replicas and their material on $kind', async ({ metadata }) => {
+    await openRotation(staged(metadata));
+    expect(screen.queryByRole('group', { name: 'Imported material of the replicas' })).toBeNull();
+  });
+
   it.each([
     { what: 'nothing is staged', held: () => world({}, [row(M1, 'CURRENT')]), reason: STAGE_FIRST },
     {
