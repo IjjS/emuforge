@@ -15,6 +15,8 @@ interface Editor {
   form: number;
   visit: number;
   handed: QueryDraft | undefined;
+  /** The group in the address it opened at, which Cancel goes back to. */
+  origin: string | undefined;
   /** The group its own field is moving it to. */
   movingTo?: string;
 }
@@ -27,28 +29,33 @@ function Editors() {
   const { visit } = useAthenaPage();
   const scope = useWorkGroupScope();
   const { id, draft } = visit;
-  const [editor, setEditor] = useState<Editor>({ form: 0, visit: id, handed: draft });
+  const { requested } = scope;
+  const [editor, setEditor] = useState<Editor>({ form: 0, visit: id, handed: draft, origin: requested });
   if (editor.visit !== id) {
-    const { form, handed, movingTo } = editor;
-    const isMoved = movingTo !== undefined && movingTo === scope.requested;
-    setEditor(isMoved ? { form, visit: id, handed } : { form: form + 1, visit: id, handed: draft });
+    const { form, handed, origin, movingTo } = editor;
+    const isMoved = movingTo !== undefined && movingTo === requested;
+    setEditor(
+      isMoved ? { form, visit: id, handed, origin } : { form: form + 1, visit: id, handed: draft, origin: requested },
+    );
   }
 
   // The browser can show a document it left again as it was. A query handed over is not to come back with it.
   useEffect(() => {
     const drop = () =>
       setEditor((held) =>
-        held.handed === undefined ? held : { form: held.form + 1, visit: held.visit, handed: undefined },
+        held.handed === undefined
+          ? held
+          : { form: held.form + 1, visit: held.visit, handed: undefined, origin: requested },
       );
     window.addEventListener('pagehide', drop);
     return () => window.removeEventListener('pagehide', drop);
-  }, []);
+  }, [requested]);
 
   const choose = (name: string) => {
     setEditor({ ...editor, movingTo: name });
     scope.choose(name);
   };
-  return <RunForm key={editor.form} scope={{ ...scope, choose }} handed={editor.handed} />;
+  return <RunForm key={editor.form} scope={{ ...scope, choose }} origin={editor.origin} handed={editor.handed} />;
 }
 
 export function RunQueryPage({ connection }: Pick<ScreenPageProps, 'connection'>) {

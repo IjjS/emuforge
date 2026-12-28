@@ -5,17 +5,17 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 
 import { NameText } from '../../../components/name-text';
 
-interface DatabaseReferenceProps {
+interface LoadedNameProps {
   label: string;
   name: string;
-  /** What to do about it, for as long as the emulator does not list the pair that is chosen. */
+  /** What is still to be done about it. */
   guidance: string | undefined;
   /** Go on without a database. A saved query needs one, so it has no such way out. */
-  onClear: (() => void) | undefined;
+  onClear?: (() => void) | undefined;
 }
 
-/** The database that a loaded query names, whatever the fields below hold. */
-export function DatabaseReference({ label, name, guidance, onClear }: DatabaseReferenceProps) {
+/** The catalog or database that a loaded query names, whatever the fields below hold. */
+export function LoadedName({ label, name, guidance, onClear }: LoadedNameProps) {
   return (
     <SpaceBetween size="xs">
       <div>
