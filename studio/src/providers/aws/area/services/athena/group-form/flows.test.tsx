@@ -614,6 +614,7 @@ describe('an edit of a work group', () => {
     const open = () => OPTIONAL.filter((title) => button(title).getAttribute('aria-expanded') === 'true');
     const view = await openCreate();
     expect(open()).toEqual([]);
+    screen.getByText('CloudWatch logs, managed logs and S3 logs');
     // A field in trouble is never behind a closed section.
     await type('1', 'Scan limit per query');
     await create();
@@ -837,6 +838,9 @@ describe('the read of an edit', () => {
     renderAthena(athena, EDIT, pages);
     await screen.findByRole('button', { name: 'Retry' });
     expect(body()).toMatch(reason);
+    // The reason stands as it came. It does not say that the group is gone.
+    expect(body()).not.toContain('Work group not found');
+    expect(screen.getByRole('link', { name: 'Work groups' }).getAttribute('href')).toBe(LIST);
     expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
     athena.handlers[GET] = () => groupOf();
     await press('Retry');
@@ -848,6 +852,7 @@ describe('the read of an edit', () => {
     athena.handlers[GET] = () => refused('NotImplemented', 'Not implemented.', 501);
     renderAthena(athena, EDIT, pages);
     await screen.findByText(/501 Not Implemented for GetWorkGroup/);
+    screen.getByRole('link', { name: 'Work groups' });
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(isOff('Refresh')).toBe(true);
   });

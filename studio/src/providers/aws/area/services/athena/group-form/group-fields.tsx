@@ -227,7 +227,7 @@ export function GroupFields({ saved, draft, onChange, errors }: GroupFieldsProps
       </OptionalSection>
       <OptionalSection
         title="Monitoring"
-        contents="Logs to CloudWatch Logs, managed storage and S3"
+        contents="CloudWatch logs, managed logs and S3 logs"
         saved={[configuration?.MonitoringConfiguration]}
         changed={!same(advanced.monitoring, startAdvanced.monitoring)}
       >
