@@ -25,6 +25,7 @@ import { bytesText, durationText } from './format';
 import { Pages } from './pages';
 import { useQueryExecutionHistory } from './reads';
 import type { ExecutionSummary } from './requests';
+import { unavailableReason } from './unavailable';
 import { StateText } from './values';
 
 export const QUERY_EXECUTIONS_TITLE = 'Query executions';
@@ -116,7 +117,7 @@ function HistoryTable({ workGroup, pageSize, onPageSize }: HistoryTableProps) {
   const modalRoot = useAreaModalRoot();
   const { listing, summaries } = useQueryExecutionHistory(workGroup, pageSize);
   const { failure } = listing;
-  const unavailable = failure?.kind === 'not-implemented';
+  const unavailable = unavailableReason(failure);
   const missing = summaries.failure === undefined ? 'loading' : 'failed';
   const rows = (listing.items ?? []).map(({ id }, at): HistoryRow => ({
     id,
@@ -155,7 +156,15 @@ function HistoryTable({ workGroup, pageSize, onPageSize }: HistoryTableProps) {
         header={
           <Header
             variant="h2"
-            actions={<Button iconName="refresh" ariaLabel="Refresh" onClick={listing.refresh} disabled={unavailable} />}
+            actions={
+              <Button
+                iconName="refresh"
+                ariaLabel="Refresh"
+                onClick={listing.refresh}
+                disabled={unavailable !== undefined}
+                disabledReason={unavailable}
+              />
+            }
           >
             History
           </Header>
@@ -168,7 +177,7 @@ function HistoryTable({ workGroup, pageSize, onPageSize }: HistoryTableProps) {
             confirmLabel="Confirm"
             cancelLabel="Cancel"
             closeAriaLabel="Close modal"
-            disabled={unavailable}
+            disabled={unavailable !== undefined}
             preferences={{ pageSize }}
             pageSizePreference={{
               title: 'Page size',
@@ -191,7 +200,11 @@ function History() {
       <Header
         variant="h1"
         actions={
-          <Button variant="primary" href={newPath(QUERY_EXECUTIONS_PATH, scope.group?.Name)} onFollow={follow}>
+          <Button
+            variant="primary"
+            href={newPath(QUERY_EXECUTIONS_PATH, scope.group?.Name ?? scope.requested)}
+            onFollow={follow}
+          >
             Run query
           </Button>
         }
