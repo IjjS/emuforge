@@ -246,6 +246,14 @@ const submitButton = (name: string) => inDialog().getByRole('button', { name });
 const field = (name: string) => inDialog().getByRole<HTMLInputElement>('textbox', { name });
 const enter = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
 const DESCRIPTION = 'Material description - optional';
+
+/** The option of the expiration that holds `value`. */
+function expiration(value: 'never' | 'expires') {
+  const input = dialog().findContent().findRadioGroup()?.findInputByValue(value);
+  if (!input) throw new Error(`No expiration option ${value}`);
+  return input.getElement();
+}
+
 const panel = () => {
   const container = content()
     .findAllContainers()
@@ -868,7 +876,10 @@ describe('a refused import', () => {
     expect(dialogText()).toContain(HOLD);
     chooseFiles();
     expect(isUsable(submitButton(action))).toBe(false);
-    fireEvent.click(inDialog().getByRole('radio', { name: /^Expires/ }));
+    const expires = expiration('expires');
+    expect(inDialog().getByRole('radio', { name: /^Expires/ })).toBe(expires);
+    fireEvent.click(expires);
+    expect(expires).toBeChecked();
     expect(dialogText()).not.toContain(HOLD);
     expect(isUsable(submitButton(action))).toBe(true);
     expect(leaks(page)).toEqual([]);
