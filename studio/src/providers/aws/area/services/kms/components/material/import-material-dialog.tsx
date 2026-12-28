@@ -33,12 +33,10 @@ import { checkExpiry, expiryDraftOf, NO_EXPIRY, type ExpiryDraft, type ExpiryErr
 import { ExpiryFields, type ExpiryFieldsRef } from './expiry-fields';
 import { ImportFailure } from './import-failure';
 import { importChange, type MaterialPlace } from './material-change';
-import { materialDescription } from './material-text';
+import { IMPORT_MATERIAL, materialDescription } from './material-text';
 import { PackageFields, type PackageFieldsRef } from './package-fields';
 import { useMaterialRead } from './use-material-read';
 import { usePreparedPackage } from './use-prepared-package';
-
-export const IMPORT_MATERIAL = 'Import key material';
 
 const MODES: Readonly<Record<ImportMode, { label: string; description: string }>> = {
   default: {

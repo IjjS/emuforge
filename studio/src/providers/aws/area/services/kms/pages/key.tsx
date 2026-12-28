@@ -28,7 +28,9 @@ import { KeyState } from '../components/lifecycle/key-state';
 import { Lifecycle } from '../components/lifecycle/lifecycle';
 import { useLifecycleAction, type LifecycleAction } from '../components/lifecycle/use-lifecycle-action';
 import { KeyMaterial } from '../components/material/key-material';
-import type { MaterialPlace } from '../components/material/material-change';
+import { confirmedImport, type MaterialPlace, type SelectedImport } from '../components/material/material-change';
+import { MaterialNotice, materialAnnouncement, type HeldImport } from '../components/material/material-notice';
+import { useReplicaMaterial } from '../components/material/use-replica-material';
 import { ChangeNotice, changeAnnouncement } from '../components/replicas/change-notice';
 import type { KeyPlace } from '../components/replicas/regional-change';
 import { RelatedKeys } from '../components/replicas/related-keys';
@@ -180,8 +182,17 @@ function KeyVisit({
   );
   // One more after each readback of a change of the material, whose records and rotations then start again.
   const [materialRevision, setMaterialRevision] = useState(0);
+  // An accepted import into a replica that its readback did not show is held here too, for as long as the page.
+  const [heldImport, setHeldImport] = useState<HeldImport>();
   const materialPlace = useMemo<MaterialPlace>(
-    () => ({ source: place.source, home, refresh: () => setMaterialRevision((current) => current + 1) }),
+    () => ({
+      source: place.source,
+      home,
+      observeRelated: place.observeRelated,
+      refresh: () => setMaterialRevision((current) => current + 1),
+      holdUnverified: (selected: SelectedImport | undefined) =>
+        setHeldImport(selected === undefined ? undefined : { selected, confirmed: undefined }),
+    }),
     [home, place],
   );
   useLayoutEffect(() => {
@@ -194,6 +205,11 @@ function KeyVisit({
   if (read.key !== undefined && read.key !== lastKey) setLastKey(read.key);
   const metadata = read.key === undefined ? lastKey : read.key;
   const keyMissing = metadata === null;
+  const replica = useReplicaMaterial(engineOrigin, materialPlace, metadata, canRead, materialRevision);
+  if (heldImport !== undefined && heldImport.confirmed === undefined && replica.answer !== undefined) {
+    const confirmed = confirmedImport(heldImport.selected, replica.answer);
+    if (confirmed !== undefined) setHeldImport({ ...heldImport, confirmed });
+  }
   const failure = !canRead || (offline !== undefined && refreshing) ? offline : read.failure;
   const statusNote = action.confirmingState
     ? failure === undefined || refreshing
@@ -239,7 +255,7 @@ function KeyVisit({
     if (outstanding !== undefined || !noticeHadFocus.current) return;
     noticeHadFocus.current = false;
     if (document.activeElement === document.body) refreshButton.current?.focus();
-  }, [outstanding, refreshButton]);
+  }, [heldImport, outstanding, refreshButton]);
 
   const handleRefresh = () => {
     if (refreshing || confirmingChange) return;
@@ -297,12 +313,23 @@ function KeyVisit({
         {refreshing ? '' : metadataAnnouncement}
       </div>
       <div className="aws-area-announcer" role="status" aria-label="Requested change status" aria-atomic="true">
-        {changeAnnouncement(outstanding)}
+        {outstanding === undefined ? materialAnnouncement(heldImport) : changeAnnouncement(outstanding)}
       </div>
       <SpaceBetween size="l">
         {outstanding !== undefined && (
           <div ref={captureNoticeFocus}>
             <ChangeNotice change={outstanding} connection={connection} onResume={handleRefresh} />
+          </div>
+        )}
+        {heldImport !== undefined && (
+          <div key={heldImport.confirmed ?? 'unverified'} ref={captureNoticeFocus}>
+            <MaterialNotice
+              held={heldImport}
+              answer={replica.answer}
+              reading={replica.reading || refreshing || confirmingChange}
+              onRefresh={handleRefresh}
+              onDismiss={() => setHeldImport(undefined)}
+            />
           </div>
         )}
         {failure !== undefined && (
@@ -365,6 +392,7 @@ function KeyVisit({
                           metadata={metadata}
                           place={materialPlace}
                           changes={changes}
+                          replica={replica}
                           revision={materialRevision}
                           busy={busy}
                         />
