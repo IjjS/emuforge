@@ -16,6 +16,7 @@ import {
   choicesCrowded,
   choicesSqueezed,
   clearOfBars,
+  containList,
   followChoicesRoom,
   followLayout,
   followOptions,
@@ -370,6 +371,7 @@ export function useChoiceField<T>(
     const field = fieldRef.current;
     const trigger = field?.querySelector<HTMLElement>('button[aria-haspopup][aria-expanded]');
     if (field === null || trigger === undefined || trigger === null) return;
+    containList(field);
 
     const isOpen = () => trigger.getAttribute('aria-expanded') === 'true';
     /** The list closes where the developer scrolled the page to, which then stays there. */

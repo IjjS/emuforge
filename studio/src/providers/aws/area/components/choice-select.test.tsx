@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import Select from '@cloudscape-design/components/select';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider, useIsFetching } from '@tanstack/react-query';
@@ -1091,6 +1094,41 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
     vi.spyOn(window, 'scrollY', 'get').mockReturnValue(top);
     fireEvent.scroll(window);
   };
+
+  // The rule is the stylesheet's, which jsdom does not lay out: a case reads which element it takes and when.
+  describe('the containment of the open list in its field', () => {
+    const css = readFileSync(path.join(import.meta.dirname, 'choice-placement.css'), 'utf8');
+    const contained = () => {
+      const rule = /^(\.aws-area-choice-field\S*:has\(.+) \{\n {2}contain: layout;/m.exec(css)?.[1];
+      if (rule === undefined) throw new Error('no rule contains the field');
+      return [...document.querySelectorAll(rule)];
+    };
+
+    it.each(['sent', 'none'] as const)(
+      'filter "%s": held by the field alone, while its list is open',
+      async (filtering) => {
+        read.mockResolvedValue({ items: [thing('a')] });
+        open({ filtering });
+        // The filter of a closed list says that it is expanded.
+        expect(contained()).toEqual([]);
+        press();
+        await waitFor(() => expectOptions({ a: 'a' }));
+        expect(contained()).toEqual([select().getElement().parentElement]);
+        select().closeDropdown();
+        expect(contained()).toEqual([]);
+      },
+    );
+
+    it('in a dialog, which scrolls what it holds → not held', async () => {
+      read.mockResolvedValue({ items: [thing('a')] });
+      open();
+      const around = select().getElement().parentElement?.parentElement;
+      around?.setAttribute('role', 'dialog');
+      press();
+      await waitFor(() => expectOptions({ a: 'a' }));
+      expect(contained()).toEqual([]);
+    });
+  });
 
   describe('opening', () => {
     it.each([

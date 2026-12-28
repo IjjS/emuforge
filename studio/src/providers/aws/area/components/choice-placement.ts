@@ -13,6 +13,14 @@ const USABLE_ROOM = 240;
 /** The height of a choice of one line, the least of the list in which a choice can be read. */
 const ROW = 44;
 
+/**
+ * Marks the element around a choice field, whose open list then adds nothing to the page's width (choice-placement.css).
+ * Set on the element itself, so every field over the shared hook has it, whatever form draws the field.
+ */
+export function containList(field: HTMLElement) {
+  field.classList.add('aws-area-choice-field');
+}
+
 /** The part of the window the page is seen in: below the bars fixed over it, Studio's and the area's own. */
 function seenArea(): { top: number; bottom: number } {
   // Studio states its bar's height as the page's scroll padding.
