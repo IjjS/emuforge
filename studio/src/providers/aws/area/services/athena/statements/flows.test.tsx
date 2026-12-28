@@ -39,8 +39,9 @@ const EDIT = editPath(PATH, NAME, 'a');
 
 /** Stands for the query editor: it shows the draft it was handed, and sends nothing. */
 function Editor() {
-  return <p>{`draft ${JSON.stringify(useAthenaPage().visit.draft)}`}</p>;
+  return <p data-testid="draft">{JSON.stringify(useAthenaPage().visit.draft)}</p>;
 }
+const handed = (): unknown => JSON.parse(present(screen.getByTestId('draft').textContent, 'the draft'));
 
 const pages: Pages = ({ pathname, connection }) => {
   const item = /\/prepared-statements\/item\/([^/]+)(\/edit)?$/.exec(pathname);
@@ -353,14 +354,51 @@ describe('one prepared statement', () => {
     expect(athena.sent).toEqual([]);
   });
 
-  it.each(['select', 'a@b:c', 'st_0', 'ST_0'])('opens %s in the editor as its quoted command, unsent', async (name) => {
-    const view = open(itemPath(PATH, name, 'b'));
+  it.each(['select', 'a@b:c', 'st_0', 'ST_0'])(
+    'opens %s in the editor as its quoted command with the saved SQL beside it, unsent',
+    async (name) => {
+      const view = open(itemPath(PATH, name, 'b'));
+      await says('Details');
+      await press('Open in query editor');
+      const draft = { kind: 'statement', workGroup: 'b', sql: `EXECUTE "${name}"`, definition: SQL };
+      await waitFor(() => expect(handed()).toEqual(draft));
+      expect(view.address()).toBe(newPath(QUERY_EXECUTIONS_PATH, 'b'));
+      expect(flashText()).toBe('Query loaded into editor.');
+      expect(athena.sent.map(({ operation }) => operation)).toEqual([GET]);
+    },
+  );
+
+  it('hands the editor the SQL of the latest read, and none that was not returned', async () => {
+    const view = open(DETAIL);
     await says('Details');
+    athena.handlers[GET] = () => answered({ QueryStatement: 'SELECT 2', Description: 'Changed' });
+    await press('Refresh');
+    await says('Changed');
     await press('Open in query editor');
-    await says(`draft ${JSON.stringify({ kind: 'statement', workGroup: 'b', sql: `EXECUTE "${name}"` })}`);
-    expect(view.address()).toBe(newPath(QUERY_EXECUTIONS_PATH, 'b'));
-    expect(flashText()).toBe('Query loaded into editor.');
-    expect(athena.sent.map(({ operation }) => operation)).toEqual([GET]);
+    await waitFor(() => expect(handed()).toMatchObject({ sql: `EXECUTE "${NAME}"`, definition: 'SELECT 2' }));
+
+    athena.handlers[GET] = () => answered({ QueryStatement: undefined, Description: 'Without SQL' });
+    await view.go(DETAIL);
+    await says('Without SQL');
+    await press('Open in query editor');
+    await waitFor(() => expect(handed()).toEqual({ kind: 'statement', workGroup: 'a', sql: `EXECUTE "${NAME}"` }));
+  });
+
+  it('gives each action a place of its own in the row, so that none touches the next', async () => {
+    open(DETAIL);
+    await says('Details');
+    const places = ['Refresh', 'Delete', 'Edit', 'Open in query editor'].map((name) => {
+      const action = screen.queryByRole('button', { name }) ?? screen.getByRole('link', { name });
+      return present(action.parentElement, `the place of ${name}`);
+    });
+    expect(new Set(places).size).toBe(places.length);
+    expect(new Set(places.map((place) => place.parentElement)).size).toBe(1);
+  });
+
+  it('says that saving does not run the SQL, and claims no check of it', async () => {
+    open(DETAIL);
+    await says('Saved as entered. It is not run when saved.');
+    expect(pageText()).not.toMatch(/does not check/);
   });
 });
 
