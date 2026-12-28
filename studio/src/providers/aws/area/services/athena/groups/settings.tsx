@@ -210,13 +210,13 @@ export function WorkGroupSettings({ group }: { group: WorkGroupDetail }) {
     );
   }
   return (
-    <>
+    <SpaceBetween size="l">
       <QueryResults configuration={configuration} />
       <QueryControls configuration={configuration} />
       <EngineAndAccess configuration={configuration} />
       <EngineConfiguration configuration={configuration} />
       <Monitoring configuration={configuration} />
       <Identity group={group} configuration={configuration} />
-    </>
+    </SpaceBetween>
   );
 }

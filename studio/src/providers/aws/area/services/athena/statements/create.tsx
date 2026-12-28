@@ -2,6 +2,7 @@ import ContentLayout from '@cloudscape-design/components/content-layout';
 import FormField from '@cloudscape-design/components/form-field';
 import Header from '@cloudscape-design/components/header';
 import Input from '@cloudscape-design/components/input';
+import SpaceBetween from '@cloudscape-design/components/space-between';
 import { useState } from 'react';
 
 import { ChoiceSelect } from '../../../components/choice-select';
@@ -79,7 +80,7 @@ function CreateForm() {
       cancelTo={listPath(PREPARED_STATEMENTS_PATH, scope.requested)}
     >
       {(checked) => (
-        <>
+        <SpaceBetween size="l">
           <FormField
             label="Work group"
             description="The statement is found and run only in this work group."
@@ -134,7 +135,7 @@ function CreateForm() {
             disabled={write.pending}
             rows={3}
           />
-        </>
+        </SpaceBetween>
       )}
     </StatementForm>
   );

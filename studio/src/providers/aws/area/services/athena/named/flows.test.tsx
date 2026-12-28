@@ -365,6 +365,21 @@ describe('names with white space', () => {
     await waitFor(() => expect(report).toHaveBeenLastCalledWith('Edit named query daily  sales'));
   });
 
+  it('names the query in the heading of its edit page once it is read', async () => {
+    const answers = athena.hold(GET);
+    open(editPath(NAMED_QUERIES_PATH, 'q-3', 'a'));
+    await says('Loading named query…');
+    await screen.findByRole('heading', { level: 1, name: 'Edit named query' });
+    await answers(0, Response.json({ NamedQuery: query('q-3', { Name: 'daily  sales' }) }));
+    await screen.findByRole('heading', { level: 1, name: 'Edit named query daily\\u0020\\u0020sales' });
+  });
+
+  it('goes by the ID in the heading of the edit page when no name was returned', async () => {
+    holds({ NamedQueryId: 'q-1', Database: 'sales', WorkGroup: 'a', QueryString: SQL });
+    open(EDIT_ONE);
+    await screen.findByRole('heading', { level: 1, name: 'Edit named query q-1' });
+  });
+
   it('keeps the exact name in an edit of the SQL', async () => {
     athena.handlers[UPDATE] = () => Response.json({});
     open(editPath(NAMED_QUERIES_PATH, 'q-3', 'a'));
@@ -479,6 +494,18 @@ describe('the detail of a named query', () => {
     open(ONE);
     await says(/The response did not identify the requested named query\./);
     expect(pageText()).not.toContain('name of q-2');
+  });
+
+  it.each([
+    ['detail', ONE],
+    ['edit', EDIT_ONE],
+  ])('leads from a failed read on the %s page back to the list of its group', async (_page, path) => {
+    holds();
+    const view = open(path);
+    await says(/NamedQuery: q-1 does not exist/);
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    await follow('Named queries');
+    expect(view.address()).toBe(LIST_A);
   });
 
   it.each([`${NAMED_QUERIES_PATH}/item/q-1?workGroup=a`, `${NAMED_QUERIES_PATH}/item/v/edit?workGroup=a`])(
@@ -858,6 +885,7 @@ describe('editing a named query', () => {
     const fixed = present(createWrapper().findKeyValuePairs(), 'the fixed values').getElement().textContent;
     expect(fixed).toMatch(/Query ID.*q-1.*Work group.*a.*Database.*sales/);
     expect(createWrapper().findAllSelects()).toEqual([]);
+    expect(pageText()).toContain('Saved as entered. It is not run when saved.');
     expect(isOff('Save changes')).toBe(true);
     await enter('SQL', 'x');
     expect(isOff('Save changes')).toBe(false);
