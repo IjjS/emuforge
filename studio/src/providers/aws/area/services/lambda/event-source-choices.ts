@@ -1,11 +1,12 @@
 import { DescribeTableCommand, DynamoDBClient, ListTablesCommand } from '@aws-sdk/client-dynamodb';
-import { KinesisClient, ListStreamsCommand } from '@aws-sdk/client-kinesis';
 
 import { createAwsClient } from '../../../../../lib/aws/client-factory';
 import { RequestError, sendRequest, UNREADABLE_ANSWER } from '../../../../../lib/aws/request';
 import { queueChoices } from '../../components/queue-topic-choices';
 import type { ChoiceOption, ChoiceSource } from '../../components/use-paged-choices';
 import type { EventSourceMapping } from './event-source-api';
+
+export { kinesisStreamChoices } from '../../components/kinesis-stream-choices';
 
 export function tableStreamChoices(endpoint: string | undefined): ChoiceSource<ChoiceOption> {
   return {
@@ -49,33 +50,6 @@ export function tableStreamChoices(endpoint: string | undefined): ChoiceSource<C
         next = page.LastEvaluatedTableName;
       } while (items.length === 0 && next);
       return next ? { items, next } : { items };
-    },
-    optionOf: (option) => option,
-  };
-}
-
-export function kinesisStreamChoices(endpoint: string | undefined): ChoiceSource<ChoiceOption> {
-  return {
-    key: ['lambda', 'kinesis-stream-choices'],
-    endpoint,
-    operation: 'ListStreams',
-    readAgainOnOpen: true,
-    filtering: 'local',
-    async read(at, _text, token, signal) {
-      const client = createAwsClient(KinesisClient, { endpoint: at });
-      const page = await sendRequest(
-        'ListStreams',
-        (abortSignal) => client.send(new ListStreamsCommand({ NextToken: token }), { abortSignal }),
-        signal,
-      );
-      const items = (page.StreamSummaries ?? []).flatMap(
-        ({ StreamARN, StreamName, StreamStatus, StreamModeDetails }) => {
-          if (!StreamARN || !StreamName) return [];
-          const description = [StreamStatus, StreamModeDetails?.StreamMode].filter(Boolean).join(' · ');
-          return [{ value: StreamARN, label: StreamName, ...(description ? { description } : {}) }];
-        },
-      );
-      return page.NextToken ? { items, next: page.NextToken } : { items };
     },
     optionOf: (option) => option,
   };
