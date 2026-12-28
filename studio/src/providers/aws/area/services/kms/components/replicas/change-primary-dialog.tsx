@@ -32,6 +32,12 @@ function stateText({ state, failure }: ReplicaState): string {
 
 const isEligible = ({ state }: ReplicaState) => canBecomePrimary(state);
 
+/** Why a replica cannot be chosen. One whose read failed can be Enabled for all that is known. */
+const disabledReason = ({ failure }: ReplicaState) =>
+  failure === undefined
+    ? 'Only an Enabled replica can be the primary.'
+    : 'Its state could not be read. Open the list again to retry.';
+
 /** The replicas of the key, each read in its Region as the choices open, and the confirmation of one. */
 export function ChangePrimaryDialog({
   connection,
@@ -81,14 +87,19 @@ export function ChangePrimaryDialog({
       value: replica.region,
       label: replica.region,
       description: `${stateText(replica)} · ${replica.arn}`,
-      ...(isEligible(replica) ? {} : { disabled: true, disabledReason: 'Only an Enabled replica can be the primary.' }),
+      ...(isEligible(replica) ? {} : { disabled: true, disabledReason: disabledReason(replica) }),
     }),
   };
 
   const related = chosen === undefined || relatedKeys(metadata).some(({ arn }) => arn === chosen.arn);
   const value = latest?.find(({ arn }) => arn === chosen?.arn) ?? chosen;
   // The other replicas can have answered when the chosen one did not, which says nothing of its state.
-  const failure = choices.failure ?? value?.failure;
+  const unread = choices.failure ?? value?.failure;
+  // The list has its own words for a first read, so without a choice only a read that failed is told of here.
+  const held =
+    value === undefined && !choices.recovering
+      ? undefined
+      : { ...choices, failure: choices.reading ? undefined : unread, things: 'replicas' };
   const lost = value !== undefined && !(related && (isEligible(value) || value.failure !== undefined));
   const destination = value === undefined || lost ? undefined : value.region;
   const unavailable =
@@ -101,12 +112,13 @@ export function ChangePrimaryDialog({
       changes={changes}
       connection={connection}
       source={source}
-      held={value === undefined ? undefined : { ...choices, failure, things: 'replicas' }}
+      held={held}
+      invalid={lost}
       blockedReason={
         blockedReason ??
         (unavailable
           ? `Not implemented by the emulator (${REPLICA_OPERATIONS.promote}) for this Region.`
-          : destination === undefined
+          : value === undefined
             ? 'Choose an Enabled replica.'
             : undefined)
       }
@@ -133,7 +145,7 @@ export function ChangePrimaryDialog({
             onChange={setChosen}
           />
         </FormField>
-        {value !== undefined && destination !== undefined && failure === undefined && (
+        {value !== undefined && destination !== undefined && unread === undefined && (
           <>
             {/* The closed field has no room for an ARN. */}
             <KeyValuePairs

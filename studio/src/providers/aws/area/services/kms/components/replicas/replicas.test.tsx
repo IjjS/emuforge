@@ -293,6 +293,29 @@ function customPolicy(document: string, bypass = false) {
   }
 }
 
+/** The live region of the dialog, found before what it is to say, so that it is known to be mounted by then. */
+const liveRegion = () => within(dialog().getElement()).getByRole('status');
+const retries = () => within(liveRegion()).queryAllByRole('button', { name: 'Retry' });
+
+/** Presses Retry with the keyboard's focus on it. */
+function pressRetry() {
+  const button = within(liveRegion()).getByRole('button', { name: 'Retry' });
+  button.focus();
+  expect(button).toHaveFocus();
+  fireEvent.click(button);
+  return button;
+}
+
+/** The focus is on an element of the dialog, which hears Escape. */
+function expectFocusInDialog() {
+  expect(dialog().findContent().getElement()).toContainElement(document.activeElement as HTMLElement);
+}
+
+async function escape() {
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', keyCode: 27 });
+  await waitFor(() => expect(PAGE.findModal()).toBeNull());
+}
+
 async function submit(name: string) {
   await waitFor(() => expect(isUsable(submitButton(name))).toBe(true));
   fireEvent.click(submitButton(name));
@@ -719,6 +742,123 @@ describe('changing the primary Region', () => {
     await waitFor(() => expect(calls('UpdatePrimaryRegion')).toHaveLength(1));
   });
 
+  it('tells of replicas that could not be read, with Retry, before any was chosen', async () => {
+    let given: (() => unknown) | undefined;
+    open(world([CAPE]), ({ operation, region }) =>
+      operation === 'DescribeKey' && region === CAPE ? given?.() : undefined,
+    );
+    await openPanel();
+    await openDialog(CHANGE);
+    await waitFor(() => expect(liveRegion()).toHaveTextContent('Choose an Enabled replica.'));
+    const first = deferred();
+    given = () => first.promise;
+    act(() => choices().openDropdown());
+    await waitFor(() => expect(dialogText()).toContain('Loading replicas'));
+    // The list alone tells of its first read.
+    expect(liveRegion()).toHaveTextContent('Choose an Enabled replica.');
+    await first.resolve(refusal('KMSInternalException', 'Later.'));
+    closeChoices();
+    await waitFor(() => expect(liveRegion()).toHaveTextContent('KMSInternalException: Later.'));
+    expect(retries()).toHaveLength(1);
+    expect(dialogText()).not.toContain('Choose an Enabled replica.');
+    expect(isUsable(submitButton(CHANGE))).toBe(false);
+
+    const again = deferred();
+    given = () => again.promise;
+    pressRetry();
+    await waitFor(() => expect(liveRegion()).toHaveTextContent('Reading the replicas again…'));
+    expect(retries()).toHaveLength(0);
+    await again.resolve(describeIn(world([CAPE]), CAPE));
+    await waitFor(() => expect(liveRegion()).toHaveTextContent('Choose an Enabled replica.'));
+    expect(retries()).toHaveLength(0);
+    expectFocusInDialog();
+  });
+
+  it('tells a replica that could not be read from one that is not Enabled', async () => {
+    let failing = true;
+    open(world([CAPE, HOME, 'eu-west-1'], { [HOME]: { KeyState: 'Disabled' } }), ({ operation, region }) =>
+      failing && operation === 'DescribeKey' && region === CAPE ? refusal('KMSInternalException', 'Later.') : undefined,
+    );
+    await openPanel();
+    await openDialog(CHANGE);
+    const reasons = async () => {
+      const options = await readOptions();
+      return options.map(([region, , usable], index) => {
+        // One tooltip serves the list, so only a disabled option is asked for its reason.
+        if (usable) return [region, 'usable'];
+        const option = choices()
+          .findDropdown()
+          .findOption(index + 1);
+        act(() => option?.fireEvent(new MouseEvent('mousemove', { bubbles: true })));
+        return [region, option?.findDisabledReason()?.getElement().textContent];
+      });
+    };
+    expect(await reasons()).toEqual([
+      [CAPE, 'Its state could not be read. Open the list again to retry.'],
+      [HOME, 'Only an Enabled replica can be the primary.'],
+      ['eu-west-1', 'usable'],
+    ]);
+    act(() => choices().selectOptionByValue(CAPE));
+    expect(dialogText()).not.toContain(`Make ${CAPE} the primary`);
+    closeChoices();
+    await waitFor(() => expect(choices().findDropdown().findOptions()).toHaveLength(0));
+
+    failing = false;
+    expect(await reasons()).toEqual([
+      [CAPE, 'usable'],
+      [HOME, 'Only an Enabled replica can be the primary.'],
+      ['eu-west-1', 'usable'],
+    ]);
+  });
+
+  it('says that the read of a chosen replica failed, and that it goes on again', async () => {
+    let given: (() => unknown) | undefined;
+    open(world([CAPE, HOME]), ({ operation, region }) =>
+      operation === 'DescribeKey' && region === CAPE ? given?.() : undefined,
+    );
+    await openPanel();
+    await openDialog(CHANGE);
+    await choose(CAPE);
+    const live = liveRegion();
+    given = () => refusal('KMSInternalException', 'Later.');
+    await readOptions();
+    closeChoices();
+    await waitFor(() => expect(live).toHaveTextContent('KMSInternalException: Later.'));
+    const again = deferred();
+    given = () => again.promise;
+    pressRetry();
+    await waitFor(() => expect(live).toHaveTextContent('Reading the replicas again…'));
+    // What failed before is not told of beside the read that replaces it, and nothing is confirmed on it.
+    expect(live).not.toHaveTextContent('Later.');
+    expect(dialogText()).not.toContain(`Make ${CAPE} the primary`);
+    expectFocusInDialog();
+    await again.resolve(describeIn(world([CAPE, HOME]), CAPE));
+    await waitFor(() => expect(isUsable(submitButton(CHANGE))).toBe(true));
+    expect(liveRegion()).toBe(live);
+    expectFocusInDialog();
+  });
+
+  it('asks once for another replica when the chosen one is lost', async () => {
+    const held = world([CAPE, HOME]);
+    const { calls } = open(held);
+    await openPanel();
+    await openDialog(CHANGE);
+    await choose(CAPE);
+    held.extra = { [CAPE]: { KeyState: 'Disabled' } };
+    await readOptions();
+    closeChoices();
+    await waitFor(() =>
+      expect(dialogText()).toContain(`The replica in ${CAPE} is no longer Enabled. Choose another Region.`),
+    );
+    await waitFor(() => expect(liveRegion()).toHaveTextContent(/^$/));
+    expect(dialogText()).not.toContain('Choose an Enabled replica.');
+    expect(isUsable(submitButton(CHANGE))).toBe(false);
+    fireEvent.click(submitButton(CHANGE));
+    expect(calls('UpdatePrimaryRegion')).toHaveLength(0);
+    await choose(HOME);
+    await waitFor(() => expect(isUsable(submitButton(CHANGE))).toBe(true));
+  });
+
   it('withdraws a chosen replica that is no longer Enabled', async () => {
     const held = world([CAPE, HOME]);
     const { calls } = open(held);
@@ -844,6 +984,99 @@ describe.each(ACTIONS)('$operation', (action) => {
     fireEvent.click(submitButton('Retry'));
     await waitFor(() => expect(isUsable(submitButton(name))).toBe(true));
     await expectSent();
+  });
+
+  it.each([
+    { ends: 'fails again', succeeds: false },
+    { ends: 'succeeds', succeeds: true },
+  ])('says each read of the choices and keeps the focus when the read of Retry $ends', async ({ succeeds }) => {
+    const { held, next, reopen } = await chosen();
+    const live = liveRegion();
+    await reopen(() => refusal('KMSInternalException', 'Later.'));
+    await waitFor(() => expect(live).toHaveTextContent('KMSInternalException: Later.'));
+
+    const again = deferred();
+    next.answer = () => again.promise;
+    const pressed = pressRetry();
+    await waitFor(() => expect(pressed).not.toBeInTheDocument());
+    expect(document.activeElement).toHaveTextContent(/^Reading the (Regions|replicas) again…$/);
+    expectFocusInDialog();
+
+    await again.resolve(succeeds ? describeIn(held, WEST) : refusal('KMSInternalException', 'Still not.'));
+    if (succeeds) {
+      await waitFor(() => expect(isUsable(submitButton(name))).toBe(true));
+    } else {
+      await waitFor(() => expect(live).toHaveTextContent('KMSInternalException: Still not.'));
+      // The next Tab is the next Retry.
+      const [button] = retries();
+      const place = document.activeElement?.compareDocumentPosition(button as HTMLElement) ?? 0;
+      expect(place & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    }
+    expect(liveRegion()).toBe(live);
+    expectFocusInDialog();
+    await escape();
+  });
+
+  it.each([
+    { ends: 'fails again', succeeds: false },
+    { ends: 'succeeds', succeeds: true },
+  ])('says that the key could not be read and keeps the focus when the read of Retry $ends', async ({ succeeds }) => {
+    const held: World = action.before();
+    let given: (() => unknown) | undefined;
+    open(held, (sent) => (sent.operation === 'DescribeKey' && sent.region === WEST ? given?.() : undefined));
+    await openPanel();
+    const opening = deferred();
+    given = () => opening.promise;
+    await openDialog(name);
+    const live = liveRegion();
+    expect(live).toHaveTextContent('Reading the key again…');
+    await opening.resolve(refusal('KMSInternalException', 'Later.'));
+    await waitFor(() => expect(live).toHaveTextContent('KMSInternalException: Later.'));
+
+    const again = deferred();
+    given = () => again.promise;
+    const pressed = pressRetry();
+    await waitFor(() => expect(pressed).not.toBeInTheDocument());
+    expect(document.activeElement).toHaveTextContent(/^Reading the key again…$/);
+    await again.resolve(succeeds ? describeIn(held, WEST) : refusal('KMSInternalException', 'Still not.'));
+    await waitFor(() => expect(live).not.toHaveTextContent('Reading the key again…'));
+    if (!succeeds) expect(live).toHaveTextContent('KMSInternalException: Still not.');
+    expect(retries()).toHaveLength(succeeds ? 0 : 1);
+    expect(liveRegion()).toBe(live);
+    expectFocusInDialog();
+    await escape();
+  });
+
+  it('asks once for the key and the choices that both failed, and reads both again', async () => {
+    const held: World = action.before();
+    let failing = false;
+    const { calls } = open(held, (sent) =>
+      failing && sent.operation === 'DescribeKey' && sent.region === WEST
+        ? refusal('KMSInternalException', 'Later.')
+        : undefined,
+    );
+    await openPanel();
+    // The dialog's own read of the key fails, then its choices give one, then their next read fails too.
+    await waitFor(() => expect(isUsable(pageButton(name))).toBe(true));
+    failing = true;
+    await openDialog(name);
+    await waitFor(() => expect(retries()).toHaveLength(1));
+    failing = false;
+    await choose(CAPE);
+    failing = true;
+    const before = calls('DescribeKey', WEST).length;
+    act(() => choices().openDropdown());
+    await waitFor(() => expect(calls('DescribeKey', WEST).length).toBeGreaterThan(before));
+    await waitFor(() => expect(dialogText()).toMatch(/The (Regions|replicas) could not be loaded/));
+    closeChoices();
+    expect(retries()).toHaveLength(1);
+    expect(isUsable(submitButton(name))).toBe(false);
+
+    failing = false;
+    pressRetry();
+    await waitFor(() => expect(isUsable(submitButton(name))).toBe(true));
+    expect(retries()).toHaveLength(0);
+    expectFocusInDialog();
   });
 
   it('takes no permission from an earlier read of the choices that answers after a failed one', async () => {
