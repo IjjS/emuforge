@@ -7,13 +7,13 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useState } from 'react';
 
+import type { RequestFailure } from '../../../../../../lib/aws/request';
 import { creationDateText } from '../../../components/format-date';
 import { nameIdentity } from '../../../components/name-identity';
 import { NameText } from '../../../components/name-text';
 import { useLoadedPageTitle, useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import type { ScreenPageProps } from '../../../screens';
-import { WORK_GROUPS_TITLE } from '../entries';
 import {
   editPath,
   identityFrom,
@@ -30,7 +30,7 @@ import { useAthenaPage } from '../shared/visit';
 import { isPrimaryWorkGroup, type WorkGroupDetail } from '../shared/work-groups';
 import { DeleteDialog } from './delete-dialog';
 import { copyPair, textPair, type Pair } from './pairs';
-import { useDeleteWorkGroup, useTagListing, useWorkGroupArn } from './queries';
+import { useDeleteWorkGroup, useIsWorkGroupAbsent, useTagListing, useWorkGroupArn } from './queries';
 import { clearRefusal, unavailableReason } from './refusals';
 import { Section, WorkGroupSettings } from './settings';
 import { StateText } from './state-text';
@@ -87,6 +87,35 @@ function SqlLinks({ name }: { name: string }) {
   );
 }
 
+/** The way back to the list, from an address whose group is not shown. */
+function WorkGroupsLink() {
+  const follow = useFollow();
+  return (
+    <Link href={listPath(WORK_GROUPS_PATH)} onFollow={follow}>
+      Go to work groups
+    </Link>
+  );
+}
+
+interface GroupReadFailureProps {
+  failure: RequestFailure;
+  isAbsent: boolean;
+  onRetry: () => void;
+}
+
+/** Why the group could not be read, as returned, also once it is known to be gone. */
+function GroupReadFailure({ failure, isAbsent, onRetry }: GroupReadFailureProps) {
+  return (
+    <Box textAlign="center">
+      <SpaceBetween size="s">
+        {isAbsent && <Box variant="strong">Work group not found.</Box>}
+        <AthenaReadFailure failure={failure} things="work group" onRetry={onRetry} />
+        <WorkGroupsLink />
+      </SpaceBetween>
+    </Box>
+  );
+}
+
 function WorkGroupView({ name }: { name: string }) {
   const follow = useFollow();
   const read = useWorkGroup(name);
@@ -95,7 +124,10 @@ function WorkGroupView({ name }: { name: string }) {
   // Held above what the reads show, so a deletion and its refusal outlast a read of the group that fails.
   const deletion = useDeleteWorkGroup();
   const [deleting, setDeleting] = useState(false);
+  const [isDeleted, setIsDeleted] = useState(false);
   const { value: group, failure } = read;
+  // A group deleted here is read once more while the page is left. Nothing has to be found out about it.
+  const isAbsent = useIsWorkGroupAbsent(name, isDeleted ? undefined : failure);
   useLoadedPageTitle(group && nameIdentity(group.Name));
 
   const unread = group === undefined ? 'The work group is not loaded.' : undefined;
@@ -116,25 +148,29 @@ function WorkGroupView({ name }: { name: string }) {
         actions={
           <SpaceBetween direction="horizontal" size="xs">
             <Button iconName="refresh" ariaLabel="Refresh" onClick={handleRefresh} />
-            <Button
-              disabled={deleteReason !== undefined}
-              disabledReason={deleteReason}
-              onClick={() => {
-                clearRefusal(deletion);
-                setDeleting(true);
-              }}
-            >
-              Delete
-            </Button>
-            <Button
-              variant="primary"
-              href={editPath(WORK_GROUPS_PATH, name)}
-              onFollow={follow}
-              disabled={unread !== undefined}
-              disabledReason={unread}
-            >
-              Edit
-            </Button>
+            {!isAbsent && (
+              <Button
+                disabled={deleteReason !== undefined}
+                disabledReason={deleteReason}
+                onClick={() => {
+                  clearRefusal(deletion);
+                  setDeleting(true);
+                }}
+              >
+                Delete
+              </Button>
+            )}
+            {!isAbsent && (
+              <Button
+                variant="primary"
+                href={editPath(WORK_GROUPS_PATH, name)}
+                onFollow={follow}
+                disabled={unread !== undefined}
+                disabledReason={unread}
+              >
+                Edit
+              </Button>
+            )}
           </SpaceBetween>
         }
       >
@@ -147,31 +183,35 @@ function WorkGroupView({ name }: { name: string }) {
               <StatusIndicator type="loading">Loading work group…</StatusIndicator>
             </Box>
           ) : (
-            <AthenaReadFailure failure={failure} things="work group" onRetry={read.refresh} />
+            <GroupReadFailure failure={failure} isAbsent={isAbsent} onRetry={read.refresh} />
           )}
         </Container>
       ) : (
         <Details group={group} arn={arn} />
       )}
-      <SqlLinks name={name} />
+      {!isAbsent && <SqlLinks name={name} />}
       {group !== undefined && <WorkGroupSettings group={group} />}
       <WorkGroupTags name={name} arn={arn} listing={tags} />
-      {deleting && <DeleteDialog name={name} write={deletion} onDismiss={() => setDeleting(false)} />}
+      {deleting && (
+        <DeleteDialog
+          name={name}
+          write={deletion}
+          onDeleted={() => setIsDeleted(true)}
+          onDismiss={() => setDeleting(false)}
+        />
+      )}
     </SpaceBetween>
   );
 }
 
 function UnnamedWorkGroup() {
-  const follow = useFollow();
   return (
     <SpaceBetween size="l">
       <Header variant="h1">Work group</Header>
       <Container>
         <SpaceBetween size="s">
           <Box>This address names no work group.</Box>
-          <Link href={listPath(WORK_GROUPS_PATH)} onFollow={follow}>
-            {WORK_GROUPS_TITLE}
-          </Link>
+          <WorkGroupsLink />
         </SpaceBetween>
       </Container>
     </SpaceBetween>

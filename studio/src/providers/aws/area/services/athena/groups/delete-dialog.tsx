@@ -10,27 +10,37 @@ import { listPath, WORK_GROUPS_PATH } from '../paths';
 import { useAthenaPage } from '../shared/visit';
 import type { useDeleteWorkGroup } from './queries';
 import { unavailableReason } from './refusals';
+import { isWorkGroupNotEmpty } from './requests';
 import { WriteRefusal } from './write-refusal';
 
 const ORDINARY = 'ordinary';
 const RECURSIVE = 'recursive';
+const RECURSIVE_LABEL = 'Recursive deletion';
+
+const NOT_EMPTY_HINT = `This work group holds query history or named queries. To delete it anyway, choose “${RECURSIVE_LABEL}” below, then delete again.`;
 
 interface DeleteDialogProps {
   name: string;
   write: ReturnType<typeof useDeleteWorkGroup>;
+  /** The group is deleted, and the page is about to be left. */
+  onDeleted: () => void;
   onDismiss: () => void;
 }
 
 /** Deletes the group. Only the developer's own choice makes the deletion recursive, also after a refusal. */
-export function DeleteDialog({ name, write, onDismiss }: DeleteDialogProps) {
+export function DeleteDialog({ name, write, onDeleted, onDismiss }: DeleteDialogProps) {
   const { visit } = useAthenaPage();
   const [mode, setMode] = useState(ORDINARY);
+  const [sent, setSent] = useState<string>();
   const { pending, failure } = write;
-  const refusal = failure && <WriteRefusal failure={failure} what="Delete work group" />;
+  const hint = failure && sent === ORDINARY && isWorkGroupNotEmpty(failure) ? NOT_EMPTY_HINT : undefined;
+  const refusal = failure && <WriteRefusal failure={failure} what="Delete work group" hint={hint} />;
   const isUnavailable = unavailableReason(failure) !== undefined;
 
   function handleConfirm() {
-    write.submit({ name, recursive: mode === RECURSIVE }, () =>
+    setSent(mode);
+    write.submit({ name, recursive: mode === RECURSIVE }, () => {
+      onDeleted();
       visit.leave(listPath(WORK_GROUPS_PATH), [
         {
           type: 'success',
@@ -40,8 +50,8 @@ export function DeleteDialog({ name, write, onDismiss }: DeleteDialogProps) {
             </>
           ),
         },
-      ]),
-    );
+      ]);
+    });
   }
 
   return (
@@ -83,7 +93,7 @@ export function DeleteDialog({ name, write, onDismiss }: DeleteDialogProps) {
                 },
                 {
                   value: RECURSIVE,
-                  label: 'Recursive deletion',
+                  label: RECURSIVE_LABEL,
                   description: 'Allow deletion with query history or named queries present.',
                 },
               ]}
