@@ -38,6 +38,8 @@ const DETAIL = distributionPath(ID);
 const ETAG = '"config/1+"';
 const POLICY = 'held-cache-policy';
 const CUSTOM_POLICY = 'own-cache-policy';
+const MANAGED_DESCRIPTION = 'Held · managed · Listed by the emulator';
+const CUSTOM_DESCRIPTION = 'Own · custom · Listed by the emulator';
 const REQUEST_POLICY = 'held-origin-request-policy';
 const HEADERS_POLICY = 'held-response-headers-policy';
 const DEPLOYMENT = 'held-deployment-policy';
@@ -154,8 +156,9 @@ beforeEach(() => {
     }
     if (command instanceof ListCachePoliciesCommand) {
       const { Type } = command.input;
-      const Id = Type === 'custom' ? CUSTOM_POLICY : POLICY;
-      return { CachePolicyList: { Items: [{ Type, CachePolicy: { Id } }] } };
+      const [Id, Name] = Type === 'custom' ? [CUSTOM_POLICY, 'Own'] : [POLICY, 'Held'];
+      const CachePolicyConfig = { Name, Comment: 'Listed by the emulator' };
+      return { CachePolicyList: { Items: [{ Type, CachePolicy: { Id, CachePolicyConfig } }] } };
     }
     if (command instanceof ListOriginRequestPoliciesCommand) {
       return { OriginRequestPolicyList: { Items: [{ Type: 'managed', OriginRequestPolicy: { Id: REQUEST_POLICY } }] } };
@@ -1181,36 +1184,122 @@ it('reorders origins and path behaviors and clears selected optional branches wi
   });
 });
 
-it('keeps a stale draft without retry and reloads explicitly before the next versioned write', async () => {
-  write.mockRejectedValueOnce(refusal(412, 'PreconditionFailed', 'The ETag is stale'));
-  await openEdit();
-  enter('Comment', CHANGED);
-  press('Save changes');
-  expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
-  expect(screen.queryByText(EDIT_GUIDANCE)).not.toBeInTheDocument();
-  expect(input('Comment')).toHaveValue(CHANGED);
-  expect(button('Save changes')).toBeDisabled();
-  expect(readConfig).toHaveBeenCalledTimes(1);
-  expect(readParent).toHaveBeenCalledTimes(1);
-  expect(write).toHaveBeenCalledTimes(1);
+describe('a stale version', () => {
+  const external: DistributionConfig = {
+    ...snapshot,
+    DefaultRootObject: 'external.html',
+    Comment: 'Changed outside Studio',
+    DefaultCacheBehavior: { ...editBehavior, CachePolicyId: CUSTOM_POLICY },
+  };
+  const entries = [
+    ['the flash action', 'Reload'],
+    ['the footer', 'Reload distribution'],
+  ] as const;
 
-  const external = { ...snapshot, DefaultRootObject: 'external.html', Comment: 'Changed outside Studio' };
-  readConfig.mockResolvedValueOnce(configResponse(external, 'new-version'));
-  press('Reload distribution');
-  expect(await screen.findByDisplayValue('Changed outside Studio')).toBeInTheDocument();
-  expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
-  expect(readConfig).toHaveBeenCalledTimes(2);
-  expect(readParent).toHaveBeenCalledTimes(2);
-  expect(screen.getByText(EDIT_GUIDANCE)).toBeVisible();
-  expect(button('Save changes')).toBeDisabled();
-  expect(screen.getByText(NO_CHANGES)).toBeVisible();
-  expect(button('Save changes')).toHaveAccessibleDescription(NO_CHANGES);
-  enter('Comment', CHANGED);
-  press('Save changes');
-  expect(writeInput(UpdateDistributionCommand, 1)).toStrictEqual({
-    Id: ID,
-    IfMatch: 'new-version',
-    DistributionConfig: { ...external, Comment: CHANGED },
+  function policyText() {
+    return select('Cache policy').findTrigger().getElement();
+  }
+
+  async function saveStale() {
+    write.mockRejectedValueOnce(refusal(412, 'PreconditionFailed', 'The ETag is stale'));
+    const view = await openEdit();
+    await waitFor(() => expect(policyText()).toHaveTextContent(MANAGED_DESCRIPTION));
+    enter('Comment', CHANGED);
+    press('Save changes');
+    expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
+    expect(flash()).toContainElement(button('Reload'));
+    expectStaleDraft();
+    return view;
+  }
+
+  function expectStaleDraft() {
+    expect(flash()).toHaveTextContent(CONFLICT);
+    expect(screen.queryByText(EDIT_GUIDANCE)).not.toBeInTheDocument();
+    expect(input('Comment')).toHaveValue(CHANGED);
+    expect(button('Save changes')).toBeDisabled();
+    expect(readConfig).toHaveBeenCalledTimes(1);
+    expect(readParent).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
+  }
+
+  async function answerDiscard(answer: string) {
+    const dialog = await screen.findByRole('dialog', { name: 'Discard what you entered?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: answer }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  }
+
+  it('reloads once without asking after the draft returns to its starting values', async () => {
+    await saveStale();
+    enter('Comment', INITIAL_COMMENT);
+    readConfig.mockResolvedValueOnce(configResponse(external, 'new-version'));
+    press('Reload distribution');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(await screen.findByDisplayValue('Changed outside Studio')).toBeInTheDocument();
+    await waitFor(() => expect(policyText()).toHaveTextContent(CUSTOM_DESCRIPTION));
+    expect(policyText()).toHaveTextContent(CUSTOM_POLICY);
+    expect(readConfig).toHaveBeenCalledTimes(2);
+    expect(readParent).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(entries)('asks before reloading a changed draft from %s and keeps it on cancel', async (_entry, action) => {
+    await saveStale();
+    press(action);
+    await screen.findByRole('dialog', { name: 'Discard what you entered?' });
+    expectStaleDraft();
+    await answerDiscard('Keep editing');
+    expectStaleDraft();
+  });
+
+  it.each(entries)('reloads once from %s on discard and saves with the fresh version', async (_entry, action) => {
+    await saveStale();
+    readConfig.mockResolvedValueOnce(configResponse(external, 'new-version'));
+    press(action);
+    await answerDiscard('Discard');
+    expect(await screen.findByDisplayValue('Changed outside Studio')).toBeInTheDocument();
+    expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
+    expect(readConfig).toHaveBeenCalledTimes(2);
+    expect(readParent).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(EDIT_GUIDANCE)).toBeVisible();
+    expect(button('Save changes')).toBeDisabled();
+    expect(screen.getByText(NO_CHANGES)).toBeVisible();
+    expect(button('Save changes')).toHaveAccessibleDescription(NO_CHANGES);
+    enter('Comment', CHANGED);
+    press('Save changes');
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(writeInput(UpdateDistributionCommand, 1)).toStrictEqual({
+      Id: ID,
+      IfMatch: 'new-version',
+      DistributionConfig: { ...external, Comment: CHANGED },
+    });
+  });
+
+  it('shows the read failure when a confirmed reload fails', async () => {
+    await saveStale();
+    readConfig.mockRejectedValueOnce(refusal(400, 'InvalidArgument', 'Could not inspect this resource'));
+    press('Reload distribution');
+    await answerDiscard('Discard');
+    const failure = await screen.findByRole('alert');
+    expect(failure).toHaveTextContent('Could not load distribution configuration.');
+    expect(failure).toHaveTextContent('Could not inspect this resource');
+    expect(within(failure).getByRole('button', { name: 'Retry' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+    expect(readConfig).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves without reloading when Cancel discards a stale draft', async () => {
+    const { router } = await saveStale();
+    press('Cancel');
+    await answerDiscard('Keep editing');
+    expectStaleDraft();
+    press('Cancel');
+    await answerDiscard('Discard');
+    await heading(ID);
+    expect(router.state.location.pathname).toBe(DETAIL);
+    expect(readConfig).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
   });
 });
 

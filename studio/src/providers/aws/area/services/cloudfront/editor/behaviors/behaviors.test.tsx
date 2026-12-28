@@ -128,7 +128,7 @@ const FIXTURES: Record<string, ChoiceOption[]> = {
 
 type Context = 'default' | 'path';
 interface Fixture {
-  context?: Context;
+  context?: Context | 'both';
   starting?: DefaultCacheBehavior;
   paths?: CacheBehaviors | undefined;
   pathValidation?: { editing: boolean };
@@ -156,7 +156,7 @@ function mount({ context = 'default', starting, paths, pathValidation, choices =
           if (context === 'path' && !hasPathBehaviorErrors(pathErrors)) saved(pathBehaviorsOutput(ordered));
         }}
       >
-        {context === 'default' ? (
+        {context !== 'path' && (
           <DefaultBehaviorEditor
             draft={main}
             targets={current}
@@ -164,7 +164,8 @@ function mount({ context = 'default', starting, paths, pathValidation, choices =
             errors={submitted ? mainErrors : undefined}
             onChange={setMain}
           />
-        ) : (
+        )}
+        {context !== 'default' && (
           <PathBehaviorsEditor
             draft={ordered}
             targets={current}
@@ -843,6 +844,148 @@ describe.each(['default', 'path'] as const)('%s behavior', (context) => {
   });
 });
 
+describe('stored cache policy', () => {
+  const STORED = 'stored-id';
+
+  function deferred() {
+    let resolve!: (page: { items: ChoiceOption[]; next?: string }) => void;
+    const promise = new Promise((settle) => {
+      resolve = settle;
+    });
+    return { promise, resolve };
+  }
+
+  function policy(value: string, description: string): ChoiceOption {
+    return { value, label: value, description };
+  }
+
+  function trigger(index = 0) {
+    return select('Cache policy', index).findTrigger().getElement();
+  }
+
+  function policyReads() {
+    return readChoices.mock.calls.filter(([operation]) => operation === 'ListCachePolicies').map(([, token]) => token);
+  }
+
+  it('describes managed and later custom choices before opening and reads each opening afresh', async () => {
+    let version = 'loaded';
+    readChoices.mockImplementation(async (_operation, token: string | undefined) =>
+      token === undefined
+        ? { items: [policy('cache-id', `Cached · managed · ${version}`)], next: 'custom:' }
+        : { items: [policy('custom-id', `Own · custom · ${version}`)] },
+    );
+    mount({
+      context: 'both',
+      starting: CONFIG,
+      paths: counted([{ ...CONFIG, PathPattern: '/static/*', CachePolicyId: 'custom-id' }]),
+    });
+    click('Path behavior 1');
+    await waitFor(() => expect(trigger(1)).toHaveTextContent('Own · custom · loaded'));
+    expect(trigger(1)).toHaveTextContent('custom-id');
+    expect(trigger(0)).toHaveTextContent('cache-id');
+    expect(trigger(0)).toHaveTextContent('Cached · managed · loaded');
+    // Both behaviors share one lookup.
+    expect(policyReads()).toStrictEqual([undefined, 'custom:']);
+
+    for (const [index, id, name] of [
+      [0, 'cache-id', 'Cached · managed'],
+      [1, 'custom-id', 'Own · custom'],
+    ] as const) {
+      for (const opening of ['first', 'second']) {
+        version = `${opening} opening ${index}`;
+        const before = policyReads().length;
+        const control = select('Cache policy', index);
+        await act(async () => control.openDropdown());
+        if (index === 1) fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+        await waitFor(() =>
+          expect(control.findDropdown().findOptionByValue(id)?.findDescription()?.getElement()).toHaveTextContent(
+            `${name} · ${version}`,
+          ),
+        );
+        expect(trigger(index)).toHaveTextContent(`${name} · ${version}`);
+        expect(policyReads().slice(before)).toStrictEqual(index === 1 ? [undefined, 'custom:'] : [undefined]);
+        await act(async () => control.closeDropdown());
+      }
+    }
+  });
+
+  describe.each(['default', 'path'] as const)('%s behavior', (context) => {
+    const starting = { ...CONFIG, CachePolicyId: STORED };
+
+    function open() {
+      const view = mount({ context, starting });
+      if (context === 'path') click('Path behavior 1');
+      return view;
+    }
+
+    it('marks a policy missing from the whole list until it is replaced', async () => {
+      const { saved } = open();
+      await waitFor(() => expect(trigger()).toHaveTextContent(NOT_IN_LIST));
+      expect(trigger()).toHaveTextContent(STORED);
+      choose('Compress', 'true');
+      submit();
+      expect(savedBehavior(saved, context)).toMatchObject({ CachePolicyId: STORED, Compress: true });
+      expect(trigger()).toHaveTextContent(NOT_IN_LIST);
+
+      await chooseHeld('Cache policy', 'custom-id');
+      expect(trigger()).toHaveTextContent('Own · custom · Policy made for one path');
+      expect(trigger()).not.toHaveTextContent(NOT_IN_LIST);
+      submit();
+      expect(savedBehavior(saved, context)).toMatchObject({ CachePolicyId: 'custom-id' });
+    });
+
+    it.each([
+      ['first', []],
+      ['later', [{ items: FIXTURES.ListCachePolicies, next: 'custom:' }]],
+    ])('keeps the ID and offers Retry when the %s page fails', async (_page, pages) => {
+      for (const page of pages) readChoices.mockResolvedValueOnce(page);
+      readChoices
+        .mockRejectedValueOnce(new RequestError({ kind: 'other', operation: 'ListCachePolicies', code: 'Unavailable' }))
+        .mockResolvedValueOnce({ items: [policy(STORED, 'Found · custom · After retry')] });
+      const { saved } = open();
+      const retry = await screen.findByRole('button', { name: 'Retry' });
+      expect(field('Cache policy').getElement()).toContainElement(retry);
+      expect(screen.getByText('The cache policies could not be read')).toBeVisible();
+      expect(trigger()).toHaveTextContent(STORED);
+      expect(trigger()).not.toHaveTextContent(NOT_IN_LIST);
+
+      fireEvent.click(retry);
+      await waitFor(() => expect(trigger()).toHaveTextContent('Found · custom · After retry'));
+      expect(trigger()).toHaveTextContent(STORED);
+      expect(trigger()).toHaveFocus();
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+      const failed = pages.length === 0 ? undefined : 'custom:';
+      expect(policyReads()).toStrictEqual([...pages.map(() => undefined), failed, failed]);
+      submit();
+      expect(savedBehavior(saved, context)?.CachePolicyId).toBe(STORED);
+    });
+
+    it.each([
+      ['a replacement', 'custom-id', 'Own · custom · Policy made for one path'],
+      ['a clear', '', 'Not set'],
+    ])('keeps %s made while the first lookup is pending', async (_change, value, shown) => {
+      const lookup = deferred();
+      readChoices.mockReturnValueOnce(lookup.promise);
+      const { saved } = open();
+      expect(trigger()).toHaveTextContent(STORED);
+      await chooseHeld('Cache policy', value);
+      expect(trigger()).toHaveTextContent(shown);
+
+      await act(async () =>
+        lookup.resolve({
+          items: [policy(STORED, 'Late · custom · Stored'), policy('custom-id', 'Late · custom · Replacement')],
+        }),
+      );
+      expect(trigger()).toHaveTextContent(shown);
+      expect(trigger()).not.toHaveTextContent(STORED);
+      expect(trigger()).not.toHaveTextContent('Late');
+      if (value === '') enter('Minimum TTL', '0');
+      submit();
+      expect(savedBehavior(saved, context)?.CachePolicyId).toBe(value === '' ? undefined : value);
+    });
+  });
+});
+
 describe('path precedence and targets', () => {
   const first: CacheBehavior = { ...CONFIG, PathPattern: '/first/*', TargetOriginId: 'failover' };
   const second: CacheBehavior = { ...CONFIG, PathPattern: '/second/*', TargetOriginId: 'spare' };
@@ -1462,7 +1605,7 @@ describe('function associations', () => {
     await act(async () => control.openDropdown());
     await waitFor(() => expect(control.findTrigger().getElement()).toHaveTextContent('Updated description'));
     await act(async () => control.closeDropdown());
-    expect(readChoices.mock.calls).toEqual([
+    expect(readChoices.mock.calls.filter(([operation]) => operation === 'LambdaListFunctions')).toEqual([
       ['LambdaListFunctions', undefined],
       ['LambdaListFunctions', undefined],
     ]);
@@ -1529,6 +1672,11 @@ describe.each([
   ['Field-level encryption config', 'ListFieldLevelEncryptionConfigs', 'encryption-id', 'Protect fields'],
   ['Realtime log config', 'ListRealtimeLogConfigs', LOG, 'requests · 25%'],
 ] as const)('%s held choices', (label, operation, value, description) => {
+  // The stored cache policy is looked up as the form opens; these cases hold the picker's own reads.
+  function holdStoredLookup() {
+    readChoices.mockReturnValueOnce(new Promise(() => undefined));
+  }
+
   it('keeps the selected value and shows its listed description', async () => {
     mount({ starting: HELD_CONFIG });
     const control = select(label);
@@ -1538,6 +1686,7 @@ describe.each([
   });
 
   it('marks an absent stored value only after the last page and retains it in the output', async () => {
+    holdStoredLookup();
     if (operation === 'ListVersionsByFunction') {
       listVersions.mockImplementation(async (parent: string, marker: string | undefined) =>
         marker === undefined
@@ -1566,6 +1715,7 @@ describe.each([
   });
 
   it('retains the stored value when a lookup fails and offers Retry', async () => {
+    holdStoredLookup();
     const read = operation === 'ListVersionsByFunction' ? listVersions : readChoices;
     read.mockRejectedValueOnce(new RequestError({ kind: 'other', operation, code: 'Unavailable' }));
     const { saved } = mount({ starting: HELD_CONFIG });
