@@ -100,8 +100,8 @@ async function ec2(g: Recovery, operation: string, list: string, params: Record<
 async function security(g: Recovery, studio: StudioCode, net: RdsNetwork, typed: string) {
   const { securityGroupChoices } = await load(studio, 'components/security-group-choices');
   for (const [i, vpcId] of [net.vpcId, await defaultVpcId(g.ctx, g.port)].entries()) {
-    const matching = await net.group(g.prefix + '-needle' + i, vpcId);
-    await net.group(g.prefix + '-other' + i, vpcId);
+    const matching = await net.group(net.prefix + '-needle' + i, vpcId);
+    await net.group(net.prefix + '-other' + i, vpcId);
     const read = securityGroupChoices(studio.endpoint, vpcId);
     let token: string | undefined;
     const got = [];
@@ -131,12 +131,12 @@ test('studio.rds-request-db-restore-version', async ({ ctx, studio }) => {
     expect(await api.getRestoreVersion(e, engine, version, s)).toEqual(metadata);
 });
 test('studio.rds-request-db-restore-orderable', async ({ ctx, studio }) => {
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch30x'), 130);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network30x'), 130);
   const g = new Recovery(ctx, 'batch30x');
   await orderable(g, studio, 'first', net);
 });
 test('studio.rds-request-db-restore-orderable-next', async ({ ctx, studio }) => {
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch31x'), 131);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network31x'), 131);
   const g = new Recovery(ctx, 'batch31x');
   await orderable(g, studio, 'next', net);
 });
@@ -224,19 +224,19 @@ test('studio.rds-request-db-restore-certificates', async ({ ctx, studio }) => {
 test('studio.rds-request-db-restore-default-vpc', async ({ ctx, studio }) => {
   const { endpoint: e, signal: s } = studio;
   const api = await load(studio, 'services/rds/choices-api');
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch38x'), 138);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network38x'), 138);
   const g = new Recovery(ctx, 'batch38x');
   const id = await defaultVpcId(ctx, g.port);
   expect(id).not.toBe(net.vpcId);
   expect(await api.readDefaultVpcId(e, s)).toBe(id);
 });
 test('studio.rds-request-db-restore-security-choices', async ({ ctx, studio }) => {
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch39x'), 139);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network39x'), 139);
   const g = new Recovery(ctx, 'batch39x');
   await security(g, studio, net, '');
 });
 test('studio.rds-request-db-restore-security-name', async ({ ctx, studio }) => {
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch40x'), 140);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network40x'), 140);
   const g = new Recovery(ctx, 'batch40x');
   await security(g, studio, net, 'needle');
 });
@@ -284,10 +284,10 @@ test('studio.rds-request-db-restore-keys', async ({ ctx }) => {
 });
 test('studio.rds-request-subnet-group-vpcs', async ({ ctx, studio }) => {
   const { endpoint: e, signal: s } = studio;
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch43x'), 143);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network43x'), 143);
   const g = new Recovery(ctx, 'batch43x');
   const api = await load(studio, 'lib/ec2-network-choices');
-  const second = await RdsNetwork.make(ctx, g.port, g.prefix + '-extra', 193);
+  const second = await RdsNetwork.make(ctx, g.port, net.prefix + '-extra', 193);
   const rows = await ec2(g, 'DescribeVpcs', 'vpcSet');
   const got = [];
   let token: string | undefined;
@@ -311,10 +311,10 @@ test('studio.rds-request-subnet-group-vpcs', async ({ ctx, studio }) => {
 });
 test('studio.rds-request-subnet-group-subnets', async ({ ctx, studio }) => {
   const { endpoint: e, signal: s } = studio;
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch44x'), 144);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network44x'), 144);
   const g = new Recovery(ctx, 'batch44x');
   const api = await load(studio, 'lib/ec2-network-choices');
-  const second = await RdsNetwork.make(ctx, g.port, g.prefix + '-extra', 194);
+  const second = await RdsNetwork.make(ctx, g.port, net.prefix + '-extra', 194);
   for (const vpcId of [net.vpcId, second.vpcId]) {
     const rows = await ec2(g, 'DescribeSubnets', 'subnetSet', { 'Filter.1.Name': 'vpc-id', 'Filter.1.Value.1': vpcId });
     const got = [];

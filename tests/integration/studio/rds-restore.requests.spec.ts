@@ -139,7 +139,7 @@ test('studio.rds-request-db-restore-minimal', async ({ ctx, studio }) => {
   await rejectRestore(g, studio, g.prefix + '-missing', {});
 });
 test('studio.rds-request-db-restore-subnet', async ({ ctx, studio }) => {
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch8x'), 108);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network8x'), 108);
   const g = new Recovery(ctx, 'batch8x');
   const dbId = await g.instance(),
     source = await g.take(dbId);
@@ -173,7 +173,7 @@ test('studio.rds-request-db-restore-network', async ({ ctx, studio }) => {
   await restore(g, studio, source, settings);
 });
 test('studio.rds-request-db-restore-subnet-security', async ({ ctx, studio }) => {
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch12x'), 112);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network12x'), 112);
   const g = new Recovery(ctx, 'batch12x');
   const dbId = await g.instance(),
     source = await g.take(dbId);
@@ -182,7 +182,7 @@ test('studio.rds-request-db-restore-subnet-security', async ({ ctx, studio }) =>
   expect(value(row, 'DBSubnetGroup', 'VpcId')).toBe(net.vpcId);
 });
 test('studio.rds-request-db-restore-subnet-zone', async ({ ctx, studio }) => {
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch13x'), 113);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network13x'), 113);
   const g = new Recovery(ctx, 'batch13x');
   const dbId = await g.instance(),
     source = await g.take(dbId);
@@ -191,7 +191,7 @@ test('studio.rds-request-db-restore-subnet-zone', async ({ ctx, studio }) => {
   expect(value(row, 'DBSubnetGroup', 'VpcId')).toBe(net.vpcId);
 });
 test('studio.rds-request-db-restore-subnet-network', async ({ ctx, studio }) => {
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch14x'), 114);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network14x'), 114);
   const g = new Recovery(ctx, 'batch14x');
   const dbId = await g.instance(),
     source = await g.take(dbId);
@@ -200,7 +200,7 @@ test('studio.rds-request-db-restore-subnet-network', async ({ ctx, studio }) => 
   expect(value(row, 'DBSubnetGroup', 'VpcId')).toBe(net.vpcId);
 });
 test('studio.rds-request-db-restore-subnet-multi', async ({ ctx, studio }) => {
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch15x'), 115);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network15x'), 115);
   const g = new Recovery(ctx, 'batch15x');
   const dbId = await g.instance(),
     source = await g.take(dbId);
@@ -275,7 +275,7 @@ test('studio.rds-request-db-restore-tags', async ({ ctx, studio }) => {
   await rejectRestore(g, studio, source.id, { tags: [{ key: 'rds:reserved', value: 'x' }] });
 });
 test('studio.rds-request-db-restore-placement', async ({ ctx, studio }) => {
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch21x'), 121);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network21x'), 121);
   const g = new Recovery(ctx, 'batch21x');
   const dbId = await g.instance(),
     source = await g.take(dbId);

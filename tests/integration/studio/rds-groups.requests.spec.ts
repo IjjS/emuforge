@@ -145,40 +145,40 @@ async function createSubnet(g: Recovery, net: RdsNetwork, studio: StudioCode, ta
   expect(await g.tags(need(made.arn))).toEqual(tags);
 }
 test('studio.rds-request-db-restore-subnets', async ({ ctx, studio }) => {
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch32x'), 132);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network32x'), 132);
   const g = new Recovery(ctx, 'batch32x');
   await subnetPages(g, net, studio, 'first', true);
 });
 test('studio.rds-request-db-restore-subnets-next', async ({ ctx, studio }) => {
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch33x'), 133);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network33x'), 133);
   const g = new Recovery(ctx, 'batch33x');
   await subnetPages(g, net, studio, 'next', true);
 });
 test('studio.rds-request-subnet-group-pages', async ({ ctx, studio }) => {
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch45x'), 145);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network45x'), 145);
   const g = new Recovery(ctx, 'batch45x');
   await subnetPages(g, net, studio, 'first', false);
 });
 test('studio.rds-request-subnet-group-pages-next', async ({ ctx, studio }) => {
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch46x'), 146);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network46x'), 146);
   const g = new Recovery(ctx, 'batch46x');
   await subnetPages(g, net, studio, 'next', false);
 });
 test('studio.rds-request-subnet-group-create', async ({ ctx, studio }) => {
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch47x'), 147);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network47x'), 147);
   const g = new Recovery(ctx, 'batch47x');
   await createSubnet(g, net, studio, []);
 });
 test('studio.rds-request-subnet-group-create-tags', async ({ ctx, studio }) => {
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch48x'), 148);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network48x'), 148);
   const g = new Recovery(ctx, 'batch48x');
   await createSubnet(g, net, studio, pairs);
 });
 test('studio.rds-request-subnet-group-delete', async ({ ctx, studio }) => {
   const { endpoint: e, signal: s } = studio;
   const api = await load(studio, 'services/rds/subnet-group-api');
-  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch49x'), 149);
-  const second = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'batch49y'), 150);
+  const net = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network49x'), 149);
+  const second = await RdsNetwork.make(ctx, ctx.emulatorPort, rdsPrefix(ctx, 'network49y'), 150);
   const g = new Recovery(ctx, 'batch49x');
   const free = g.prefix + '-free';
   await makeSubnet(g, second, free);
