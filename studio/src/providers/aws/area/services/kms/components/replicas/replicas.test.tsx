@@ -1480,11 +1480,39 @@ describe.each(ACTIONS)('$operation', (action) => {
   });
 });
 
-describe('the focus of a Retry while the connection is lost', () => {
-  const STAGE = 'Stage replica material';
-  const RECONNECT = 'Reconnect to the emulator to use this action.';
-  const refuse = () => refusal('KMSInternalException', 'Later.');
+const STAGE = 'Stage replica material';
+const RECONNECT = 'Reconnect to the emulator to use this action.';
+const refuse = () => refusal('KMSInternalException', 'Later.');
 
+/** The dialog that stages the primary's next version, opened while the replica cannot be read unless it `reads`. */
+async function stage({ reads = false } = {}) {
+  const external = { Origin: 'EXTERNAL', CurrentKeyMaterialId: 'material-one' };
+  const held = world([WEST], { [HOME]: external, [WEST]: external }, HOME);
+  const next: { answer?: () => unknown } = {};
+  const material = (KeyMaterialId: string, KeyMaterialState: string) => ({
+    KeyMaterialId,
+    KeyMaterialState,
+    ImportState: 'IMPORTED',
+  });
+  const page = open(held, ({ operation, region }) => {
+    if (operation === 'DescribeKey' && region === WEST) return next.answer?.();
+    if (operation !== 'ListKeyRotations') return undefined;
+    const current = material('material-one', 'CURRENT');
+    return {
+      Rotations: region === HOME ? [current, material('material-two', 'PENDING_ROTATION')] : [current],
+      Truncated: false,
+    };
+  });
+  await waitFor(() => expect(isUsable(pageButton(STAGE))).toBe(true));
+  if (!reads) next.answer = refuse;
+  fireEvent.click(pageButton(STAGE));
+  await waitFor(() => expect(PAGE.findModal()?.isVisible()).toBe(true));
+  if (reads) await waitFor(() => expect(form(STAGE)).toHaveTextContent('material-two'));
+  else await waitFor(() => expect(retries()).toHaveLength(1));
+  return { ...page, held, next };
+}
+
+describe('the focus of a Retry while the connection is lost', () => {
   it.each(ACTIONS)('waits on the reason in "$name" and resumes on the form after reconnection', async (action) => {
     const { name } = action;
     const held: World = action.before();
@@ -1527,33 +1555,6 @@ describe('the focus of a Retry while the connection is lost', () => {
     expectFocusOnForm(name);
     await escape();
   });
-
-  /** The dialog that stages the primary's next version, opened while the replica cannot be read. */
-  async function stage() {
-    const external = { Origin: 'EXTERNAL', CurrentKeyMaterialId: 'material-one' };
-    const held = world([WEST], { [HOME]: external, [WEST]: external }, HOME);
-    const next: { answer?: () => unknown } = {};
-    const material = (KeyMaterialId: string, KeyMaterialState: string) => ({
-      KeyMaterialId,
-      KeyMaterialState,
-      ImportState: 'IMPORTED',
-    });
-    const page = open(held, ({ operation, region }) => {
-      if (operation === 'DescribeKey' && region === WEST) return next.answer?.();
-      if (operation !== 'ListKeyRotations') return undefined;
-      const current = material('material-one', 'CURRENT');
-      return {
-        Rotations: region === HOME ? [current, material('material-two', 'PENDING_ROTATION')] : [current],
-        Truncated: false,
-      };
-    });
-    await waitFor(() => expect(isUsable(pageButton(STAGE))).toBe(true));
-    next.answer = refuse;
-    fireEvent.click(pageButton(STAGE));
-    await waitFor(() => expect(PAGE.findModal()?.isVisible()).toBe(true));
-    await waitFor(() => expect(retries()).toHaveLength(1));
-    return { ...page, held, next };
-  }
 
   it('never resumes on a form whose reads were turned off, and does once they have answered', async () => {
     const { next, loseConnection, reconnect } = await stage();
@@ -1629,6 +1630,118 @@ describe('the focus of a Retry while the connection is lost', () => {
     await stage();
     act(() => status(STAGE).focus());
     expect(status(STAGE).style.outlineStyle).toBe('');
+  });
+});
+
+describe('the submit while the connection is lost', () => {
+  const INSTRUCTION = 'Not connected. Reconnect to submit.';
+  /** The instruction of the footer, not what describes the submit. */
+  const instruction = () =>
+    within(dialog().getElement())
+      .queryAllByText(INSTRUCTION)
+      .find((each) => !each.closest('button, [role="tooltip"]'));
+
+  /** The submit keeps the focus, and neither a press nor a key sends anything. */
+  function expectHeldBack(name: string) {
+    const button = submitButton(name);
+    expect(button).toHaveFocus();
+    expect(isUsable(button)).toBe(false);
+    fireEvent.click(button);
+    fireEvent.keyDown(button, { key: 'Enter', keyCode: 13 });
+    expect(button).toHaveFocus();
+  }
+
+  /** Opens the dialog, makes its choice and puts the focus on its submit. */
+  async function ready(action: (typeof ACTIONS)[number]) {
+    const page = open(action.before());
+    await openPanel();
+    await openDialog(action.name);
+    await choose(CAPE);
+    await waitFor(() => expect(isUsable(submitButton(action.name))).toBe(true));
+    act(() => submitButton(action.name).focus());
+    return page;
+  }
+
+  it.each(ACTIONS)('keeps the focus on the submit of "$name" and sends only after reconnection', async (action) => {
+    const { name, operation } = action;
+    const page = await ready(action);
+    await page.loseConnection();
+    await waitFor(() => expect(instruction()).toBeVisible());
+    expectHeldBack(name);
+    expect(submitButton(name)).toHaveAccessibleDescription(INSTRUCTION);
+    expect(status(name)).toHaveTextContent(RECONNECT);
+    expect(page.calls(operation)).toHaveLength(0);
+
+    await page.reconnect();
+    await waitFor(() => expect(isUsable(submitButton(name))).toBe(true));
+    expect(instruction()).toBeUndefined();
+    expect(submitButton(name)).toHaveFocus();
+    expect(page.calls(operation)).toHaveLength(0);
+    fireEvent.click(submitButton(name));
+    await waitFor(() => expect(page.calls(operation)).toHaveLength(1));
+  });
+
+  it.each(ACTIONS)('closes "$name" on Escape from the submit while disconnected', async (action) => {
+    const page = await ready(action);
+    await page.loseConnection();
+    await waitFor(() => expect(instruction()).toBeVisible());
+    expect(submitButton(action.name)).toHaveFocus();
+    await escape();
+    expect(page.calls(action.operation)).toHaveLength(0);
+  });
+
+  it('keeps the focus on the submit over the read that a reconnection starts, and over its failure', async () => {
+    const { calls, next, loseConnection, reconnect } = await stage({ reads: true });
+    await waitFor(() => expect(isUsable(submitButton(STAGE))).toBe(true));
+    act(() => submitButton(STAGE).focus());
+    await loseConnection();
+    await waitFor(() => expect(instruction()).toBeVisible());
+    expectHeldBack(STAGE);
+
+    const reread = deferred();
+    next.answer = () => reread.promise.then(refuse);
+    await reconnect();
+    await waitFor(() => expect(status(STAGE)).toHaveTextContent('Reading the key again…'));
+    expect(instruction()).toBeUndefined();
+    expectHeldBack(STAGE);
+    await reread.resolve(undefined);
+    await waitFor(() => expect(retries()).toHaveLength(1));
+    expectHeldBack(STAGE);
+
+    // The Retry that is pressed resumes on the form, as without a lost connection.
+    delete next.answer;
+    pressRetry();
+    await waitFor(() => expect(form(STAGE)).toHaveFocus());
+    expectFocusOnForm(STAGE);
+    expect(isUsable(submitButton(STAGE))).toBe(true);
+    expect(calls('ImportKeyMaterial')).toHaveLength(0);
+    await escape();
+  });
+
+  it('says why in the footer and leaves the field in use alone', async () => {
+    const { loseConnection, reconnect } = await stage({ reads: true });
+    const field = within(form(STAGE)).getByRole('textbox', { name: 'Material description - optional' });
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value: 'second' } });
+    const reveal = vi.fn();
+    for (const each of [field, form(STAGE), status(STAGE)]) each.scrollIntoView = reveal;
+
+    await loseConnection();
+    await waitFor(() => expect(instruction()).toBeVisible());
+    expect(dialog().findFooter()?.getElement()).toContainElement(instruction() as HTMLElement);
+    // The status alone announces it.
+    expect(instruction()?.closest('[role="status"], [role="alert"], [aria-live]')).toBeNull();
+    expect(liveRegion()).toHaveTextContent(RECONNECT);
+    expect(field).toHaveFocus();
+    fireEvent.change(field, { target: { value: 'second version' } });
+
+    await reconnect();
+    await waitFor(() => expect(isUsable(submitButton(STAGE))).toBe(true));
+    expect(instruction()).toBeUndefined();
+    expect(field).toHaveFocus();
+    expect(field).toHaveValue('second version');
+    expect(reveal).not.toHaveBeenCalled();
+    await escape();
   });
 });
 
