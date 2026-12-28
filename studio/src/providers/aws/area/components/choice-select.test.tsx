@@ -1259,6 +1259,169 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
     });
   });
 
+  describe('the page scrolled a little by the developer while the first choices are read', () => {
+    const FILTERINGS = ['sent', 'none'] as const;
+    const OUTCOMES = ['answered', 'refused'] as const;
+    const CASES = FILTERINGS.flatMap((filtering) => OUTCOMES.map((outcome) => [filtering, outcome] as const));
+    const BARS = 96;
+    /** The list as Cloudscape turns it up for a field that is lower in the window than it was. */
+    const TURNED_UP = { trigger: [526, 558] as Edges, filter: [11, 41] as Edges, list: [10, 522] as Edges };
+
+    beforeEach(() => {
+      document.documentElement.style.scrollPaddingTop = `${String(BARS)}px`;
+    });
+    afterEach(() => {
+      document.documentElement.style.scrollPaddingTop = '';
+    });
+
+    /** Past the frames in which the field looks at its list again. */
+    const frames = () =>
+      act(async () => {
+        for (let frame = 0; frame < 3; frame += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+    /** Opens the field, whose read waits for the case, and has the developer scroll the page up by 120 pixels. */
+    const scrollInRead = async (filtering: ChoiceFiltering, scroll = () => void fireEvent.wheel(document.body)) => {
+      let answer: (page: TokenPage<Thing>) => void = () => undefined;
+      let refuse: (error: Error) => void = () => undefined;
+      read.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            answer = resolve;
+            refuse = reject;
+          }),
+      );
+      places = { trigger: [406, 438], filter: [442, 472], list: [442, 520] };
+      open({ filtering, readAgainOnOpen: true });
+      enter();
+      // "Loading" stands in the list before the read is asked for.
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      expect(statusText()).toBe('Loading things');
+      const moved = movesOfPage().length;
+      scroll();
+      pageAt(-120);
+      expect(isOpen()).toBe(true);
+      const end = async (outcome: (typeof OUTCOMES)[number]) => {
+        act(() => {
+          if (outcome === 'answered') answer({ items: [thing('a'), thing('b')] });
+          else refuse(new RequestError({ kind: 'other', operation: 'ListThings', code: 'Broken' }));
+        });
+        await waitFor(() => expect(screen.getByTestId('reads-in-flight')).toHaveTextContent('0'));
+        await frames();
+        // The page stays where the developer scrolled it to.
+        expect(movesOfPage()).toHaveLength(moved);
+      };
+      return end;
+    };
+
+    it.each(CASES)(
+      'filter "%s", %s, the list turned up under the bars → it closes to its field and opens again',
+      async (filtering, outcome) => {
+        const end = await scrollInRead(filtering);
+        places = TURNED_UP;
+        await end(outcome);
+        expect(isOpen()).toBe(false);
+        expect(select().findTrigger().getElement()).toHaveFocus();
+        expect(chosen).toEqual([]);
+        read.mockResolvedValueOnce({ items: [thing('a'), thing('b')] });
+        places = { trigger: [406, 438], filter: [442, 472], list: [442, 780] };
+        enter();
+        await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+        await frames();
+        expect(isOpen()).toBe(true);
+        expect(holder(filtering)).toHaveFocus();
+      },
+    );
+
+    it('by a finger → the same', async () => {
+      const end = await scrollInRead('sent', () => void fireEvent.touchMove(document.body));
+      places = TURNED_UP;
+      await end('answered');
+      expect(isOpen()).toBe(false);
+      expect(select().findTrigger().getElement()).toHaveFocus();
+    });
+
+    it.each(FILTERINGS)('filter "%s", so far that the field is below the window → the same', async (filtering) => {
+      const end = await scrollInRead(filtering);
+      places = { trigger: [906, 938], filter: [19, 49], list: [18, 902] };
+      await end('answered');
+      expect(isOpen()).toBe(false);
+      expect(select().findTrigger().getElement()).toHaveFocus();
+    });
+
+    it.each(
+      FILTERINGS.flatMap((filtering) => [
+        [filtering, 'down from its field', { ...TURNED_UP, filter: [562, 592], list: [562, 790] }] as const,
+        [filtering, 'up, clear of the bars', { ...TURNED_UP, filter: [101, 131], list: [100, 522] }] as const,
+      ]),
+    )('filter "%s", the list %s in sight → it stays open and usable', async (filtering, _, to) => {
+      const end = await scrollInRead(filtering);
+      places = to as typeof places;
+      await end('answered');
+      expect(isOpen()).toBe(true);
+      expect(holder(filtering)).toHaveFocus();
+      select().selectOptionByValue('b');
+      expect(chosen).toEqual([thing('b')]);
+    });
+
+    it.each(CASES)(
+      'filter "%s", %s, the list scrolled past with its field → list and page stay as they are',
+      async (filtering, outcome) => {
+        const end = await scrollInRead(filtering);
+        places = { trigger: [-60, -28], filter: [-24, 6], list: [-24, 400] };
+        await end(outcome);
+        expect(isOpen()).toBe(true);
+        expect(holder(filtering)).toHaveFocus();
+      },
+    );
+
+    describe('and once they are shown, Cloudscape still measuring as the page scrolls', () => {
+      const BELOW_FIELD = { trigger: [406, 438] as Edges, filter: [442, 472] as Edges, list: [442, 780] as Edges };
+      /** Opens the field on its choices; the scroll that follows has Cloudscape place the list at `to`. */
+      const scrollOnChoices = async (filtering: ChoiceFiltering, from: typeof places, to: typeof places) => {
+        read.mockResolvedValue({ items: [thing('a'), thing('b')] });
+        places = from;
+        open({ filtering });
+        enter();
+        await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+        await frames();
+        const moved = movesOfPage().length;
+        // Told after the field, as Cloudscape is.
+        window.addEventListener('scroll', () => (places = to), { once: true });
+        fireEvent.wheel(document.body);
+        pageAt(-120);
+        await frames();
+        expect(movesOfPage()).toHaveLength(moved);
+      };
+
+      it.each(FILTERINGS)('filter "%s", turned up under the bars → it closes to its field', async (filtering) => {
+        await scrollOnChoices(filtering, BELOW_FIELD, TURNED_UP);
+        expect(isOpen()).toBe(false);
+        expect(select().findTrigger().getElement()).toHaveFocus();
+      });
+
+      it.each(
+        FILTERINGS.flatMap((filtering) => [
+          [filtering, 'still below its field', BELOW_FIELD, { ...BELOW_FIELD, trigger: [526, 558], list: [562, 900] }],
+          [filtering, 'above it from the start', { ...TURNED_UP, list: [100, 522] }, TURNED_UP],
+        ]),
+      )('filter "%s", %s → it stays open where the developer scrolled it to', async (filtering, _, from, to) => {
+        await scrollOnChoices(filtering as ChoiceFiltering, from as typeof places, to as typeof places);
+        expect(isOpen()).toBe(true);
+        expect(holder(filtering as ChoiceFiltering)).toHaveFocus();
+      });
+    });
+
+    it('the focus moved to another control before the answer → it stays there', async () => {
+      const end = await scrollInRead('sent');
+      render(<button type="button">Elsewhere</button>);
+      const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+      act(() => elsewhere.focus());
+      places = TURNED_UP;
+      await end('answered');
+      expect(elsewhere).toHaveFocus();
+    });
+  });
+
   describe('"Retry" of a refused first read', () => {
     /** Opens the field on a refused first read and presses "Retry"; what it asks for waits for the case. */
     const askAgain = async (filtering: ChoiceFiltering) => {
@@ -1931,6 +2094,131 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
         await end(outcome);
         expect(elsewhere).toHaveFocus();
         expect(movesOfPage()).toEqual([]);
+      });
+    });
+
+    describe('the page laid out again later than the frames after the resize, the choices shown', () => {
+      const FILTERINGS = ['sent', 'none'] as const;
+      const FITS = { trigger: [60, 100] as Edges, filter: [104, 134] as Edges, list: [104, 380] as Edges };
+      const BELOW = { trigger: [300, 340] as Edges, filter: [344, 374] as Edges, list: [344, 620] as Edges };
+      const UNDER_THE_BARS = { trigger: [300, 340] as Edges, filter: [48, 78] as Edges, list: [48, 296] as Edges };
+      const CARRIED = FILTERINGS.flatMap((filtering) => [
+        [filtering, 'below the window', BELOW] as const,
+        [filtering, 'under the bars', UNDER_THE_BARS] as const,
+      ]);
+      /** What tells a layout to those that follow a size, each with the elements it follows. */
+      let followers: Map<() => void, Set<Element>>;
+
+      beforeEach(() => {
+        followers = new Map();
+        class Observer {
+          constructor(private readonly tell: () => void) {}
+          observe(element: Element) {
+            followers.set(this.tell, (followers.get(this.tell) ?? new Set()).add(element));
+          }
+          unobserve(element: Element) {
+            followers.get(this.tell)?.delete(element);
+          }
+          disconnect() {
+            followers.delete(this.tell);
+          }
+        }
+        vi.stubGlobal('ResizeObserver', Observer);
+        document.documentElement.style.scrollPaddingTop = '56px';
+      });
+      afterEach(() => {
+        document.documentElement.style.scrollPaddingTop = '';
+        vi.unstubAllGlobals();
+      });
+
+      /** The page takes a part of its layout: an element around the field gets another size, which moves the field. */
+      const layOut = async (to: typeof places) => {
+        places = to;
+        act(() => {
+          for (const [tell, elements] of [...followers]) if (elements.has(document.body)) tell();
+        });
+        await frames();
+      };
+      /** Opens the field again with "a" chosen, then resizes the window, the list still in sight in the frames after. */
+      const resizeOnChoice = async (filtering: ChoiceFiltering) => {
+        read.mockResolvedValue({ items: [thing('a'), thing('b')] });
+        places = FITS;
+        open({ filtering });
+        press();
+        await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+        select().selectOptionByValue('a');
+        press();
+        await turn();
+        expect(isOpen()).toBe(true);
+        expect(holder(filtering)).toHaveFocus();
+      };
+
+      it.each(CARRIED)(
+        'filter "%s", the list carried %s → it closes to its field, keeps the choice and opens again',
+        async (filtering, _, to) => {
+          await resizeOnChoice(filtering);
+          await layOut(to);
+          expect(isOpen()).toBe(false);
+          expect(select().findTrigger().getElement()).toHaveFocus();
+          expect(triggerText()).toContain('a');
+          expect(chosen).toEqual([thing('a')]);
+          places = FITS;
+          enter();
+          await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+          expect(isOpen()).toBe(true);
+          expect(holder(filtering)).toHaveFocus();
+        },
+      );
+
+      it.each(FILTERINGS)('filter "%s", each part leaving the list in sight → it stays open', async (filtering) => {
+        await resizeOnChoice(filtering);
+        await layOut({ trigger: [90, 130], filter: [134, 164], list: [134, 384] });
+        await layOut(FITS);
+        expect(isOpen()).toBe(true);
+        expect(holder(filtering)).toHaveFocus();
+        expect(movesOfPage()).toEqual([]);
+        select().selectOptionByValue('b');
+        expect(chosen).toEqual([thing('a'), thing('b')]);
+      });
+
+      it('carried away only by the second part, a key pressed before it → it closes to its field', async () => {
+        await resizeOnChoice('sent');
+        select().findFilteringInput()?.findNativeInput().keydown(40);
+        await layOut({ ...FITS, choice: [140, 184] });
+        expect(isOpen()).toBe(true);
+        await layOut({ ...BELOW, choice: [380, 424] });
+        expect(isOpen()).toBe(false);
+        expect(select().findTrigger().getElement()).toHaveFocus();
+        expect(chosen).toEqual([thing('a')]);
+      });
+
+      it.each([
+        ['the wheel', () => fireEvent.wheel(document.body)],
+        ['a finger', () => fireEvent.touchMove(document.body)],
+        ['the scrollbar', () => fireEvent.pointerDown(document.documentElement)],
+        ['PageDown', () => fireEvent.keyDown(holder('sent'), { key: 'PageDown', keyCode: 34 })],
+      ])('the page scrolled by %s before it → list, focus and page stay as they are', async (_, move) => {
+        await resizeOnChoice('sent');
+        move();
+        pageAt(300);
+        await layOut(BELOW);
+        expect(isOpen()).toBe(true);
+        expect(holder('sent')).toHaveFocus();
+        expect(movesOfPage()).toEqual([]);
+      });
+
+      it('the list closed and opened again before it → the new opening is left alone', async () => {
+        await resizeOnChoice('sent');
+        createWrapper(holder('sent')).keydown(27);
+        await act(() => Promise.resolve());
+        expect(isOpen()).toBe(false);
+        press();
+        await act(() => Promise.resolve());
+        const moved = movesOfPage().length;
+        await layOut(BELOW);
+        expect(isOpen()).toBe(true);
+        expect(holder('sent')).toHaveFocus();
+        expect(movesOfPage()).toHaveLength(moved);
       });
     });
 
