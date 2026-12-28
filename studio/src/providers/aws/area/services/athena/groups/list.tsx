@@ -21,6 +21,7 @@ import { useWorkGroupListing } from '../queries';
 import { AthenaVisit } from '../shared/athena-visit';
 import { AthenaReadFailure } from '../shared/read-failure';
 import type { ListedWorkGroup } from '../shared/work-groups';
+import { unavailableReason } from './refusals';
 import { StateText } from './state-text';
 
 const PAGE_SIZE = 25;
@@ -88,7 +89,8 @@ function WorkGroupsTable() {
   const [pageSize, setPageSize] = useState(PAGE_SIZE);
   const listing = useWorkGroupListing(pageSize);
   const { failure } = listing;
-  const unavailable = failure?.kind === 'not-implemented';
+  const unsupported = unavailableReason(failure);
+  const unavailable = unsupported !== undefined;
 
   let empty = <Box color="inherit">No work groups found.</Box>;
   if (failure !== undefined) {
@@ -118,7 +120,13 @@ function WorkGroupsTable() {
           variant="awsui-h1-sticky"
           actions={
             <SpaceBetween direction="horizontal" size="xs">
-              <Button iconName="refresh" ariaLabel="Refresh" onClick={listing.refresh} disabled={unavailable} />
+              <Button
+                iconName="refresh"
+                ariaLabel="Refresh"
+                onClick={listing.refresh}
+                disabled={unavailable}
+                disabledReason={unsupported}
+              />
               <Button variant="primary" href={newPath(WORK_GROUPS_PATH)} onFollow={follow}>
                 Create work group
               </Button>
