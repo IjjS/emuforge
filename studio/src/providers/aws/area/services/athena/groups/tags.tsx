@@ -18,9 +18,21 @@ import { clearRefusal, unavailableReason } from './refusals';
 import { AddTagsDialog, RemoveTagsDialog } from './tag-dialogs';
 import { TextValue } from './values';
 
+// Beside the selection, both columns fit the table of a 390 px window without scrolling, also while it is empty.
 const COLUMNS: readonly TableProps.ColumnDefinition<TagRow>[] = [
-  { id: 'key', header: 'Key', isRowHeader: true, minWidth: '24ch', cell: ({ key }) => <NameText name={key} /> },
-  { id: 'value', header: 'Value', minWidth: '16ch', cell: ({ value }) => <TextValue kind="text" value={value} /> },
+  {
+    id: 'key',
+    header: 'Key',
+    isRowHeader: true,
+    minWidth: 'min(24ch, 37vw)',
+    cell: ({ key }) => <NameText name={key} />,
+  },
+  {
+    id: 'value',
+    header: 'Value',
+    minWidth: 'min(16ch, 31vw)',
+    cell: ({ value }) => <TextValue kind="text" value={value} />,
+  },
 ];
 
 type OpenDialog =
