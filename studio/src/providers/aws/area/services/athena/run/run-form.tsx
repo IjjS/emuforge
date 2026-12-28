@@ -30,6 +30,7 @@ import {
   AGE_RULE,
   isRunnable,
   outputSummary,
+  parameterHint,
   REUSE_OPTIONS,
   reuseSummary,
   runDraft,
@@ -181,6 +182,7 @@ export function RunForm({ scope, handed }: RunFormProps) {
                   <ParameterRows
                     parameters={draft.parameters}
                     errors={errors.parameters}
+                    hint={parameterHint(handed)}
                     onChange={(parameters) => change({ parameters })}
                   />
                 </SpaceBetween>

@@ -13,7 +13,8 @@ export function StatementSql({ sql, workGroup }: { sql: string; workGroup: strin
       <div>
         <Box variant="h3">Prepared statement SQL</Box>
         <Box color="text-body-secondary">
-          Saved in work group <NameText name={workGroup} />. Read-only: only the SQL above runs.
+          Saved in work group <NameText name={workGroup} />. For reference: only the text in the SQL field is submitted
+          as the query.
         </Box>
       </div>
       <Button formAction="none" ariaExpanded={shown} onClick={() => setShown(!shown)}>
