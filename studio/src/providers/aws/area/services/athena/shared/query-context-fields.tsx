@@ -39,8 +39,13 @@ export function QueryContextFields({ context, required = false, databaseError }:
   const shownCatalog = catalogName === undefined ? '' : nameIdentity(catalogName);
   const unset = required ? {} : UNSET;
   const catalogError = catalog.state === 'missing' ? `Data catalog ${shownCatalog} not found.` : undefined;
-  const clearedError = database.state === 'cleared' ? `Choose a database for ${shownCatalog}.` : undefined;
-  const error = clearedError ?? databaseError;
+  const shownDatabase = nameIdentity(database.value?.Name ?? '');
+  let error = databaseError;
+  if (database.state === 'cleared') error = `Choose a database for ${shownCatalog}.`;
+  // Under a catalog that is missing itself, no list was read that could lack the database.
+  else if (database.state === 'missing' && catalog.state === 'listed') {
+    error = `Database ${shownDatabase} not found in ${shownCatalog}.`;
+  }
   const checking = database.state === 'checking' && database.value !== undefined;
 
   return (
@@ -74,7 +79,7 @@ export function QueryContextFields({ context, required = false, databaseError }:
           constraintText={
             catalogName === undefined
               ? 'Choose a data catalog first.'
-              : checking && `Checking ${nameIdentity(database.value?.Name ?? '')} in ${shownCatalog}…`
+              : checking && `Checking ${shownDatabase} in ${shownCatalog}…`
           }
         >
           <ChoiceSelect
