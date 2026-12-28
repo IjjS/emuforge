@@ -21,6 +21,7 @@ import {
   followLayout,
   followOptions,
   ignoreRelease,
+  inOptions,
   isClearOfBars,
   keepHighlighted,
   listAtRest,
@@ -406,6 +407,11 @@ export function useChoiceField<T>(
     // pressed is told only later, with the page where that move left it.
     const noteScroll = () => {
       if (awaitingChoices.current !== null) followPage(field, awaitingChoices.current);
+      if (heldAt !== null && window.scrollY !== heldAt) {
+        // The page's own layout can move it too, and is then still to be looked at.
+        if (laidOut) heldAt = window.scrollY;
+        else leaveLayout();
+      }
       if (!acted || window.scrollY === openedAt) return;
       if (firstRead.current !== null) firstRead.current.scrolled = true;
       lookForTurn();
@@ -419,17 +425,26 @@ export function useChoiceField<T>(
     // The page may take its layout for the new width only after the list has closed, which moves the field again: it is
     // brought back into view then, unless the developer has done anything since.
     let settling = false;
-    /** Held from a resize with the list open until the list closes or the developer may have scrolled the page. */
+    /** Held from a resize with the list open until the list closes or the developer scrolls more than its options. */
     let layout: { disconnect: () => void } | null = null;
+    /** Where the page stood as the developer scrolled the options: only a scroll that goes on to the page moves it. */
+    let heldAt: number | null = null;
+    /** The page has taken a part of its layout, at which the list is looked at in the next frame. */
+    let laidOut = false;
     const leaveLayout = () => {
       layout?.disconnect();
       layout = null;
+      heldAt = null;
     };
     for (const name of ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const) {
       const noteAct = (event: Event) => {
         settling = false;
-        // Any other key goes on in the list, which the page's new layout can still carry out of sight.
-        if (!(event instanceof KeyboardEvent) || event.key.startsWith('Page')) leaveLayout();
+        // Any other key goes on in the list, as a wheel or a finger on the options does, and the page's new layout can
+        // still carry the list out of sight.
+        const key = event instanceof KeyboardEvent ? event.key : null;
+        if (key === null ? !inOptions(field, event) : key.startsWith('Page')) leaveLayout();
+        else if (key !== null) heldAt = null;
+        else if (layout !== null) heldAt ??= window.scrollY;
         if (isOpen()) followFirstRead();
         acted = true;
       };
@@ -497,8 +512,10 @@ export function useChoiceField<T>(
     // carry the open list with it: the list is looked at after each such part.
     let layoutFrame = 0;
     const lookAtLayout = () => {
+      laidOut = true;
       cancelAnimationFrame(layoutFrame);
       layoutFrame = requestAnimationFrame(() => {
+        laidOut = false;
         const followed = layout;
         const lookAgain = () => {
           if (followed === null || layout !== followed) return;
@@ -512,6 +529,7 @@ export function useChoiceField<T>(
     };
     const handleResize = () => {
       acted = false;
+      heldAt = null;
       if (isOpen()) {
         followFirstRead();
         if (firstRead.current !== null) firstRead.current.resized = true;

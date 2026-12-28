@@ -147,12 +147,13 @@ export function ignoreRelease(field: HTMLElement) {
 
 /**
  * Whether the browser itself moved the page up from `pageAt`: the document got shorter than that, so the page stands at
- * its new end. A page scrolled up by the developer stands above the end.
+ * its new end. A page scrolled up by the developer stands above the end, or can still be scrolled down to `pageAt`.
  */
 export function broughtUpByEnd(pageAt: number): boolean {
   const { scrollHeight, clientHeight } = document.documentElement;
-  // The heights are whole pixels, the page's position is not.
-  return window.scrollY < pageAt && window.scrollY >= scrollHeight - clientHeight - 1;
+  // The heights are whole pixels, the page's position is not: the true end is less than a pixel from this one.
+  const end = scrollHeight - clientHeight;
+  return end < Math.floor(pageAt) && window.scrollY < pageAt && window.scrollY > end - 1;
 }
 
 /** Whether the whole of `target` can be seen: below the bars and above the window's end. */
@@ -234,6 +235,13 @@ function highlightedIn(field: HTMLElement): { options: Element; choice: HTMLElem
   return options === null || choice === null ? null : { options, choice };
 }
 
+/** Whether `event` is on the options of the list of `field`. */
+export function inOptions(field: HTMLElement, event: Event): boolean {
+  if (!(event.target instanceof Element)) return false;
+  const options = event.target.closest('[role="listbox"]');
+  return options !== null && field.contains(options);
+}
+
 /** The highlighted choice that the developer scrolled out of a field's list, which is not brought back. */
 const leftOutOfSight = new WeakMap<HTMLElement, HTMLElement>();
 
@@ -241,17 +249,19 @@ const leftOutOfSight = new WeakMap<HTMLElement, HTMLElement>();
 export function followOptions(field: HTMLElement, signal: AbortSignal) {
   // Cloudscape scrolls the options too, for a key and as it measures the list again.
   let byHand = false;
-  const inOptions = (event: Event) =>
-    event.target instanceof Element && event.target.closest('[role="listbox"]') !== null;
   for (const name of ['wheel', 'touchmove', 'pointerdown']) {
-    field.addEventListener(name, (event) => (byHand = inOptions(event)), { signal, capture: true, passive: true });
+    field.addEventListener(name, (event) => (byHand = inOptions(field, event)), {
+      signal,
+      capture: true,
+      passive: true,
+    });
   }
   field.addEventListener('keydown', () => (byHand = false), { signal, capture: true });
   // The options' own scroll event does not bubble.
   field.addEventListener(
     'scroll',
     (event) => {
-      const highlighted = inOptions(event) ? highlightedIn(field) : null;
+      const highlighted = inOptions(field, event) ? highlightedIn(field) : null;
       if (highlighted === null) return;
       const list = highlighted.options.getBoundingClientRect();
       const { top, bottom } = highlighted.choice.getBoundingClientRect();

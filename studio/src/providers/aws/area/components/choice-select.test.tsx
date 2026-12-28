@@ -4,7 +4,7 @@ import path from 'node:path';
 import Select from '@cloudscape-design/components/select';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider, useIsFetching } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -136,6 +136,21 @@ function dropdownText(): string {
 
 function statusText(): string {
   return select().findDropdown().findFooterRegion()?.getElement().textContent ?? '';
+}
+
+/** The one control in the footer of the field's own list, whose name is "Retry": Cloudscape's, or that of the box. */
+function onlyRetry(from: 'status' | 'box'): HTMLElement {
+  const dropdown = select().findDropdown();
+  const footer = (from === 'status' ? dropdown.findFooterRegion() : select().findDropdownFooter())?.getElement();
+  if (footer === undefined) throw new Error('no footer');
+  const retry =
+    from === 'status'
+      ? select().findErrorRecoveryButton()?.getElement()
+      : within(footer).getByRole('button', { name: 'Retry' });
+  if (retry === undefined) throw new Error('no "Retry"');
+  expect(within(footer).getAllByRole('button')).toEqual([retry]);
+  expect(retry).toHaveAccessibleName('Retry');
+  return retry;
 }
 
 function triggerText(): string {
@@ -2292,6 +2307,93 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
         expect(movesOfPage()).toEqual([]);
       });
 
+      const optionsList = () => {
+        const found = select().findDropdown().findOptionsContainer()?.getElement();
+        if (found === undefined) throw new Error('no options');
+        return found;
+      };
+      /** The developer scrolls the options, and the page only if the case says so afterwards. */
+      const SCROLL_OPTIONS = [
+        ['the wheel', () => fireEvent.wheel(optionsList(), { deltaY: 40 })],
+        [
+          'a finger',
+          () => {
+            fireEvent.pointerDown(optionsList());
+            fireEvent.touchMove(optionsList());
+          },
+        ],
+      ] as const;
+      const ONLY_OPTIONS = SCROLL_OPTIONS.flatMap(([by, move]) =>
+        CARRIED.map(([filtering, where, to]) => [by, filtering, where, move, to] as const),
+      );
+
+      it.each(ONLY_OPTIONS)(
+        'only the options scrolled by %s before it, filter "%s", the list carried %s → it closes, the choice kept',
+        async (_, filtering, __, move, to) => {
+          await resizeOnChoice(filtering);
+          move();
+          optionsList().scrollTop = 40;
+          fireEvent.scroll(optionsList());
+          await frames();
+          expect(isOpen()).toBe(true);
+          await layOut(to);
+          expect(isOpen()).toBe(false);
+          expect(select().findTrigger().getElement()).toHaveFocus();
+          expect(triggerText()).toContain('a');
+          expect(chosen).toEqual([thing('a')]);
+          places = FITS;
+          enter();
+          await waitFor(() => expectOptions({ a: 'a', b: 'b' }));
+          expect(holder(filtering)).toHaveFocus();
+        },
+      );
+
+      it.each(SCROLL_OPTIONS)(
+        'the options scrolled by %s, the page moved by its own layout with the list → it closes to its field',
+        async (_, move) => {
+          await resizeOnChoice('sent');
+          move();
+          places = BELOW;
+          act(() => {
+            for (const [tell, elements] of [...followers]) if (elements.has(document.body)) tell();
+          });
+          pageAt(300);
+          await frames();
+          expect(isOpen()).toBe(false);
+          expect(select().findTrigger().getElement()).toHaveFocus();
+          expect(chosen).toEqual([thing('a')]);
+        },
+      );
+
+      it.each(SCROLL_OPTIONS)(
+        'the options scrolled to their end by %s, and the page with them → list, focus and page stay as they are',
+        async (_, move) => {
+          await resizeOnChoice('sent');
+          move();
+          pageAt(300);
+          await layOut(BELOW);
+          expect(isOpen()).toBe(true);
+          expect(holder('sent')).toHaveFocus();
+          expect(movesOfPage()).toEqual([]);
+        },
+      );
+
+      it('the options scrolled away from the highlighted choice → the list closes to its field, the choice kept', async () => {
+        await resizeOnChoice('sent');
+        select().findFilteringInput()?.findNativeInput().keydown(40);
+        places = { ...FITS, choice: [140, 184] };
+        fireEvent.wheel(optionsList(), { deltaY: 400 });
+        places = { ...FITS, choice: [-300, -256] };
+        fireEvent.scroll(optionsList());
+        await frames();
+        expect(isOpen()).toBe(true);
+        await layOut({ ...FITS, choice: [-300, -256] });
+        expect(isOpen()).toBe(false);
+        expect(select().findTrigger().getElement()).toHaveFocus();
+        expect(triggerText()).toContain('a');
+        expect(chosen).toEqual([thing('a')]);
+      });
+
       it('the list closed and opened again before it → the new opening is left alone', async () => {
         await resizeOnChoice('sent');
         createWrapper(holder('sent')).keydown(27);
@@ -2338,7 +2440,7 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
         enter();
         await waitFor(() => expect(dropdownText()).toContain(REASON));
         read.mockResolvedValueOnce({ items: [thing('a')] });
-        screen.getByRole('button', { name: 'Retry' }).click();
+        onlyRetry(boxed ? 'box' : 'status').click();
         await waitFor(() => expectOptions({ a: 'a' }));
         expect(holder('sent')).toHaveFocus();
       });
@@ -2352,7 +2454,7 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
         await turn();
         expect(isOpen()).toBe(true);
         expect(holder('sent')).toHaveFocus();
-        expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+        expect(onlyRetry(boxed ? 'box' : 'status')).toBeInTheDocument();
       });
     });
   });
@@ -2441,6 +2543,58 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
       expect(movesOfPage()).toEqual([]);
       expect(scrollIntoView).not.toHaveBeenCalled();
       expect(holder(filtering)).toHaveFocus();
+    });
+
+    describe('the page at the end of a document that keeps its height', () => {
+      const END = 1400;
+      let at: number;
+      beforeEach(() => {
+        at = END;
+        vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => at);
+      });
+      /** The range as the browser tells it, in whole pixels. */
+      const stateEnd = (end: number) =>
+        vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockImplementation(() => end);
+      const ONE_UP = [
+        ['whole', END],
+        ['with a part of a pixel, the end told below it', END + 0.4],
+        ['with a part of a pixel, the end told above it', END - 0.4],
+      ] as const;
+
+      it.each(CASES.flatMap((given) => ONE_UP.map(([name, from]) => [...given, name, from] as const)))(
+        '%s, filter "%s", scrolled up by one pixel meanwhile, its place %s → it stays where it is',
+        async (outcome, filtering, _, from) => {
+          at = from;
+          stateEnd(END);
+          const { end, scrollIntoView } = await askForMore(filtering);
+          expect(at).toBe(from);
+          places = COVERED;
+          at = from - 1;
+          fireEvent.scroll(window);
+          expect(movesOfPage()).toEqual([]);
+          expect(holder(filtering)).toHaveFocus();
+          await end(outcome);
+          expectOutcome(outcome);
+          expect(at).toBe(from - 1);
+          expect(movesOfPage()).toEqual([]);
+          expect(scrollIntoView).not.toHaveBeenCalled();
+          expect(holder(filtering)).toHaveFocus();
+        },
+      );
+
+      it.each(CASES)('%s, filter "%s", the document then shorter → in sight again', async (outcome, filtering) => {
+        stateEnd(END);
+        const { end } = await askForMore(filtering);
+        stateEnd(END - 1);
+        at = END - 1;
+        places = COVERED;
+        fireEvent.scroll(window);
+        expect(movesOfPage()).toEqual([-40]);
+        places = {};
+        await end(outcome);
+        expectOutcome(outcome);
+        expect(holder(filtering)).toHaveFocus();
+      });
     });
 
     it.each(['answered', 'failed'] as const)(
@@ -2564,8 +2718,7 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
         await waitFor(() => expect(dropdownText()).toContain("The form's own words for other."));
         expect(shown()).toEqual(['None']);
         expect(dropdownText()).not.toContain('could not be loaded');
-        expect(screen.getAllByRole('button', { name: 'Retry' })).toHaveLength(1);
-        select().findErrorRecoveryButton()?.click();
+        onlyRetry('status').click();
         await waitFor(() => expect(shown()).toEqual(['None', 'a']));
       });
 
