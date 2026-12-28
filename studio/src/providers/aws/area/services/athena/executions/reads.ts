@@ -1,8 +1,11 @@
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+
 import { useAthenaListing, useAthenaRead, useAthenaWrite, type ReadKey } from '../queries';
 import { MAX_PAGE_SIZE, tokenPage } from '../shared/pages';
 import {
   BATCH_GET_QUERY_EXECUTION,
   batchGetQueryExecution,
+  canStopQueryExecution,
   GET_QUERY_EXECUTION,
   GET_QUERY_RESULTS,
   GET_QUERY_RUNTIME_STATISTICS,
@@ -15,6 +18,7 @@ import {
   stopQueryExecution,
   type ResultMode,
 } from './requests';
+import { afterRereadWait } from './reread';
 
 /** Every list of executions, in every group. */
 export const QUERY_EXECUTION_LISTS: ReadKey = [LIST_QUERY_EXECUTIONS];
@@ -49,25 +53,63 @@ export function useQueryExecutionHistory(workGroup: string, limit: number) {
   return { listing, summaries };
 }
 
+/**
+ * One execution, read again by itself until it has ended, each time after a longer wait. A failed read ends that until
+ * the developer asks again. Only the read is repeated, never the query.
+ */
 export function useQueryExecution(id: string) {
-  return useAthenaRead({
+  const { value, failure, loading, reading, refresh } = useAthenaRead({
     key: queryExecutionRead(id),
     read: (endpoint, signal) => getQueryExecution(endpoint, id, signal),
   });
+  const pending = canStopQueryExecution(value?.Status?.State);
+  const round = useRef(0);
+  const [byItself, setByItself] = useState(false);
+  const readAgain = useEffectEvent(() => {
+    round.current += 1;
+    setByItself(true);
+    refresh();
+  });
+  // Every answer is a new `value`, so each one that says it has not ended starts one more wait.
+  useEffect(
+    () => (pending && !reading ? afterRereadWait(round.current, () => readAgain()) : undefined),
+    [value, pending, reading],
+  );
+  /** Something changed, so the waits start from the shortest again. */
+  const watchClosely = () => {
+    round.current = 0;
+    setByItself(false);
+  };
+  return {
+    value,
+    failure,
+    loading,
+    /** A read that the developer's action started is in flight, with the answer before it still shown. */
+    refreshing: reading && !loading && !byItself,
+    refresh: () => {
+      watchClosely();
+      refresh();
+    },
+    watchClosely,
+  };
 }
 
-export function useQueryRuntimeStatistics(id: string, enabled: boolean) {
+/** `pending` is whether the execution has not ended. What was read before its end is read anew after it. */
+export function useQueryRuntimeStatistics(id: string, pending: boolean, enabled: boolean) {
   return useAthenaRead({
-    key: [GET_QUERY_RUNTIME_STATISTICS, id],
+    key: [GET_QUERY_RUNTIME_STATISTICS, id, pending],
     enabled,
     read: (endpoint, signal) => getQueryRuntimeStatistics(endpoint, id, signal),
   });
 }
 
-/** The results a page at a time. Its one item is the shown page, since a page says more than its rows. */
-export function useQueryResults(id: string, mode: ResultMode, enabled: boolean) {
+/**
+ * The results a page at a time. Its one item is the shown page, since a page says more than its rows. `pending` is as
+ * for the runtime statistics.
+ */
+export function useQueryResults(id: string, mode: ResultMode, pending: boolean, enabled: boolean) {
   return useAthenaListing({
-    key: [GET_QUERY_RESULTS, id, mode],
+    key: [GET_QUERY_RESULTS, id, mode, pending],
     enabled,
     read: async (endpoint, token, signal) => {
       const page = await getQueryResults(endpoint, { id, mode, token, limit: MAX_PAGE_SIZE }, signal);

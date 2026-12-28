@@ -1,5 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { present } from '../../../../../../test/home-test-kit';
@@ -15,8 +16,44 @@ import {
   type Input,
   type Pages,
 } from '../shared/athena-kit.test';
+import { AthenaVisit } from '../shared/athena-visit';
+import { useAthenaPage, type QueryDraft } from '../shared/visit';
 import { QueryExecutionPage } from './detail';
 import { QueryExecutionsPage } from './list';
+import { queryExecutionDraft } from './requests';
+import type * as Reread from './reread';
+
+interface Wait {
+  round: number;
+  reread: () => void;
+  running: boolean;
+}
+
+/** The waits between two reads of an execution. A case ends each by hand, so none rests on the time it takes. */
+const { waits } = vi.hoisted(() => ({ waits: [] as Wait[] }));
+
+vi.mock('./reread', async (original) => ({
+  ...(await original<typeof Reread>()),
+  afterRereadWait: (round: number, reread: () => void) => {
+    const wait: Wait = { round, reread, running: true };
+    waits.push(wait);
+    return () => {
+      wait.running = false;
+    };
+  },
+}));
+
+const running = () => waits.filter((wait) => wait.running);
+/** Ends the one wait that is running, and gives its round. */
+async function endWait(): Promise<number> {
+  const wait = await waitFor(() => {
+    expect(running()).toHaveLength(1);
+    return present(running()[0], 'a wait');
+  });
+  wait.running = false;
+  await act(async () => wait.reread());
+  return wait.round;
+}
 
 const GROUPS = 'ListWorkGroups';
 const LIST = 'ListQueryExecutions';
@@ -31,8 +68,26 @@ const DETAIL = itemPath(QUERY_EXECUTIONS_PATH, 'e1', 'a');
 const OTHER_DETAIL = itemPath(QUERY_EXECUTIONS_PATH, 'e2', 'a');
 const SUBMITTED = 1_798_419_221;
 
+let handed: QueryDraft | undefined;
+
+/** Stands for the query editor: it takes the draft of its visit and sends nothing. */
+function Editor() {
+  const { draft } = useAthenaPage().visit;
+  useEffect(() => {
+    handed = draft;
+  }, [draft]);
+  return <p>Editor</p>;
+}
+
 const pages: Pages = ({ pathname, connection }) => {
   if (pathname === QUERY_EXECUTIONS_PATH) return <QueryExecutionsPage connection={connection} />;
+  if (pathname === newPath(QUERY_EXECUTIONS_PATH)) {
+    return (
+      <AthenaVisit connection={connection}>
+        <Editor />
+      </AthenaVisit>
+    );
+  }
   const segment = new RegExp(`^${QUERY_EXECUTIONS_PATH}/item/([^/]+)$`).exec(pathname)?.[1];
   if (segment === undefined) return <p>Elsewhere</p>;
   return <QueryExecutionPage connection={connection} params={{ id: decodeURIComponent(segment) }} />;
@@ -48,6 +103,8 @@ const execution = (State: string, more: Input = {}, id = 'e1') =>
 const listed = (...QueryExecutionIds: string[]) => Response.json({ QueryExecutionIds });
 
 beforeEach(() => {
+  waits.length = 0;
+  handed = undefined;
   athena = new FakeAthena().install();
   athena.handlers[GROUPS] = paged('WorkGroups', [[{ Name: 'a' }, { Name: 'b' }]]);
   athena.handlers[BATCH] = batch;
@@ -429,7 +486,11 @@ describe('one execution', () => {
       );
     const view = renderAthena(athena, DETAIL, pages);
     await says('FAILED');
-    expect(pairs()).toMatchObject({ 'Error category': '2', 'Error type': '1301', Retryable: 'No' });
+    expect(pairs()).toMatchObject({
+      'Emulator error category code': '2',
+      'Emulator error type code': '1301',
+      Retryable: 'No',
+    });
     expect(page()).not.toMatch(/Could not load|secret_table/);
     await press('Show SQL');
     expect(page()).not.toContain('secret_table');
@@ -440,6 +501,38 @@ describe('one execution', () => {
     await view.go(OTHER_DETAIL);
     await screen.findByRole('button', { name: 'Show diagnostics' });
     expect(page()).not.toContain('secret_table');
+  });
+
+  it('leads with the state, what went wrong and the results, the settings closed after them', async () => {
+    athena.handlers[GET] = () =>
+      execution('FAILED', { ...FULL, Status: { State: 'FAILED', StateChangeReason: 'Reason' } });
+    renderAthena(athena, DETAIL, pages);
+    await says('FAILED');
+    expect(screen.getAllByRole('heading', { level: 2 }).map(({ textContent }) => textContent)).toEqual([
+      'Overview',
+      'Diagnostics',
+      'Results',
+      'SQL',
+      'Result settings',
+      'Execution statistics',
+      'Runtime statistics',
+    ]);
+    for (const name of [/^Result settings/, /^Execution statistics/]) {
+      expect(screen.getByRole('button', { name })).toHaveAttribute('aria-expanded', 'false');
+    }
+  });
+
+  it('leads back to the history of the group when it cannot be read, beside the reason and Retry', async () => {
+    athena.handlers[GET] = () => refused('InvalidRequestException', 'QueryExecution e1 was not found');
+    renderAthena(athena, DETAIL, pages);
+    await says(/QueryExecution e1 was not found/);
+    expect(page()).toContain('InvalidRequestException');
+    expect(screen.getByRole('link', { name: 'Query executions' })).toHaveAttribute('href', HISTORY);
+    expect(screen.queryByRole('button', { name: 'Open in query editor' })).toBeNull();
+    athena.handlers[GET] = () => execution('SUCCEEDED');
+    await press('Retry');
+    await says('SUCCEEDED');
+    expect(screen.queryByRole('link', { name: 'Query executions' })).toBeNull();
   });
 
   it('shows nothing of the execution before, not even its late answer', async () => {
@@ -470,11 +563,188 @@ describe('one execution', () => {
   });
 });
 
+describe('an execution that has not ended', () => {
+  const ended = () => screen.queryAllByText(/^Query execution ended\./).map(({ textContent }) => textContent);
+
+  it('is read again after longer and longer waits until it ends, and its end is announced once', async () => {
+    const answer = athena.hold(GET);
+    renderAthena(athena, DETAIL, pages);
+    await answer(0, execution('QUEUED'));
+    await says('QUEUED');
+    expect(await endWait()).toBe(0);
+    await waitFor(() => expect(athena.asks(GET)).toHaveLength(2));
+    // The answer before stays, and nothing says that a read goes on.
+    expect(pairs().State).toBe('QUEUED');
+    expect(page()).not.toContain('Refreshing query execution');
+    await answer(1, execution('RUNNING'));
+    await says('RUNNING');
+    expect(await endWait()).toBe(1);
+    await answer(2, execution('RUNNING'));
+    expect(await endWait()).toBe(2);
+    expect(ended()).toEqual([]);
+    await answer(3, execution('SUCCEEDED'));
+    await says('SUCCEEDED');
+    expect(ended()).toEqual(['Query execution ended. State: SUCCEEDED.']);
+    expect(running()).toEqual([]);
+    await press('Refresh');
+    await answer(4, execution('SUCCEEDED'));
+    expect(ended()).toEqual(['Query execution ended. State: SUCCEEDED.']);
+    expect(running()).toEqual([]);
+    const asked = { operation: GET, input: { QueryExecutionId: 'e1' } };
+    expect(athena.sent).toEqual([asked, asked, asked, asked, asked]);
+  });
+
+  it.each(['SUCCEEDED', 'FAILED', 'CANCELLED'])('is not what %s is: read once, no end announced', async (state) => {
+    athena.handlers[GET] = () => execution(state);
+    renderAthena(athena, DETAIL, pages);
+    await says(state);
+    expect(waits).toEqual([]);
+    expect(ended()).toEqual([]);
+  });
+
+  it('starts from the shortest wait again after Refresh', async () => {
+    athena.handlers[GET] = () => execution('RUNNING');
+    renderAthena(athena, DETAIL, pages);
+    expect(await endWait()).toBe(0);
+    await waitFor(() => expect(running().map(({ round }) => round)).toEqual([1]));
+    await press('Refresh');
+    await waitFor(() => expect(running().map(({ round }) => round)).toEqual([0]));
+  });
+
+  it('is left alone after a failed read, until Retry', async () => {
+    athena.handlers[GET] = () => execution('RUNNING');
+    renderAthena(athena, DETAIL, pages);
+    await says('RUNNING');
+    athena.handlers[GET] = () => refused('InternalServerException', 'Try later.', 500);
+    await endWait();
+    await says('Could not load query execution.');
+    expect(running()).toEqual([]);
+    expect(ended()).toEqual([]);
+    athena.handlers[GET] = () => execution('RUNNING');
+    await press('Retry');
+    await says('RUNNING');
+    await waitFor(() => expect(running()).toHaveLength(1));
+  });
+
+  it('is no longer waited for once its page is left', async () => {
+    athena.handlers[GET] = ({ QueryExecutionId: id }) =>
+      execution(id === 'e1' ? 'RUNNING' : 'SUCCEEDED', {}, String(id));
+    const view = renderAthena(athena, DETAIL, pages);
+    await waitFor(() => expect(running()).toHaveLength(1));
+    await view.go(OTHER_DETAIL);
+    await says('SUCCEEDED');
+    expect(running()).toEqual([]);
+    expect(ended()).toEqual([]);
+  });
+
+  it('has its open results and runtime statistics read anew once it ends', async () => {
+    athena.handlers[GET] = () => execution('RUNNING');
+    athena.handlers[RESULTS] = () => refused('InvalidRequestException', 'Query has not yet finished.');
+    athena.handlers[RUNTIME] = () => Response.json({ QueryRuntimeStatistics: { Rows: { OutputRows: 1 } } });
+    renderAthena(athena, DETAIL, pages);
+    await screen.findByRole('button', { name: 'Show results' });
+    await press('Show results');
+    await says(/Query has not yet finished\./);
+    await press('Show runtime statistics');
+    await waitFor(() => expect(pairs()['Output rows']).toBe('1'));
+    athena.handlers[GET] = () => execution('SUCCEEDED');
+    athena.handlers[RESULTS] = () => Response.json({ ResultSet: { Rows: [{ Data: [{ VarCharValue: 'done' }] }] } });
+    athena.handlers[RUNTIME] = () => Response.json({ QueryRuntimeStatistics: { Rows: { OutputRows: 2 } } });
+    await endWait();
+    await says('done');
+    await waitFor(() => expect(pairs()['Output rows']).toBe('2'));
+    expect(page()).not.toContain('Query has not yet finished.');
+    expect(athena.asks(RESULTS)).toHaveLength(2);
+    expect(athena.asks(RUNTIME)).toHaveLength(2);
+  });
+});
+
+describe('the wait before an execution is read again', () => {
+  it('doubles from one second to fifteen, and can be called off', async () => {
+    const { afterRereadWait, rereadWait } = await vi.importActual<typeof Reread>('./reread');
+    expect([0, 1, 2, 3, 4, 40].map(rereadWait)).toEqual([1000, 2000, 4000, 8000, 15_000, 15_000]);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const reread = vi.fn();
+      afterRereadWait(1, reread);
+      const calledOff = vi.fn();
+      afterRereadWait(1, calledOff)();
+      vi.advanceTimersByTime(1999);
+      expect(reread).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(reread).toHaveBeenCalledTimes(1);
+      vi.runAllTimers();
+      expect(reread).toHaveBeenCalledTimes(1);
+      expect(calledOff).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('a copy for the query editor', () => {
+  const SQL = '  SELECT secret\r\nFROM t -- é ';
+  const parameters = ["'b'", '1', "'b'"];
+
+  it.each([
+    ['the whole context', { Catalog: 'c', Database: 'd' }, { catalog: 'c', database: 'd' }],
+    ['a database alone', { Database: 'd' }, { database: 'd' }],
+    ['a catalog alone', { Catalog: 'c' }, { catalog: 'c' }],
+    ['no context', undefined, {}],
+  ])('holds %s as returned, and nothing else of the execution', (_what, QueryExecutionContext, context) => {
+    const returned = {
+      Query: SQL,
+      WorkGroup: 'b',
+      ...(QueryExecutionContext && { QueryExecutionContext }),
+      ResultConfiguration: { OutputLocation: 's3://results/' },
+      Status: { State: 'FAILED' as const, StateChangeReason: 'secret' },
+    };
+    const copy = { kind: 'execution', workGroup: 'b', sql: SQL, ...context };
+    expect(queryExecutionDraft(returned)).toStrictEqual(copy);
+    expect(queryExecutionDraft({ ...returned, ExecutionParameters: parameters })).toStrictEqual({
+      ...copy,
+      parameters,
+    });
+  });
+
+  it.each(['SUCCEEDED', 'FAILED', 'RUNNING'])('opens unsent in the group of the execution: %s', async (state) => {
+    athena.handlers[GET] = () =>
+      execution(state, {
+        Query: SQL,
+        WorkGroup: 'b',
+        QueryExecutionContext: { Database: 'd' },
+        ExecutionParameters: parameters,
+        ResultConfiguration: { OutputLocation: 's3://results/' },
+      });
+    const view = renderAthena(athena, DETAIL, pages);
+    await screen.findByRole('button', { name: 'Open in query editor' });
+    expect(page()).not.toContain('secret');
+    await press('Open in query editor');
+    await says('Editor');
+    expect(view.address()).toBe(newPath(QUERY_EXECUTIONS_PATH, 'b'));
+    expect(handed).toStrictEqual({ kind: 'execution', workGroup: 'b', sql: SQL, database: 'd', parameters });
+    expect(JSON.stringify(view.router.state.location)).not.toContain('secret');
+    expect(announced()).not.toContain('secret');
+    expect(athena.sent.map(({ operation }) => operation)).toEqual([GET]);
+  });
+
+  it.each([
+    ['SQL', { WorkGroup: 'b' }],
+    ['SQL text', { Query: '', WorkGroup: 'b' }],
+    ['work group', { Query: SQL }],
+    ['work group name', { Query: SQL, WorkGroup: '' }],
+  ])('is not offered without the %s', async (_what, returned) => {
+    expect(queryExecutionDraft(returned)).toBeUndefined();
+    athena.handlers[GET] = () => execution('SUCCEEDED', returned);
+    renderAthena(athena, DETAIL, pages);
+    await says('SUCCEEDED');
+    expect(screen.queryByRole('button', { name: 'Open in query editor' })).toBeNull();
+  });
+});
+
 describe('a stop', () => {
   const dialog = () => screen.getByRole('dialog');
   const confirm = () => within(dialog()).getByRole('button', { name: 'Stop query execution' });
-  const type = (value: string) =>
-    act(async () => fireEvent.change(within(dialog()).getByRole('textbox'), { target: { value } }));
   const openStop = async () => {
     await screen.findByRole('button', { name: 'Stop' });
     await press('Stop');
@@ -482,7 +752,6 @@ describe('a stop', () => {
   };
   const stopIt = async () => {
     await openStop();
-    await type('e1');
     await act(async () => fireEvent.click(confirm()));
   };
 
@@ -503,17 +772,74 @@ describe('a stop', () => {
     expect(screen.queryByRole('button', { name: 'Stop' }) !== null).toBe(offered);
   });
 
-  it('sends nothing for a wrong ID or a cancelled dialog', async () => {
+  it('asks with the ID shown and nothing to type, and sends nothing when cancelled', async () => {
     renderAthena(athena, DETAIL, pages);
     await openStop();
     expect(dialog().textContent).toContain('Stop query execution e1 in the local emulator?');
-    await type('E1');
-    expect(confirm()).toBeDisabled();
-    fireEvent.click(confirm());
-    await type('e1');
+    expect(within(dialog()).queryByRole('textbox')).toBeNull();
+    const stale = confirm();
     await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' })));
     expect(screen.queryByRole('dialog')).toBeNull();
+    await act(async () => fireEvent.click(stale));
     expect(athena.asks(STOP)).toEqual([]);
+  });
+
+  it('is not confirmed for another execution by a dialog of the one before', async () => {
+    const view = renderAthena(athena, DETAIL, pages);
+    await openStop();
+    const stale = confirm();
+    await view.go(OTHER_DETAIL);
+    await screen.findByRole('button', { name: 'Stop' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await act(async () => fireEvent.click(stale));
+    expect(athena.asks(STOP)).toEqual([]);
+  });
+
+  it.each([
+    ['has ended', () => execution('SUCCEEDED'), /can no longer be stopped\..*Its state is now SUCCEEDED\./],
+    [
+      'cannot be read',
+      () => refused('InternalServerException', 'Try later.', 500),
+      /The current state is not known\..*refresh/,
+    ],
+  ])('is not confirmed once a read says that the execution %s', async (_what, after, reason) => {
+    renderAthena(athena, DETAIL, pages);
+    await openStop();
+    const stale = confirm();
+    athena.handlers[GET] = after;
+    await endWait();
+    await waitFor(() => expect(dialog().textContent).toMatch(reason));
+    expect(confirm()).toBeDisabled();
+    await act(async () => fireEvent.click(stale));
+    await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' })));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).toHaveFocus());
+    expect(athena.asks(STOP)).toEqual([]);
+    expect(flashText()).toBe('');
+  });
+
+  it('gives the focus of its button to Refresh when the execution ends', async () => {
+    renderAthena(athena, DETAIL, pages);
+    const button = await screen.findByRole('button', { name: 'Stop' });
+    act(() => button.focus());
+    athena.handlers[GET] = () => execution('SUCCEEDED');
+    await endWait();
+    await says('SUCCEEDED');
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Refresh' })).toHaveFocus();
+  });
+
+  it('keeps the reason of a refusal when the execution ends after it', async () => {
+    athena.handlers[STOP] = () => refused('InvalidRequestException', 'Not now.');
+    renderAthena(athena, DETAIL, pages);
+    await stopIt();
+    await within(dialog()).findByText('Stop query execution failed.');
+    athena.handlers[GET] = () => execution('FAILED');
+    await endWait();
+    await waitFor(() => expect(dialog().textContent).toContain('Its state is now FAILED.'));
+    expect(dialog().textContent).toContain('InvalidRequestException: Not now.');
+    expect(confirm()).toBeDisabled();
+    expect(athena.asks(STOP)).toHaveLength(1);
   });
 
   it.each([
@@ -792,6 +1118,18 @@ describe('the results', () => {
     await answer(2, page1('late path'));
     expect(page()).not.toMatch(/late path|a path/);
     expect(athena.asks(RESULTS)).toHaveLength(3);
+  });
+
+  it('stay open while the execution itself cannot be read', async () => {
+    athena.handlers[RESULTS] = () => Response.json({ ResultSet: { Rows: rowsOf([text('kept')]) } });
+    renderAthena(athena, DETAIL, pages);
+    await openResults();
+    await says('kept');
+    athena.handlers[GET] = () => refused('InternalServerException', 'Try later.', 500);
+    await press('Refresh');
+    await says('Could not load query execution.');
+    screen.getByText('kept');
+    expect(athena.asks(RESULTS)).toHaveLength(1);
   });
 
   it('show the refusal of one mode and keep the other usable', async () => {

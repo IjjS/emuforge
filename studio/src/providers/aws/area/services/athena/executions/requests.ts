@@ -16,6 +16,7 @@ import type { TokenPage } from '../../../components/use-token-listing';
 import { joinBatch, type BatchRow } from '../shared/batch';
 import { sendAthena, sendAthenaOnce, unreadable } from '../shared/client';
 import { pageInput, tokenPage, type PageRequest } from '../shared/pages';
+import type { QueryDraft } from '../shared/visit';
 
 export const LIST_QUERY_EXECUTIONS = 'ListQueryExecutions';
 export const BATCH_GET_QUERY_EXECUTION = 'BatchGetQueryExecution';
@@ -165,6 +166,27 @@ export async function getQueryResults(
 /** Whether a stop can still change what becomes of an execution in `state`. */
 export function canStopQueryExecution(state: string | undefined): boolean {
   return state === 'QUEUED' || state === 'RUNNING';
+}
+
+/**
+ * An unsent copy of the query for the editor, whatever became of the execution. It has only what the read returned: a
+ * missing catalog, database or parameter stays missing. `undefined` without the SQL or the work group.
+ */
+export function queryExecutionDraft({
+  Query: sql,
+  WorkGroup: workGroup,
+  QueryExecutionContext: context,
+  ExecutionParameters: parameters,
+}: QueryExecution): Extract<QueryDraft, { kind: 'execution' }> | undefined {
+  if (!sql || !workGroup) return undefined;
+  return {
+    kind: 'execution',
+    workGroup,
+    sql,
+    ...(context?.Catalog !== undefined && { catalog: context.Catalog }),
+    ...(context?.Database !== undefined && { database: context.Database }),
+    ...(parameters !== undefined && { parameters: [...parameters] }),
+  };
 }
 
 export type ExecutionPhase = 'waiting' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'unknown';
