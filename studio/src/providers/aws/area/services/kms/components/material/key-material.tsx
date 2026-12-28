@@ -228,34 +228,36 @@ export function KeyMaterial({
 
   return (
     <>
-      {fromPrimary && (
-        <ReplicaTarget
-          connection={connection}
-          keyId={place.source.keyId}
-          home={place.home}
-          metadata={metadata}
-          read={replica}
-          action={action(offered.label, offeredReason, () => {
-            // The dialog decides from the read of its own opening.
-            replica.startOver();
-            setOpen(offered.action);
-          })}
-        />
-      )}
-      {records ? (
-        <MaterialRecords connection={connection} place={place} revision={revision} actions={actions} />
-      ) : (
-        <Container
-          header={
-            <Header variant="h2" actions={actions}>
-              {TITLE}
-            </Header>
-          }
-        >
-          KMS keeps no material records for this key spec. The key status and key configuration show what it returns of
-          the imported material.
-        </Container>
-      )}
+      <SpaceBetween size="l">
+        {fromPrimary && (
+          <ReplicaTarget
+            connection={connection}
+            keyId={place.source.keyId}
+            home={place.home}
+            metadata={metadata}
+            read={replica}
+            action={action(offered.label, offeredReason, () => {
+              // The dialog decides from the read of its own opening.
+              replica.startOver();
+              setOpen(offered.action);
+            })}
+          />
+        )}
+        {records ? (
+          <MaterialRecords connection={connection} place={place} revision={revision} actions={actions} />
+        ) : (
+          <Container
+            header={
+              <Header variant="h2" actions={actions}>
+                {TITLE}
+              </Header>
+            }
+          >
+            KMS keeps no material records for this key spec. The key status and key configuration show what it returns
+            of the imported material.
+          </Container>
+        )}
+      </SpaceBetween>
       {open === 'import' && <ImportMaterialDialog {...dialogProps} blockedReason={importReason} />}
       {(open === 'stage' || open === 'sync' || open === 'reimport') && (
         <ReplicaImportDialog {...dialogProps} read={replica} action={open} blockedReason={changes.held ?? waitReason} />

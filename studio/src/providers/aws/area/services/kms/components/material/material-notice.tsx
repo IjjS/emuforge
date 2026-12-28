@@ -1,6 +1,7 @@
 import Alert from '@cloudscape-design/components/alert';
 import Button from '@cloudscape-design/components/button';
 import SpaceBetween from '@cloudscape-design/components/space-between';
+import TextContent from '@cloudscape-design/components/text-content';
 
 import { ValueText } from '../../../../components/value-text';
 import type { KeyMaterial } from '../../material-api';
@@ -24,11 +25,23 @@ export function materialAnnouncement(held: HeldImport | undefined): string {
   return held === undefined ? '' : (held.confirmed ?? UNVERIFIED[held.selected.action]);
 }
 
-function listText(materials: readonly KeyMaterial[]): string {
-  if (materials.length === 0) return 'no material records';
-  return materials
-    .map(({ KeyMaterialId, KeyMaterialState }) => `${KeyMaterialId ?? 'no ID'} ${KeyMaterialState ?? 'no state'}`)
-    .join(', ');
+/** The records of one key as they were returned, one to a line, so long IDs can be compared. */
+function Records({ of, materials }: { of: string; materials: readonly KeyMaterial[] }) {
+  if (materials.length === 0) return <div>{of} lists no material records.</div>;
+  return (
+    <TextContent>
+      {of} lists:
+      <ul aria-label={`Material records: ${of}`}>
+        {materials.map(({ KeyMaterialId, KeyMaterialState }, index) => (
+          // Records can repeat an ID or have none.
+          <li key={index}>
+            <ValueText kind="name" value={KeyMaterialId} none="No ID" />{' '}
+            <ValueText kind="fixed" value={KeyMaterialState} none="no state" />
+          </li>
+        ))}
+      </ul>
+    </TextContent>
+  );
 }
 
 /**
@@ -74,14 +87,8 @@ export function MaterialNotice({
             </div>
             {answer?.outcome === 'complete' && (
               <>
-                <div>
-                  This replica lists <ValueText kind="text" value={listText(answer.replica.materials)} />.
-                </div>
-                {answer.primary !== undefined && (
-                  <div>
-                    Its primary lists <ValueText kind="text" value={listText(answer.primary.materials)} />.
-                  </div>
-                )}
+                <Records of="This replica" materials={answer.replica.materials} />
+                {answer.primary !== undefined && <Records of="Its primary" materials={answer.primary.materials} />}
               </>
             )}
           </SpaceBetween>

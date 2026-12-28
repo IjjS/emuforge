@@ -250,6 +250,11 @@ const panel = () => {
   return container?.getElement().textContent ?? '';
 };
 const materialNotice = () => screen.queryByRole('group', { name: 'Requested material' });
+/** The replica's records as the notice lists them. */
+const listed = () => {
+  const list = screen.queryByRole('list', { name: 'Material records: This replica' });
+  return list === null ? [] : [...list.children].map((item) => item.textContent);
+};
 
 function status() {
   const item = content()
@@ -912,7 +917,7 @@ describe('the reads after an accepted import', () => {
       held: nextPending,
       settle: (held: World) => regionalOf(held, WEST).materials.push(pending(M9)),
       warning: NOT_PENDING,
-      rows: `${M1} CURRENT, ${M9} PENDING_ROTATION`,
+      rows: [`${M1} CURRENT`, `${M9} PENDING_ROTATION`],
       then: STAGE,
     },
     {
@@ -921,7 +926,7 @@ describe('the reads after an accepted import', () => {
       held: nextPending,
       settle: () => undefined,
       warning: NOT_PENDING,
-      rows: `${M1} CURRENT`,
+      rows: [`${M1} CURRENT`],
       then: STAGE,
     },
     {
@@ -933,7 +938,7 @@ describe('the reads after an accepted import', () => {
         held.keys[EAST] = using(M3, [older(M1), current(M3)]);
       },
       warning: NOT_PENDING,
-      rows: `${M1} CURRENT, ${M2} PENDING_ROTATION`,
+      rows: [`${M1} CURRENT`, `${M2} PENDING_ROTATION`],
       then: STAGE,
     },
     {
@@ -946,7 +951,7 @@ describe('the reads after an accepted import', () => {
         held.primary = CAPE;
       },
       warning: NOT_PENDING,
-      rows: `${M1} CURRENT, ${M2} PENDING_ROTATION`,
+      rows: [`${M1} CURRENT`, `${M2} PENDING_ROTATION`],
       then: SYNC,
     },
     {
@@ -955,7 +960,7 @@ describe('the reads after an accepted import', () => {
       held: () => behind([pending(M2)]),
       settle: () => undefined,
       warning: NOT_SYNCED,
-      rows: `${M1} CURRENT, ${M2} PENDING_ROTATION`,
+      rows: [`${M1} CURRENT`, `${M2} PENDING_ROTATION`],
       then: SYNC,
     },
   ])(
@@ -963,7 +968,7 @@ describe('the reads after an accepted import', () => {
     async ({ action, held, settle, warning, rows, then }) => {
       const page = await importInto(held(), action, settle);
       await waitFor(() => expect(materialNotice()).not.toBeNull());
-      await waitFor(() => expect(materialNotice()).toHaveTextContent(rows));
+      await waitFor(() => expect(listed()).toEqual(rows));
       expect(materialNotice()).toHaveTextContent(warning);
       expect(flashText()).toContain(REQUESTED);
       expect(text()).not.toContain('is pending on this replica');
