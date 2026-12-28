@@ -1084,7 +1084,12 @@ describe('a write in flight', () => {
     submit();
     await waitFor(() => expect(inputsOf('CreateDBSubnetGroup')).toEqual([FILLED]));
     submit();
-    fireEvent.keyDown(input(NAME), { key: 'Enter', keyCode: 13 });
+    // The button is held while the creation is in flight, so the form itself is submitted again, as Enter in it does.
+    const { form } = input(NAME);
+    const resubmitted = vi.fn();
+    form?.addEventListener('submit', resubmitted);
+    await act(async () => form?.requestSubmit());
+    expect(resubmitted).toHaveBeenCalledOnce();
     expect(flashes('success')).toEqual([]);
     expect(router.state.location.pathname).toBe(CREATE_PATH);
     await act(async () => write.give(groupXml(group('app-net'))));
