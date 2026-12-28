@@ -1,0 +1,806 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { present } from '../../../../../../test/home-test-kit';
+import { creationDateText } from '../../../components/format-date';
+import { itemPath, listPath, newPath, QUERY_EXECUTIONS_PATH, WORK_GROUPS_PATH } from '../paths';
+import {
+  choiceField,
+  FakeAthena,
+  flashText,
+  paged,
+  refused,
+  renderAthena,
+  type Input,
+  type Pages,
+} from '../shared/athena-kit.test';
+import { QueryExecutionPage } from './detail';
+import { QueryExecutionsPage } from './list';
+
+const GROUPS = 'ListWorkGroups';
+const LIST = 'ListQueryExecutions';
+const BATCH = 'BatchGetQueryExecution';
+const GET = 'GetQueryExecution';
+const STOP = 'StopQueryExecution';
+const RUNTIME = 'GetQueryRuntimeStatistics';
+const RESULTS = 'GetQueryResults';
+
+const HISTORY = listPath(QUERY_EXECUTIONS_PATH, 'a');
+const DETAIL = itemPath(QUERY_EXECUTIONS_PATH, 'e1', 'a');
+const OTHER_DETAIL = itemPath(QUERY_EXECUTIONS_PATH, 'e2', 'a');
+const SUBMITTED = 1_798_419_221;
+
+const pages: Pages = ({ pathname, connection }) => {
+  if (pathname === QUERY_EXECUTIONS_PATH) return <QueryExecutionsPage connection={connection} />;
+  const segment = new RegExp(`^${QUERY_EXECUTIONS_PATH}/item/([^/]+)$`).exec(pathname)?.[1];
+  if (segment === undefined) return <p>Elsewhere</p>;
+  return <QueryExecutionPage connection={connection} params={{ id: decodeURIComponent(segment) }} />;
+};
+
+let athena: FakeAthena;
+
+const summary = (QueryExecutionId: string, State = 'SUCCEEDED') => ({ QueryExecutionId, Status: { State } });
+const batch = ({ QueryExecutionIds: ids }: Input) =>
+  Response.json({ QueryExecutions: (ids as string[]).map((id) => summary(id)) });
+const execution = (State: string, more: Input = {}, id = 'e1') =>
+  Response.json({ QueryExecution: { ...summary(id, State), ...more } });
+const listed = (...QueryExecutionIds: string[]) => Response.json({ QueryExecutionIds });
+
+beforeEach(() => {
+  athena = new FakeAthena().install();
+  athena.handlers[GROUPS] = paged('WorkGroups', [[{ Name: 'a' }, { Name: 'b' }]]);
+  athena.handlers[BATCH] = batch;
+  athena.handlers[GET] = ({ QueryExecutionId }) => execution('SUCCEEDED', {}, String(QueryExecutionId));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const press = (name: string) => act(async () => fireEvent.click(screen.getByRole('button', { name })));
+const says = (text: string | RegExp) => screen.findByText(text);
+const page = () => document.body.textContent;
+const tables = () => createWrapper().findAllTables();
+const table = (label: string) =>
+  present(
+    tables().find((each) => each.find('table')?.getElement().getAttribute('aria-label') === label),
+    `the table ${label}`,
+  );
+const cells = (label: string) =>
+  table(label)
+    .findRows()
+    .map((row) => [...row.getElement().children].map(({ textContent }) => textContent));
+const headers = (label: string) =>
+  table(label)
+    .findColumnHeaders()
+    .map((header) => header.getElement().textContent);
+const shows = (...ids: string[]) => waitFor(() => expect(cells('Query executions').map(([id]) => id)).toEqual(ids));
+const pairs = () =>
+  Object.fromEntries(
+    createWrapper()
+      .findAllKeyValuePairs()
+      .flatMap((list) => list.findItems())
+      .map((item) => [
+        present(item.findLabel(), 'a label').getElement().textContent,
+        present(item.findValue(), 'a value').getElement().textContent,
+      ]),
+  );
+/** What the page says by itself: every live region and alert. */
+const announced = () =>
+  [...document.querySelectorAll('[aria-live], [role="status"], [role="alert"]')]
+    .map(({ textContent }) => textContent)
+    .join('|');
+
+describe('the history of a work group', () => {
+  it('shows each summary beside its ID, in the order of the list, with no SQL and no diagnostics', async () => {
+    athena.handlers[LIST] = () => listed('e1', 'e2', 'e3');
+    athena.handlers[BATCH] = () =>
+      Response.json({
+        QueryExecutions: [
+          {
+            ...summary('e3', 'FAILED'),
+            Query: 'SELECT secret',
+            Status: {
+              State: 'FAILED',
+              StateChangeReason: 'secret_table is missing',
+              AthenaError: { ErrorMessage: 'secret_table' },
+            },
+          },
+          {
+            QueryExecutionId: 'e1',
+            WorkGroup: 'a',
+            Query: 'SELECT secret',
+            Status: { State: 'SUCCEEDED', SubmissionDateTime: SUBMITTED },
+            Statistics: { TotalExecutionTimeInMillis: 1500, DataScannedInBytes: 0 },
+          },
+        ],
+        UnprocessedQueryExecutionIds: [
+          { QueryExecutionId: 'e2', ErrorCode: 'INVALID_INPUT', ErrorMessage: 'It is gone.' },
+        ],
+      });
+    renderAthena(athena, HISTORY, pages);
+    await says(/It is gone\./);
+    expect(headers('Query executions')).toEqual([
+      'Query execution ID',
+      'State',
+      'Submitted',
+      'Duration',
+      'Data scanned',
+      'Work group',
+    ]);
+    expect(cells('Query executions')).toEqual([
+      ['e1', 'SUCCEEDED', creationDateText(new Date(SUBMITTED * 1000)), '1,500 ms', '0 bytes', 'a'],
+      ['e2', 'Details unavailableINVALID_INPUT: It is gone.', '', '', '', ''],
+      ['e3', 'FAILED', '-', '-', '-', '-'],
+    ]);
+    expect(page()).not.toMatch(/secret/);
+    expect(screen.getByRole('link', { name: 'e2' })).toHaveAttribute(
+      'href',
+      itemPath(QUERY_EXECUTIONS_PATH, 'e2', 'a'),
+    );
+    expect(athena.asks(BATCH)).toEqual([{ QueryExecutionIds: ['e1', 'e2', 'e3'] }]);
+  });
+
+  it('goes through the pages by their tokens, with one batch for each page read', async () => {
+    athena.handlers[LIST] = paged('QueryExecutionIds', [['e1', 'e2'], ['e3']] as unknown as Input[][]);
+    renderAthena(athena, HISTORY, pages);
+    await shows('e1', 'e2');
+    await press('Next page');
+    await shows('e3');
+    await press('Previous page');
+    await shows('e1', 'e2');
+    await press('Refresh');
+    await waitFor(() => expect(athena.asks(BATCH)).toHaveLength(4));
+    const first = { WorkGroup: 'a', MaxResults: 25 };
+    expect(athena.asks(LIST)).toEqual([first, { ...first, NextToken: 't1' }, first, first]);
+    const both = { QueryExecutionIds: ['e1', 'e2'] };
+    expect(athena.asks(BATCH)).toEqual([both, { QueryExecutionIds: ['e3'] }, both, both]);
+  });
+
+  it('starts again from the first page, with the chosen size and with another group', async () => {
+    athena.handlers[LIST] = paged('QueryExecutionIds', [['e1'], ['e2']] as unknown as Input[][]);
+    const view = renderAthena(athena, HISTORY, pages);
+    await shows('e1');
+    await press('Next page');
+    await shows('e2');
+    const preferences = present(createWrapper().findCollectionPreferences(), 'the preferences');
+    await act(async () => preferences.findTriggerButton().click());
+    const modal = present(preferences.findModal(), 'the dialog');
+    await act(async () =>
+      present(modal.findPageSizePreference()?.findOptions()[3] ?? null, '50')
+        .findNativeInput()
+        .click(),
+    );
+    await act(async () => present(modal.findConfirmButton(), 'Confirm').click());
+    await shows('e1');
+    expect(athena.asks(LIST).at(-1)).toEqual({ WorkGroup: 'a', MaxResults: 50 });
+    await press('Next page');
+    await shows('e2');
+    await choiceField('Work group').choose('b');
+    await shows('e1');
+    expect(view.address()).toBe(listPath(QUERY_EXECUTIONS_PATH, 'b'));
+    expect(athena.asks(LIST).at(-1)).toEqual({ WorkGroup: 'b', MaxResults: 50 });
+  });
+
+  it('keeps the links when the summaries fail, and reads those alone again', async () => {
+    athena.handlers[LIST] = () => listed('e1', 'e2');
+    athena.handlers[BATCH] = () => refused('InternalServerException', 'Try later.', 500);
+    renderAthena(athena, HISTORY, pages);
+    await says('Could not load query execution details.');
+    expect(cells('Query executions').map(([id, state]) => [id, state])).toEqual([
+      ['e1', 'Details unavailable'],
+      ['e2', 'Details unavailable'],
+    ]);
+    athena.handlers[BATCH] = batch;
+    await press('Retry');
+    await waitFor(() => expect(cells('Query executions')[1]?.[1]).toBe('SUCCEEDED'));
+    expect(athena.asks(LIST)).toHaveLength(1);
+    expect(athena.asks(BATCH)).toHaveLength(2);
+  });
+
+  it('asks for no summaries of an empty list, and leads to a new query in the group', async () => {
+    const answer = athena.hold(LIST);
+    const view = renderAthena(athena, HISTORY, pages);
+    await says('Loading query executions…');
+    await answer(0, listed());
+    await says('No query executions found.');
+    expect(athena.asks(BATCH)).toEqual([]);
+    await act(async () => fireEvent.click(screen.getByRole('link', { name: 'Run query' })));
+    expect(view.address()).toBe(newPath(QUERY_EXECUTIONS_PATH, 'a'));
+  });
+
+  it('offers the way back from a further page that came back empty', async () => {
+    athena.handlers[LIST] = paged('QueryExecutionIds', [['e1'], []] as unknown as Input[][]);
+    renderAthena(athena, HISTORY, pages);
+    await shows('e1');
+    await press('Next page');
+    await says('No query executions found on this page.');
+    await press('Previous');
+    await shows('e1');
+  });
+
+  it('shows nothing of the group or target before, not even a late answer', async () => {
+    athena.handlers[LIST] = () => listed('old');
+    const view = renderAthena(athena, HISTORY, pages);
+    await shows('old');
+    const answer = athena.hold(LIST);
+    await press('Refresh');
+    await view.go(listPath(QUERY_EXECUTIONS_PATH, 'b'));
+    await waitFor(() => expect(athena.asks(LIST)).toHaveLength(3));
+    await answer(0, listed('late'));
+    expect(cells('Query executions')).toEqual([]);
+    await answer(1, listed('of b'));
+    await shows('of b');
+    await view.switchTarget('second');
+    expect(page()).not.toContain('of b');
+    await waitFor(() => expect(athena.asks(LIST)).toHaveLength(4));
+    await answer(2, listed('second'));
+    await shows('second');
+  });
+});
+
+/** Each read of the unit, the page that makes it, what opens it, what it is called and an answer that says "e1". */
+const READS: [string, string, string | undefined, string, () => Response, RegExp][] = [
+  [LIST, HISTORY, undefined, 'query executions', () => listed('e1'), /e1/],
+  [GET, DETAIL, undefined, 'query execution', () => execution('RUNNING'), /RUNNING/],
+  [
+    RUNTIME,
+    DETAIL,
+    'Show runtime statistics',
+    'runtime statistics',
+    () => Response.json({ QueryRuntimeStatistics: { Rows: { InputRows: 4321 } } }),
+    /4,321/,
+  ],
+  [
+    RESULTS,
+    DETAIL,
+    'Show results',
+    'query results',
+    () => Response.json({ ResultSet: { Rows: [{ Data: [{ VarCharValue: 'returned' }] }] } }),
+    /returned/,
+  ],
+];
+
+describe.each(READS)('a failed %s', (operation, address, opener, things, answer, shown) => {
+  const open = async (response: () => Response | Promise<Response>) => {
+    athena.handlers[operation] = response;
+    renderAthena(athena, address, pages);
+    if (opener !== undefined) {
+      await screen.findByRole('button', { name: opener });
+      await press(opener);
+    }
+  };
+
+  it.each([
+    [
+      'refusal',
+      () => refused('InvalidRequestException', 'Not now.'),
+      [`Could not load ${things}.`, 'InvalidRequestException: Not now.'],
+    ],
+    [
+      'denial',
+      () => refused('AccessDeniedException', 'No permission.'),
+      ['Access denied', `${operation} was refused: No permission.`],
+    ],
+    [
+      'silent emulator',
+      () => refused('EmulatorUnavailable', 'Connection refused.', 502),
+      ['The emulator did not answer', 'Connection refused.'],
+    ],
+    [
+      'silent engine',
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      [/The EmuForge engine at .* did not answer/],
+    ],
+  ])('says why after a %s, and recovers', async (_what, fail, reasons) => {
+    await open(fail);
+    await screen.findByRole('button', { name: 'Retry' });
+    for (const reason of reasons) expect(page()).toMatch(reason);
+    expect(page()).not.toMatch(/not found|No query executions found|No rows returned/);
+    athena.handlers[operation] = answer;
+    await press('Retry');
+    await waitFor(() => expect(page()).toMatch(shown));
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('names an operation the emulator does not implement, with nothing to retry', async () => {
+    await open(() => refused('NotImplemented', 'Not implemented.', 501));
+    await says('Not implemented by the emulator');
+    expect(page()).toContain(`501 Not Implemented for ${operation}, so Studio cannot show the ${things}.`);
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+});
+
+describe('one execution', () => {
+  const FULL = {
+    WorkGroup: 'a',
+    Query: 'SELECT  secret\nFROM t',
+    StatementType: 'DML',
+    SubstatementType: 'SELECT',
+    ResultConfiguration: {
+      OutputLocation: 's3://results/e1.csv',
+      EncryptionConfiguration: { EncryptionOption: 'SSE_KMS', KmsKey: 'alias/results' },
+      ExpectedBucketOwner: '000000000000',
+      AclConfiguration: { S3AclOption: 'BUCKET_OWNER_FULL_CONTROL' },
+    },
+    ManagedQueryResultsConfiguration: { Enabled: false },
+    ResultReuseConfiguration: { ResultReuseByAgeConfiguration: { Enabled: true, MaxAgeInMinutes: 0 } },
+    QueryExecutionContext: { Catalog: 'AwsDataCatalog', Database: 'sales' },
+    EngineVersion: { SelectedEngineVersion: 'AUTO', EffectiveEngineVersion: 'Athena engine version 3' },
+    Status: { State: 'SUCCEEDED', SubmissionDateTime: SUBMITTED, CompletionDateTime: SUBMITTED + 2 },
+    Statistics: {
+      QueryQueueTimeInMillis: 250,
+      ServicePreProcessingTimeInMillis: 0,
+      QueryPlanningTimeInMillis: 3,
+      EngineExecutionTimeInMillis: 1200,
+      ServiceProcessingTimeInMillis: 47,
+      TotalExecutionTimeInMillis: 1500,
+      DataScannedInBytes: 1,
+      DataManifestLocation: 's3://results/e1-manifest.csv',
+      ResultReuseInformation: { ReusedPreviousResult: false },
+    },
+  };
+
+  it('shows what one read says of it, zero, false and absent values told apart', async () => {
+    athena.handlers[GET] = () => execution('SUCCEEDED', FULL);
+    renderAthena(athena, DETAIL, pages);
+    await screen.findByRole('heading', { name: 'e1', level: 1 });
+    await says('SUCCEEDED');
+    expect(pairs()).toMatchObject({
+      State: 'SUCCEEDED',
+      Submitted: creationDateText(new Date(SUBMITTED * 1000)),
+      Completed: creationDateText(new Date((SUBMITTED + 2) * 1000)),
+      'Output location': 's3://results/e1.csv',
+      'Work group': 'a',
+      'Data catalog': 'AwsDataCatalog',
+      Database: 'sales',
+      'Statement type': 'DML',
+      'Statement subtype': 'SELECT',
+      'Selected engine version': 'AUTO',
+      'Effective engine version': 'Athena engine version 3',
+      'Encryption mode': 'SSE_KMS',
+      'Encryption KMS key': 'alias/results',
+      'Expected bucket owner': '000000000000',
+      'Object ACL': 'BUCKET_OWNER_FULL_CONTROL',
+      'Managed results': 'No',
+      'Managed results KMS key': 'No value returned',
+      'Result reuse requested': 'Yes',
+      'Maximum result age': '0 minutes',
+      'Previous result reused': 'No',
+      'Queue time': '250 ms',
+      'Preprocessing time': '0 ms',
+      'Planning time': '3 ms',
+      'Engine execution time': '1,200 ms',
+      'Service processing time': '47 ms',
+      'Total time': '1,500 ms',
+      'Data scanned': '1 byte',
+      'DPU count': 'No value returned',
+      'Data manifest location': 's3://results/e1-manifest.csv',
+    });
+    expect(screen.getByRole('link', { name: 'a' })).toHaveAttribute('href', itemPath(WORK_GROUPS_PATH, 'a'));
+    expect(screen.queryByRole('link', { name: /s3:/ })).toBeNull();
+    expect(athena.sent).toEqual([{ operation: GET, input: { QueryExecutionId: 'e1' } }]);
+  });
+
+  it('reads that execution alone again on Refresh', async () => {
+    athena.handlers[GET] = () => execution('RUNNING');
+    renderAthena(athena, DETAIL, pages);
+    await says('RUNNING');
+    athena.handlers[GET] = () => execution('SUCCEEDED');
+    await press('Refresh');
+    await says('SUCCEEDED');
+    const asked = { operation: GET, input: { QueryExecutionId: 'e1' } };
+    expect(athena.sent).toEqual([asked, asked]);
+  });
+
+  it('shows the SQL only when asked, as it came, and hides it from the next execution', async () => {
+    athena.handlers[GET] = ({ QueryExecutionId }) => execution('SUCCEEDED', FULL, String(QueryExecutionId));
+    const view = renderAthena(athena, DETAIL, pages);
+    await says('SUCCEEDED');
+    expect(page()).not.toContain('secret');
+    await press('Show SQL');
+    expect(page()).toContain('SELECT  secret\nFROM t');
+    await press('Hide SQL');
+    expect(page()).not.toContain('secret');
+    await press('Show SQL');
+    await view.go(OTHER_DETAIL);
+    await screen.findByRole('button', { name: 'Show SQL' });
+    expect(page()).not.toContain('secret');
+    await press('Show SQL');
+    await view.switchTarget('second');
+    await screen.findByRole('button', { name: 'Show SQL' });
+    expect(page()).not.toContain('secret');
+  });
+
+  it('tells a failed execution from a failed read, its diagnostics shown only when asked', async () => {
+    athena.handlers[GET] = ({ QueryExecutionId }) =>
+      execution(
+        'FAILED',
+        {
+          Query: 'SELECT 1',
+          Status: {
+            State: 'FAILED',
+            StateChangeReason: 'TABLE_NOT_FOUND: secret_table',
+            AthenaError: { ErrorCategory: 2, ErrorType: 1301, Retryable: false, ErrorMessage: 'No secret_table' },
+          },
+        },
+        String(QueryExecutionId),
+      );
+    const view = renderAthena(athena, DETAIL, pages);
+    await says('FAILED');
+    expect(pairs()).toMatchObject({ 'Error category': '2', 'Error type': '1301', Retryable: 'No' });
+    expect(page()).not.toMatch(/Could not load|secret_table/);
+    await press('Show SQL');
+    expect(page()).not.toContain('secret_table');
+    await press('Show diagnostics');
+    await says('TABLE_NOT_FOUND: secret_table');
+    await says('No secret_table');
+    expect(announced()).not.toContain('secret_table');
+    await view.go(OTHER_DETAIL);
+    await screen.findByRole('button', { name: 'Show diagnostics' });
+    expect(page()).not.toContain('secret_table');
+  });
+
+  it('shows nothing of the execution before, not even its late answer', async () => {
+    const answer = athena.hold(GET);
+    const view = renderAthena(athena, DETAIL, pages);
+    await says('Loading query execution…');
+    await view.go(OTHER_DETAIL);
+    await answer(0, execution('FAILED'));
+    await says('Loading query execution…');
+    await answer(1, execution('SUCCEEDED', {}, 'e2'));
+    await says('SUCCEEDED');
+    expect(page()).not.toContain('FAILED');
+  });
+
+  it('reads nothing at an address that names no execution', async () => {
+    const view = renderAthena(athena, `${QUERY_EXECUTIONS_PATH}/item/e1`, pages);
+    await says('This address names no query execution.');
+    expect(athena.sent).toEqual([]);
+    await act(async () => fireEvent.click(screen.getByRole('link', { name: 'Query executions' })));
+    expect(view.address()).toBe(QUERY_EXECUTIONS_PATH);
+  });
+});
+
+describe('a stop', () => {
+  const dialog = () => screen.getByRole('dialog');
+  const confirm = () => within(dialog()).getByRole('button', { name: 'Stop query execution' });
+  const type = (value: string) =>
+    act(async () => fireEvent.change(within(dialog()).getByRole('textbox'), { target: { value } }));
+  const openStop = async () => {
+    await screen.findByRole('button', { name: 'Stop' });
+    await press('Stop');
+    await screen.findByRole('dialog');
+  };
+  const stopIt = async () => {
+    await openStop();
+    await type('e1');
+    await act(async () => fireEvent.click(confirm()));
+  };
+
+  beforeEach(() => {
+    athena.handlers[GET] = ({ QueryExecutionId }) => execution('RUNNING', {}, String(QueryExecutionId));
+  });
+
+  it.each([
+    ['QUEUED', true],
+    ['RUNNING', true],
+    ['SUCCEEDED', false],
+    ['FAILED', false],
+    ['CANCELLED', false],
+  ])('is offered by the state: %s, %s', async (state, offered) => {
+    athena.handlers[GET] = () => execution(state);
+    renderAthena(athena, DETAIL, pages);
+    await says(state);
+    expect(screen.queryByRole('button', { name: 'Stop' }) !== null).toBe(offered);
+  });
+
+  it('sends nothing for a wrong ID or a cancelled dialog', async () => {
+    renderAthena(athena, DETAIL, pages);
+    await openStop();
+    expect(dialog().textContent).toContain('Stop query execution e1 in the local emulator?');
+    await type('E1');
+    expect(confirm()).toBeDisabled();
+    fireEvent.click(confirm());
+    await type('e1');
+    await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' })));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(athena.asks(STOP)).toEqual([]);
+  });
+
+  it.each([
+    ['completed first', () => execution('SUCCEEDED'), 'SUCCEEDED'],
+    ['cannot be read', () => refused('InternalServerException', 'Try later.', 500), 'Could not load query execution.'],
+  ])('is sent once, and its result stays when the execution %s', async (_what, after, shown) => {
+    const answer = athena.hold(STOP);
+    renderAthena(athena, DETAIL, pages);
+    await stopIt();
+    const pending = within(dialog()).getByRole('button', { name: /Requesting stop/ });
+    fireEvent.click(pending);
+    athena.handlers[GET] = after;
+    await answer(0, Response.json({}));
+    await says(shown);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(flashText()).toBe('Stop requested for e1.');
+    expect(screen.getByRole('button', { name: 'Refresh' })).toHaveFocus();
+    expect(page()).not.toMatch(/cancelled/i);
+    expect(athena.asks(STOP)).toEqual([{ QueryExecutionId: 'e1' }]);
+  });
+
+  it('keeps its dialog and the reason when refused, and leaves the state as it is', async () => {
+    athena.handlers[STOP] = () => refused('InvalidRequestException', 'QueryExecution e1 was not found');
+    renderAthena(athena, DETAIL, pages);
+    await stopIt();
+    const refusal = await within(dialog()).findByText('Stop query execution failed.');
+    expect(refusal).toBeVisible();
+    expect(dialog().textContent).toContain('InvalidRequestException: QueryExecution e1 was not found');
+    expect(flashText()).toBe('');
+    expect(pairs().State).toBe('RUNNING');
+    expect(athena.asks(GET)).toHaveLength(1);
+    await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' })));
+    await press('Refresh');
+    await waitFor(() => expect(athena.asks(GET)).toHaveLength(2));
+    await openStop();
+    expect(dialog().textContent).not.toContain('failed');
+  });
+
+  it.each([
+    ['denial', () => refused('AccessDeniedException', 'No.'), /Access denied\. StopQueryExecution was refused: No\./],
+    [
+      'silent emulator',
+      () => refused('EmulatorUnavailable', 'Refused.', 502),
+      /The emulator did not answer\. Refused\./,
+    ],
+    ['silent engine', () => Promise.reject(new TypeError('Failed to fetch')), /The EmuForge engine did not answer\./],
+  ])('says so after a %s', async (_what, answer, reason) => {
+    athena.handlers[STOP] = answer;
+    renderAthena(athena, DETAIL, pages);
+    await stopIt();
+    await waitFor(() => expect(dialog().textContent).toMatch(reason));
+    expect(athena.asks(STOP)).toHaveLength(1);
+  });
+
+  it('is unavailable once the emulator says that it does not implement it', async () => {
+    athena.handlers[STOP] = () => refused('NotImplemented', 'Not implemented.', 501);
+    renderAthena(athena, DETAIL, pages);
+    await stopIt();
+    await within(dialog()).findByText('Not implemented by the emulator');
+    expect(confirm()).toBeDisabled();
+    await act(async () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' })));
+    expect(screen.getByRole('button', { name: 'Stop' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('says nothing of a late answer on another execution', async () => {
+    const answer = athena.hold(STOP);
+    const view = renderAthena(athena, DETAIL, pages);
+    await stopIt();
+    await waitFor(() => expect(athena.asks(STOP)).toHaveLength(1));
+    await view.go(OTHER_DETAIL);
+    await screen.findByRole('heading', { name: 'e2', level: 1 });
+    await answer(0, Response.json({}));
+    expect(flashText()).toBe('');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('the runtime statistics', () => {
+  it('are read when shown, a partial answer as partial', async () => {
+    athena.handlers[RUNTIME] = () =>
+      Response.json({ QueryRuntimeStatistics: { Timeline: { QueryQueueTimeInMillis: 93 } } });
+    renderAthena(athena, DETAIL, pages);
+    await screen.findByRole('button', { name: 'Show runtime statistics' });
+    expect(athena.asks(RUNTIME)).toEqual([]);
+    await press('Show runtime statistics');
+    await waitFor(() => expect(pairs()['Total time']).toBe('No value returned'));
+    expect(athena.asks(RUNTIME)).toEqual([{ QueryExecutionId: 'e1' }]);
+    expect(pairs()).toMatchObject({ 'Queue time': '93 ms', 'Total time': 'No value returned' });
+    expect(tables()).toEqual([]);
+  });
+
+  it('show every nested stage with its plan', async () => {
+    athena.handlers[RUNTIME] = () =>
+      Response.json({
+        QueryRuntimeStatistics: {
+          Rows: { InputRows: 0, InputBytes: 10, OutputRows: 2, OutputBytes: 21 },
+          OutputStage: {
+            StageId: 0,
+            State: 'FINISHED',
+            OutputRows: 2,
+            OutputBytes: 21,
+            InputRows: 0,
+            InputBytes: 10,
+            ExecutionTime: 5,
+            QueryStagePlan: {
+              Name: 'Output',
+              Identifier: '{"columnNames":"[id]"}',
+              Children: [{ Name: 'RemoteSource', RemoteSources: ['1'], Children: [{ Name: 'Values' }] }],
+            },
+            SubStages: [
+              {
+                StageId: 1,
+                State: 'RUNNING',
+                QueryStagePlan: { Name: 'TableScan' },
+                SubStages: [{ StageId: 2 }],
+              },
+            ],
+          },
+        },
+      });
+    renderAthena(athena, DETAIL, pages);
+    await screen.findByRole('button', { name: 'Show runtime statistics' });
+    await press('Show runtime statistics');
+    await says('Stages');
+    const none = 'No value returned';
+    expect(cells('Stages')).toEqual([
+      ['Stage 0', 'FINISHED', '5 ms', '0', '10 bytes', '2', '21 bytes'],
+      ['Stage 1', 'RUNNING', none, none, none, none, none],
+      ['Stage 2', none, none, none, none, none, none],
+    ]);
+    const plan = screen.getByRole('tree', { name: 'Plan of stage 0' });
+    expect(plan.textContent).toMatch(/Output.*\{"columnNames":"\[id\]"\}.*RemoteSource.*Remote sources: 1.*Values/);
+    expect(screen.getByRole('tree', { name: 'Plan of stage 1' }).textContent).toContain('TableScan');
+    expect(screen.queryByRole('tree', { name: 'Plan of stage 2' })).toBeNull();
+  });
+
+  it('are refused for an execution that is gone, with the rest of the page left as it is', async () => {
+    athena.handlers[RUNTIME] = () => refused('InvalidRequestException', 'QueryExecution e1 was not found');
+    athena.handlers[RESULTS] = () => Response.json({ ResultSet: { Rows: [{ Data: [{ VarCharValue: 'kept' }] }] } });
+    renderAthena(athena, DETAIL, pages);
+    await screen.findByRole('button', { name: 'Show runtime statistics' });
+    await press('Show runtime statistics');
+    await says(/QueryExecution e1 was not found/);
+    screen.getByRole('button', { name: 'Retry' });
+    expect(pairs().State).toBe('SUCCEEDED');
+    await press('Show results');
+    await says('kept');
+    expect(athena.asks(GET)).toHaveLength(1);
+  });
+});
+
+describe('the results', () => {
+  const rowsOf = (...rows: Input[][]) => rows.map((Data) => ({ Data }));
+  const text = (VarCharValue: string) => ({ VarCharValue });
+  const manifest = () => screen.getByRole('radio', { name: /^Manifest/ });
+  const plainRows = () => screen.getByRole('radio', { name: /^Rows/ });
+  const choose = (radio: HTMLElement) => act(async () => fireEvent.click(radio));
+  const openResults = async () => {
+    await screen.findByRole('button', { name: 'Show results' });
+    await press('Show results');
+  };
+
+  it('keep every row, value and column as returned', async () => {
+    athena.handlers[RESULTS] = () =>
+      Response.json({
+        UpdateCount: 0,
+        ResultSet: {
+          Rows: rowsOf([text('id'), text('id')], [{}, text('')], [text('NULL'), text('a  b')], [text('1')]),
+          ResultSetMetadata: {
+            ColumnInfo: [
+              { Name: 'id', Label: 'id', Type: 'integer', Precision: 10, Scale: 0, CaseSensitive: false },
+              { Name: 'id', Label: 'id', Type: 'varchar', SchemaName: '', Nullable: 'UNKNOWN', CaseSensitive: true },
+            ],
+          },
+        },
+      });
+    renderAthena(athena, DETAIL, pages);
+    await screen.findByRole('button', { name: 'Show results' });
+    expect(athena.asks(RESULTS)).toEqual([]);
+    await press('Show results');
+    await waitFor(() => table('Query results'));
+    expect(athena.asks(RESULTS)).toEqual([{ QueryExecutionId: 'e1', MaxResults: 50 }]);
+    screen.getByText('Rows appear as returned, including any headings.');
+    expect(headers('Query results')).toEqual(['idinteger', 'idvarchar']);
+    expect(cells('Query results')).toEqual([
+      ['id', 'id'],
+      ['NULL value', 'Empty text'],
+      ['NULL', 'a  b'],
+      ['1', 'No value returned'],
+    ]);
+    expect(pairs()['Update count']).toBe('0');
+    const none = 'No value returned';
+    expect(cells('Column details')).toEqual([
+      ['1', 'id', 'id', 'integer', none, none, none, '10', '0', none, 'No'],
+      ['2', 'id', 'id', 'varchar', none, 'Empty text', none, none, none, 'UNKNOWN', 'Yes'],
+    ]);
+  });
+
+  it('keep the first row of each page, by the tokens', async () => {
+    athena.handlers[RESULTS] = ({ NextToken }) =>
+      Response.json(
+        NextToken === undefined
+          ? { ResultSet: { Rows: rowsOf([text('heading')], [text('1')]) }, NextToken: 'more' }
+          : { ResultSet: { Rows: rowsOf([text('2')], [text('3')]) } },
+      );
+    renderAthena(athena, DETAIL, pages);
+    await openResults();
+    await waitFor(() => expect(cells('Query results')).toEqual([['heading'], ['1']]));
+    await press('Next page');
+    await waitFor(() => expect(cells('Query results')).toEqual([['2'], ['3']]));
+    await press('Refresh results');
+    await waitFor(() => expect(athena.asks(RESULTS)).toHaveLength(3));
+    await press('Previous page');
+    await waitFor(() => expect(cells('Query results')).toEqual([['heading'], ['1']]));
+    const first = { QueryExecutionId: 'e1', MaxResults: 50 };
+    const second = { ...first, NextToken: 'more' };
+    expect(athena.asks(RESULTS)).toEqual([first, second, second, first]);
+  });
+
+  it('say that no rows came only when none did, an absent count told from a zero', async () => {
+    athena.handlers[RESULTS] = () => Response.json({ ResultSet: { Rows: [], ResultSetMetadata: { ColumnInfo: [] } } });
+    renderAthena(athena, DETAIL, pages);
+    await openResults();
+    await says('No rows returned.');
+    expect(pairs()['Update count']).toBe('No value returned');
+    screen.getByText('No column details returned.');
+  });
+
+  it('ask for the manifest only in its own mode, from its first page', async () => {
+    athena.handlers[RESULTS] = ({ QueryResultType, NextToken }) =>
+      Response.json({
+        ResultSet: { Rows: rowsOf([text(QueryResultType === undefined ? 'row' : 's3://b/part 1.parquet')]) },
+        ...(NextToken === undefined && { NextToken: QueryResultType === undefined ? 'row-2' : 'path-2' }),
+      });
+    renderAthena(athena, DETAIL, pages);
+    await openResults();
+    await waitFor(() => expect(cells('Query results')).toEqual([['row']]));
+    await press('Next page');
+    await waitFor(() => expect(athena.asks(RESULTS)).toHaveLength(2));
+    await choose(manifest());
+    await waitFor(() => expect(cells('Query results')).toEqual([['s3://b/part 1.parquet']]));
+    expect(headers('Query results')).toEqual(['Column 1']);
+    expect(screen.queryByRole('link', { name: /s3:/ })).toBeNull();
+    await press('Next page');
+    await waitFor(() => expect(athena.asks(RESULTS)).toHaveLength(4));
+    await choose(plainRows());
+    await waitFor(() => expect(cells('Query results')).toEqual([['row']]));
+    const rows = { QueryExecutionId: 'e1', MaxResults: 50 };
+    const paths = { ...rows, QueryResultType: 'DATA_MANIFEST' };
+    expect(athena.asks(RESULTS)).toEqual([
+      rows,
+      { ...rows, NextToken: 'row-2' },
+      paths,
+      { ...paths, NextToken: 'path-2' },
+      rows,
+    ]);
+  });
+
+  it('show nothing of the mode or execution before, not even a late answer', async () => {
+    const answer = athena.hold(RESULTS);
+    const page1 = (value: string) => Response.json({ ResultSet: { Rows: rowsOf([text(value)]) } });
+    const view = renderAthena(athena, DETAIL, pages);
+    await openResults();
+    await waitFor(() => expect(athena.asks(RESULTS)).toHaveLength(1));
+    await choose(manifest());
+    await waitFor(() => expect(athena.asks(RESULTS)).toHaveLength(2));
+    await answer(0, page1('late row'));
+    await says('Loading query results…');
+    expect(page()).not.toContain('late row');
+    await answer(1, page1('a path'));
+    await says('a path');
+    await press('Refresh results');
+    await waitFor(() => expect(athena.asks(RESULTS)).toHaveLength(3));
+    await view.go(OTHER_DETAIL);
+    await screen.findByRole('button', { name: 'Show results' });
+    await answer(2, page1('late path'));
+    expect(page()).not.toMatch(/late path|a path/);
+    expect(athena.asks(RESULTS)).toHaveLength(3);
+  });
+
+  it('show the refusal of one mode and keep the other usable', async () => {
+    athena.handlers[RESULTS] = ({ QueryResultType }) =>
+      QueryResultType === undefined
+        ? Response.json({ ResultSet: { Rows: rowsOf([text('row')]) } })
+        : refused('InvalidRequestException', 'No manifest for this query.');
+    renderAthena(athena, DETAIL, pages);
+    await openResults();
+    await says('row');
+    await choose(manifest());
+    await says(/No manifest for this query\./);
+    expect(tables()).toEqual([]);
+    await press('Retry');
+    await waitFor(() => expect(athena.asks(RESULTS)).toHaveLength(3));
+    await choose(plainRows());
+    await says('row');
+  });
+});

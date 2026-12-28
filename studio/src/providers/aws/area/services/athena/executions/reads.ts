@@ -1,0 +1,85 @@
+import { useAthenaListing, useAthenaRead, useAthenaWrite, type ReadKey } from '../queries';
+import { MAX_PAGE_SIZE, tokenPage } from '../shared/pages';
+import {
+  BATCH_GET_QUERY_EXECUTION,
+  batchGetQueryExecution,
+  GET_QUERY_EXECUTION,
+  GET_QUERY_RESULTS,
+  GET_QUERY_RUNTIME_STATISTICS,
+  getQueryExecution,
+  getQueryResults,
+  getQueryRuntimeStatistics,
+  LIST_QUERY_EXECUTIONS,
+  listQueryExecutions,
+  STOP_QUERY_EXECUTION,
+  stopQueryExecution,
+  type ResultMode,
+} from './requests';
+
+/** Every list of executions, in every group. */
+export const QUERY_EXECUTION_LISTS: ReadKey = [LIST_QUERY_EXECUTIONS];
+export const queryExecutionRead = (id: string): ReadKey => [GET_QUERY_EXECUTION, id];
+
+let pagesRead = 0;
+
+/**
+ * The executions of a group: the IDs a page at a time, and a read of its own for what is known of the shown ones.
+ * That one belongs to one answer of the list, so it is made once for each, a refresh included.
+ */
+export function useQueryExecutionHistory(workGroup: string, limit: number) {
+  const listing = useAthenaListing({
+    key: [...QUERY_EXECUTION_LISTS, workGroup, limit],
+    read: async (endpoint, token, signal) => {
+      const { items, next } = await listQueryExecutions(endpoint, { workGroup, token, limit }, signal);
+      pagesRead += 1;
+      const answer = pagesRead;
+      return tokenPage(
+        items.map((id) => ({ id, answer })),
+        next,
+      );
+    },
+  });
+  const shown = listing.items ?? [];
+  const ids = shown.map(({ id }) => id);
+  const summaries = useAthenaRead({
+    key: [BATCH_GET_QUERY_EXECUTION, shown[0]?.answer ?? null, ...ids],
+    enabled: ids.length > 0,
+    read: (endpoint, signal) => batchGetQueryExecution(endpoint, ids, signal),
+  });
+  return { listing, summaries };
+}
+
+export function useQueryExecution(id: string) {
+  return useAthenaRead({
+    key: queryExecutionRead(id),
+    read: (endpoint, signal) => getQueryExecution(endpoint, id, signal),
+  });
+}
+
+export function useQueryRuntimeStatistics(id: string, enabled: boolean) {
+  return useAthenaRead({
+    key: [GET_QUERY_RUNTIME_STATISTICS, id],
+    enabled,
+    read: (endpoint, signal) => getQueryRuntimeStatistics(endpoint, id, signal),
+  });
+}
+
+/** The results a page at a time. Its one item is the shown page, since a page says more than its rows. */
+export function useQueryResults(id: string, mode: ResultMode, enabled: boolean) {
+  return useAthenaListing({
+    key: [GET_QUERY_RESULTS, id, mode],
+    enabled,
+    read: async (endpoint, token, signal) => {
+      const page = await getQueryResults(endpoint, { id, mode, token, limit: MAX_PAGE_SIZE }, signal);
+      return tokenPage([page], page.next);
+    },
+  });
+}
+
+export function useStopQueryExecution() {
+  return useAthenaWrite({
+    operation: STOP_QUERY_EXECUTION,
+    send: stopQueryExecution,
+    affected: (id: string) => [queryExecutionRead(id), QUERY_EXECUTION_LISTS],
+  });
+}
