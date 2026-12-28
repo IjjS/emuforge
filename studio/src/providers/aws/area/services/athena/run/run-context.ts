@@ -10,6 +10,7 @@ import {
 } from '../shared/catalogs';
 import { useQueryContext, type ContextPart, type QueryContextChoice } from '../shared/query-context';
 import type { QueryDraft } from '../shared/visit';
+import { contextGuidance } from './context-guidance';
 import { findReturnedCatalogs } from './returned-catalog';
 
 /** What the form opened with. `null` is a catalog that no choice in the form brings back. */
@@ -33,6 +34,13 @@ interface Loaded {
   guidance: string | undefined;
 }
 
+interface LoadedDatabase extends Loaded {
+  /** Go on without a database, also without one chosen in its place. A saved query needs one. */
+  clear: (() => void) | undefined;
+  /** The database chosen in its place, which `clear` takes out of the field too. */
+  replacement: string | undefined;
+}
+
 export interface RunContext extends QueryContextChoice {
   /** The catalog of a copy, while more than one listed catalog can be it. */
   loadedCatalog: Loaded | undefined;
@@ -40,7 +48,9 @@ export interface RunContext extends QueryContextChoice {
    * The database a loaded query names, with guidance while the pair is not settled. Until it is cleared, nothing runs
    * without a listed catalog and database.
    */
-  loaded: (Loaded & { clear: (() => void) | undefined }) | undefined;
+  loaded: LoadedDatabase | undefined;
+  /** Why nothing can run in this context yet. */
+  guidance: string | undefined;
   /** Something would be lost with the form. A name that only waits to be found was not changed. */
   changed: boolean;
 }
@@ -115,7 +125,6 @@ export function useRunContext(handed: QueryDraft | undefined): RunContext {
   }
 
   const verified = catalog.state === 'listed' && database.state === 'listed';
-  const unread = catalog.state === 'failed' ? 'data catalogs' : database.state === 'failed' ? 'databases' : undefined;
   const parts = {
     ...context,
     catalog,
@@ -142,17 +151,20 @@ export function useRunContext(handed: QueryDraft | undefined): RunContext {
       : undefined,
   };
   if (name === undefined) {
-    return { ...parts, settled: returned === undefined && context.settled, loaded: undefined };
+    const settled = returned === undefined && context.settled;
+    const guidance = settled ? undefined : (parts.loadedCatalog?.guidance ?? contextGuidance(parts, false));
+    return { ...parts, settled, guidance, loaded: undefined };
   }
 
   let guidance: string | undefined;
+  // One prompt for whatever keeps a saved query from its pair. The fields say what that is.
   if (!verified && !isCopy) guidance = 'Choose a database for this query.';
-  else if (!verified && catalogName === undefined) guidance = 'Choose a catalog to resolve this database or clear it.';
-  else if (unread !== undefined) guidance = `Could not load ${unread}, so this database could not be checked.`;
-  else if (!verified) guidance = 'Choose a listed catalog and database or clear this database.';
+  else if (!verified) guidance = contextGuidance(parts, true);
+  const chosen = context.database.value?.Name;
   return {
     ...parts,
     settled: verified,
+    guidance: parts.loadedCatalog?.guidance ?? guidance,
     loaded: {
       label: isCopy ? 'Original database' : 'Saved database',
       name,
@@ -163,6 +175,7 @@ export function useRunContext(handed: QueryDraft | undefined): RunContext {
             setName(undefined);
           }
         : undefined,
+      replacement: chosen === name ? undefined : chosen,
     },
   };
 }

@@ -2,7 +2,9 @@ import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import Icon from '@cloudscape-design/components/icon';
 import SpaceBetween from '@cloudscape-design/components/space-between';
+import { useId } from 'react';
 
+import { nameIdentity } from '../../../components/name-identity';
 import { NameText } from '../../../components/name-text';
 
 interface LoadedNameProps {
@@ -12,10 +14,13 @@ interface LoadedNameProps {
   guidance: string | undefined;
   /** Go on without a database. A saved query needs one, so it has no such way out. */
   onClear?: (() => void) | undefined;
+  /** The database chosen in place of this one, which is cleared with it. */
+  replacement?: string | undefined;
 }
 
 /** The catalog or database that a loaded query names, whatever the fields below hold. */
-export function LoadedName({ label, name, guidance, onClear }: LoadedNameProps) {
+export function LoadedName({ label, name, guidance, onClear, replacement }: LoadedNameProps) {
+  const effect = useId();
   return (
     <SpaceBetween size="xs">
       <div>
@@ -32,9 +37,16 @@ export function LoadedName({ label, name, guidance, onClear }: LoadedNameProps) 
         )}
       </div>
       {onClear !== undefined && (
-        <Button formAction="none" onClick={onClear}>
-          Clear database
-        </Button>
+        <div>
+          <Button formAction="none" onClick={onClear} {...(replacement !== undefined && { ariaDescribedby: effect })}>
+            Clear database
+          </Button>
+          {replacement !== undefined && (
+            <Box id={effect} variant="small" display="block">
+              Also clears the chosen database {nameIdentity(replacement)}.
+            </Box>
+          )}
+        </div>
       )}
     </SpaceBetween>
   );
