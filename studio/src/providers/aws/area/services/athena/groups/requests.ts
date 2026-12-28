@@ -10,7 +10,7 @@ import type { RequestFailure } from '../../../../../../lib/aws/request';
 import type { TokenPage } from '../../../components/use-token-listing';
 import type { TagRow } from '../../../lib/tag-rows';
 import { athenaRegion, sendAthena, sendAthenaOnce, sendSts, unreadable } from '../shared/client';
-import { tokenPage } from '../shared/pages';
+import { findOnPages, tokenPage } from '../shared/pages';
 
 export const GET_CALLER_IDENTITY = 'GetCallerIdentity';
 export const LIST_TAGS_FOR_RESOURCE = 'ListTagsForResource';
@@ -100,6 +100,47 @@ export async function tagResource(
     Tags: tags.map(({ key, value }) => ({ Key: key, Value: value })),
   });
   await sendAthenaOnce(endpoint, TAG_RESOURCE, (client, options) => client.send(command, options), signal);
+}
+
+/** Every tag of `arn`, from all the pages the emulator returns. */
+async function savedTags(endpoint: string, arn: string, signal: AbortSignal): Promise<TagRow[]> {
+  const tags: TagRow[] = [];
+  const collect = async (token: string | undefined) => {
+    const page = await listTagsForResource(endpoint, arn, token, signal);
+    tags.push(...page.items);
+    return page;
+  };
+  await findOnPages(collect, () => false);
+  return tags;
+}
+
+export interface TagSave {
+  arn: string;
+  entered: readonly TagRow[];
+  /** The keys the developer was told get a new value. */
+  warned: readonly string[];
+}
+
+/** `held` when nothing was sent, with the tags as they are saved now. */
+export type TagSaveResult = { kind: 'sent' } | { kind: 'held'; saved: readonly TagRow[] };
+
+/**
+ * Compare what was entered with every saved tag, then send what changes. Held back when nothing changes, when a key
+ * would be overwritten without a warning, and when `isWanted` says that the page was left during the read.
+ */
+export async function saveTags(
+  endpoint: string,
+  { arn, entered, warned }: TagSave,
+  isWanted: () => boolean,
+  signal: AbortSignal,
+): Promise<TagSaveResult> {
+  const saved = await savedTags(endpoint, arn, signal);
+  const { changed, replaced } = tagChanges(saved, entered);
+  if (changed.length === 0 || replaced.some((key) => !warned.includes(key)) || !isWanted()) {
+    return { kind: 'held', saved };
+  }
+  await tagResource(endpoint, { arn, tags: changed }, signal);
+  return { kind: 'sent' };
 }
 
 export async function untagResource(

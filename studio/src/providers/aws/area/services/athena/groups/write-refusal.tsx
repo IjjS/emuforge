@@ -12,13 +12,15 @@ interface WriteRefusalProps {
   what: string;
   /** What the developer can do about it, beside the returned reason. */
   hint?: string | undefined;
+  /** The write itself was not sent: a read before it failed. */
+  isUnsent?: boolean;
 }
 
 const isAnswerLost = ({ kind }: RequestFailure) =>
   kind === 'engine-did-not-answer' || kind === 'emulator-did-not-answer';
 
 /** Why a dialog's write failed, which takes the focus. */
-export function WriteRefusal({ failure, what, hint }: WriteRefusalProps) {
+export function WriteRefusal({ failure, what, hint, isUnsent = false }: WriteRefusalProps) {
   const { connection } = useAthenaPage();
   const { type, header, content } = actionFailureItem(failure, what, connection.engineOrigin);
   return (
@@ -30,7 +32,7 @@ export function WriteRefusal({ failure, what, hint }: WriteRefusalProps) {
             {hint}
           </Box>
         )}
-        {isAnswerLost(failure) && (
+        {!isUnsent && isAnswerLost(failure) && (
           <Box variant="p" color="inherit">
             The emulator may have made the change. Close this dialog and refresh before you try again.
           </Box>

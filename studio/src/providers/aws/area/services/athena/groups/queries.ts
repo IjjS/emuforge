@@ -1,5 +1,10 @@
+import { useState } from 'react';
+
 import type { RequestFailure } from '../../../../../../lib/aws/request';
+import type { TokenListing } from '../../../components/use-token-listing';
+import type { TagRow } from '../../../lib/tag-rows';
 import { useAthenaListing, useAthenaRead, useAthenaWrite, WORK_GROUP_LISTS, workGroupRead } from '../queries';
+import { useAthenaPage } from '../shared/visit';
 import { findScopeGroup } from '../shared/work-groups';
 import {
   DELETE_WORK_GROUP,
@@ -7,8 +12,9 @@ import {
   GET_CALLER_IDENTITY,
   LIST_TAGS_FOR_RESOURCE,
   listTagsForResource,
+  saveTags,
   TAG_RESOURCE,
-  tagResource,
+  type TagSave,
   UNTAG_RESOURCE,
   untagResource,
   workGroupArn,
@@ -16,16 +22,26 @@ import {
 
 /**
  * Whether the group is known to be gone. A refused read of it does not tell, whatever it says, so the whole list is
- * read after one. `false` while that is not settled, and when the list cannot be read.
+ * read after one. `false` while that is not settled, and when the list cannot be read. A list that the emulator does
+ * not implement is asked for once.
  */
 export function useIsWorkGroupAbsent(name: string, failure: RequestFailure | undefined): boolean {
   const refused = failure?.kind === 'other';
+  const [isUnsupported, setIsUnsupported] = useState(false);
   const listed = useAthenaRead({
     key: [...WORK_GROUP_LISTS, 'scope', name],
-    enabled: refused,
+    enabled: refused && !isUnsupported,
     read: (endpoint, signal) => findScopeGroup(endpoint, name, signal),
   });
-  return refused && !listed.loading && !listed.reading && listed.failure === undefined && listed.value === undefined;
+  if (!isUnsupported && listed.failure?.kind === 'not-implemented') setIsUnsupported(true);
+  return (
+    refused &&
+    !isUnsupported &&
+    !listed.loading &&
+    !listed.reading &&
+    listed.failure === undefined &&
+    listed.value === undefined
+  );
 }
 
 /** The group's ARN, from the account the engine signs for. */
@@ -36,21 +52,29 @@ export function useWorkGroupArn(name: string) {
   });
 }
 
-/** The tags of `arn`. Nothing is read until it is known. */
-export function useTagListing(arn: string | undefined) {
-  return useAthenaListing({
+/**
+ * The tags of `arn`. Nothing is read until it is known. Once the emulator said that it does not implement the read, it
+ * is not sent again, also when the ARN is read anew.
+ */
+export function useTagListing(arn: string | undefined): TokenListing<TagRow> {
+  const [unsupported, setUnsupported] = useState<RequestFailure>();
+  const listing = useAthenaListing({
     key: [LIST_TAGS_FOR_RESOURCE, arn ?? null],
-    enabled: arn !== undefined,
+    enabled: arn !== undefined && unsupported === undefined,
     read: async (endpoint, token, signal) =>
       arn === undefined ? { items: [] } : listTagsForResource(endpoint, arn, token, signal),
   });
+  if (unsupported === undefined && listing.failure?.kind === 'not-implemented') setUnsupported(listing.failure);
+  return unsupported === undefined ? listing : { ...listing, items: undefined, failure: unsupported, loading: false };
 }
 
-export function useTagResource() {
+/** Saves entered tags. Its failure names the operation that failed, which can be the read before the write. */
+export function useSaveTags() {
+  const { visit } = useAthenaPage();
   return useAthenaWrite({
     operation: TAG_RESOURCE,
-    send: tagResource,
-    affected: ({ arn }) => [[LIST_TAGS_FOR_RESOURCE, arn]],
+    send: (endpoint, input: TagSave, signal) => saveTags(endpoint, input, visit.isCurrent, signal),
+    affected: ({ arn }, { kind }) => (kind === 'sent' ? [[LIST_TAGS_FOR_RESOURCE, arn]] : []),
   });
 }
 

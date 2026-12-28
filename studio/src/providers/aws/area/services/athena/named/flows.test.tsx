@@ -218,11 +218,9 @@ describe('the Named queries list', () => {
     const preferences = present(createWrapper().findCollectionPreferences(), 'the preferences');
     await act(async () => preferences.findTriggerButton().click());
     const modal = present(preferences.findModal(), 'the dialog');
-    await act(async () =>
-      present(modal.findPageSizePreference()?.findOptions()[3] ?? null, '50')
-        .findNativeInput()
-        .click(),
-    );
+    const sizes = present(modal.findPageSizePreference(), 'the page sizes').findOptions();
+    const fifty = sizes.map((size) => size.findNativeInput()).find((input) => input.getElement().value === '50');
+    await act(async () => present(fifty, 'the page size 50').click());
     await act(async () => present(modal.findConfirmButton(), 'Confirm').click());
     await listsIds('q-1');
     expect(athena.asks(LIST).at(-1)).toEqual({ WorkGroup: 'a', MaxResults: 50 });
