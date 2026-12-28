@@ -6,12 +6,13 @@ import Link from '@cloudscape-design/components/link';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 import { useRef, useState } from 'react';
+import { useSearchParams } from 'react-router';
 
 import { useShowsResources } from '../../../components/page-resources';
 import { useFollow } from '../../../components/use-follow';
 import { ValueText } from '../../../components/value-text';
 import type { ScreenPageProps } from '../../../screens';
-import { identityFrom, listPath, QUERY_EXECUTIONS_PATH } from '../paths';
+import { identityFrom, listPath, QUERY_EXECUTIONS_PATH, workGroupFrom } from '../paths';
 import { AthenaVisit } from '../shared/athena-visit';
 import { AthenaReadFailure } from '../shared/read-failure';
 import { useAthenaPage } from '../shared/visit';
@@ -73,13 +74,14 @@ function Execution({ id }: { id: string }) {
 
 function UnreadableAddress() {
   const follow = useFollow();
+  const [query] = useSearchParams();
   return (
     <SpaceBetween size="l">
       <Header variant="h1">Query execution</Header>
       <Container>
         <SpaceBetween size="xs" alignItems="center">
           <Box>This address names no query execution.</Box>
-          <Link href={listPath(QUERY_EXECUTIONS_PATH)} onFollow={follow}>
+          <Link href={listPath(QUERY_EXECUTIONS_PATH, workGroupFrom(query))} onFollow={follow}>
             Query executions
           </Link>
         </SpaceBetween>
