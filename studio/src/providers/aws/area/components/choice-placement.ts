@@ -286,6 +286,28 @@ export function choiceInSight(field: HTMLElement): boolean {
 }
 
 /**
+ * Whether the choices of the open list have less room than one of a single line takes, wherever the keyboard is in
+ * them: none can be read whole, though they are there.
+ */
+export function choicesSqueezed(field: Element): boolean {
+  const options = field.querySelector('[role="listbox"]');
+  return options !== null && options.clientHeight < Math.min(options.scrollHeight, ROW);
+}
+
+/**
+ * Calls `onRoom` each time the choices of the open list get another height. Cloudscape gives the list its height only
+ * after an answer that comes at once is rendered, so what was measured then does not hold.
+ */
+export function followChoicesRoom(field: Element, onRoom: () => void): () => void {
+  const options = field.querySelector('[role="listbox"]');
+  // A document without a layout has nothing to follow.
+  if (options === null || typeof ResizeObserver === 'undefined') return () => undefined;
+  const observer = new ResizeObserver(onRoom);
+  observer.observe(options);
+  return () => observer.disconnect();
+}
+
+/**
  * Whether what an open list without choices says goes past its end, over the page below. The list keeps the height it
  * opened with, while the words take more room in a narrower window and their box does in a higher one.
  */
