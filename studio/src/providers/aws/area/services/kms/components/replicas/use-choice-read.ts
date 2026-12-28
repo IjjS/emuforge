@@ -8,11 +8,15 @@ export interface ChoiceRead<T> {
   reading: boolean;
   /** Why the latest read gave nothing. */
   failure: RequestFailure | undefined;
+  /** The latest read failed, or goes on after one that did. */
+  recovering: boolean;
   /** Reads the choices for the list that opened, in place of every read before it. */
   read: (endpoint: string) => Promise<T>;
   /** Reads them again without the list. */
   retry: () => void;
 }
+
+const IDLE = { reading: false, failure: undefined, recovering: false };
 
 /**
  * The reads of a dialog's choices, which also decide whether a choice made earlier still holds. They belong to the
@@ -24,10 +28,7 @@ export function useChoiceRead<T>(
   readChoices: (endpoint: string, signal: AbortSignal) => Promise<T>,
 ): ChoiceRead<T> {
   const latest = useRef<AbortController>(undefined);
-  const [state, setState] = useState<Pick<ChoiceRead<T>, 'reading' | 'failure'>>({
-    reading: false,
-    failure: undefined,
-  });
+  const [state, setState] = useState<Omit<ChoiceRead<T>, 'read' | 'retry'>>(IDLE);
   useEffect(() => () => latest.current?.abort(), []);
 
   const read = async (at: string) => {
@@ -35,14 +36,16 @@ export function useChoiceRead<T>(
     const controller = new AbortController();
     latest.current = controller;
     const { signal } = controller;
-    setState({ reading: true, failure: undefined });
+    setState(({ recovering }) => ({ reading: true, failure: undefined, recovering }));
     try {
       const choices = await readChoices(at, signal);
       signal.throwIfAborted();
-      setState({ reading: false, failure: undefined });
+      setState(IDLE);
       return choices;
     } catch (error) {
-      if (!signal.aborted) setState({ reading: false, failure: failureOf(error, operation) });
+      if (!signal.aborted) {
+        setState({ reading: false, failure: failureOf(error, operation), recovering: true });
+      }
       throw error;
     }
   };
