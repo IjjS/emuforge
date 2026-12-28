@@ -20,6 +20,7 @@ import { useNamedQuery, useUpdateNamedQuery } from './queries';
 import type { NamedQueryDetail } from './requests';
 import { QueryTextFields, type QueryTextFieldsRef } from './text-fields';
 import { EDIT_NAMED_QUERY_TITLE, namedQueryTitle } from './titles';
+import { unavailableReason } from './unavailable';
 import { WriteForm } from './write-form';
 
 const NONE = 'No value returned';
@@ -51,6 +52,7 @@ function EditNamedQuery({ id }: { id: string }) {
   const subject = editing && namedQueryTitle(id, editing.query.name);
   useLoadedPageTitle(subject && `${EDIT_NAMED_QUERY_TITLE} ${subject}`);
 
+  const cannotRead = unavailableReason(read.failure);
   const changed = editing !== undefined && !sameText(editing.text, editing.start);
 
   function reopen() {
@@ -126,7 +128,8 @@ function EditNamedQuery({ id }: { id: string }) {
               ariaLabel="Refresh"
               loading={editing === undefined && read.reading}
               loadingText=""
-              disabled={update.pending || read.failure?.kind === 'not-implemented'}
+              disabled={update.pending || cannotRead !== undefined}
+              disabledReason={cannotRead}
               onClick={() => {
                 if (changed) setAskDiscard(true);
                 else reopen();
