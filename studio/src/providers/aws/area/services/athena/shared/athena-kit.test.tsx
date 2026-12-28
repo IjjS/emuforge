@@ -1,18 +1,19 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
-import { StrictMode, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { StrictMode, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
 import { vi } from 'vitest';
 
 import { FakeEngine, present } from '../../../../../../test/home-test-kit';
+import { AreaRootContext } from '../../../area-root';
 import { AreaFlash } from '../../../components/area-flash';
 import type { AreaConnection } from '../../../components/emulator-line';
 import { PageFlashContext } from '../../../components/page-flash';
 import { useAreaFlash } from '../../../components/use-area-flash';
 
 // Shared by the tests of Athena, and no test itself. It renders pages that no registry holds yet in what the area gives
-// a page: its flash, one mount per path and target, and the connection. The engine and every AWS API are
+// a page: its flash, the root of its dialogs, one mount per path and target, and the connection. The engine and every AWS API are
 // played behind `fetch`.
 
 export type Input = Record<string, unknown>;
@@ -24,8 +25,8 @@ export const refused = (code: string, message: string, status = 400) =>
 let port = 11_960;
 
 /**
- * The played emulator. IAM and STS are asked by form, and S3's `ListBuckets` by address. Give each operation its answer in `handlers`, and read what was asked in
- * `sent`.
+ * The played emulator. IAM and STS are asked by form, and S3's `ListBuckets` by address. Give each operation its
+ * answer in `handlers`, and read what was asked in `sent`.
  */
 export class FakeAthena {
   readonly port = ++port;
@@ -98,16 +99,21 @@ export function renderAthena(athena: FakeAthena, path: string, pages: Pages, { s
   function Frame() {
     const { connection, generation } = useSyncExternalStore(subscribe, () => outside);
     const { pathname } = useLocation();
+    const root = useRef<HTMLDivElement>(null);
     const [seen, setSeen] = useState({ pathname, changes: 0 });
     const now = seen.pathname === pathname ? seen : { pathname, changes: seen.changes + 1 };
     if (now !== seen) setSeen(now);
     const flash = useAreaFlash(pathname, now.changes, true, generation);
     return (
-      <div key={pathname}>
-        {flash.shown && <AreaFlash result={flash.shown} onDismiss={flash.dismiss} onAnnounce={flash.announce} />}
-        <PageFlashContext value={flash.pageFlash}>
-          <div key={generation}>{pages({ pathname, connection })}</div>
-        </PageFlashContext>
+      <div ref={root}>
+        <AreaRootContext value={root}>
+          <div key={pathname}>
+            {flash.shown && <AreaFlash result={flash.shown} onDismiss={flash.dismiss} onAnnounce={flash.announce} />}
+            <PageFlashContext value={flash.pageFlash}>
+              <div key={generation}>{pages({ pathname, connection })}</div>
+            </PageFlashContext>
+          </div>
+        </AreaRootContext>
       </div>
     );
   }

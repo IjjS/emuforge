@@ -2,11 +2,11 @@ import FormField from '@cloudscape-design/components/form-field';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 
 import { ChoiceSelect, NOT_IN_LIST } from '../../../components/choice-select';
-import { ReadFailure, readFailureState } from '../../../components/failure-states';
 import { nameIdentity } from '../../../components/name-identity';
 import type { ChoiceSource } from '../../../components/use-paged-choices';
 import { databaseChoices, dataCatalogChoices } from './choices';
 import type { ContextPart, QueryContextChoice } from './query-context';
+import { AthenaReadFailure } from './read-failure';
 import { useAthenaPage } from './visit';
 
 const UNSET = { fixed: 'Not set', fixedDescription: 'Leave this setting out of the request.' };
@@ -64,7 +64,7 @@ export function QueryContextFields({ context, required = false, databaseError }:
           />
         </FormField>
         {catalog.failure !== undefined && (
-          <ReadFailure state={readFailureState(catalog.failure, connection, 'data catalogs')} onRetry={catalog.retry} />
+          <AthenaReadFailure failure={catalog.failure} things="data catalogs" onRetry={catalog.retry} />
         )}
       </SpaceBetween>
       <SpaceBetween size="s">
@@ -91,7 +91,7 @@ export function QueryContextFields({ context, required = false, databaseError }:
           />
         </FormField>
         {database.failure !== undefined && (
-          <ReadFailure state={readFailureState(database.failure, connection, 'databases')} onRetry={database.retry} />
+          <AthenaReadFailure failure={database.failure} things="databases" onRetry={database.retry} />
         )}
       </SpaceBetween>
     </SpaceBetween>

@@ -3,9 +3,9 @@ import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
 
 import { ChoiceSelect } from '../../../components/choice-select';
-import { ReadFailure, readFailureState } from '../../../components/failure-states';
 import { nameIdentity } from '../../../components/name-identity';
 import { workGroupChoices } from './choices';
+import { AthenaReadFailure } from './read-failure';
 import type { WorkGroupScope } from './scope';
 import { useAthenaPage } from './visit';
 
@@ -41,7 +41,7 @@ export function ScopeField({ scope }: { scope: WorkGroupScope }) {
       </FormField>
       {scope.state === 'resolving' && <StatusIndicator type="loading">Loading work groups…</StatusIndicator>}
       {scope.failure !== undefined && (
-        <ReadFailure state={readFailureState(scope.failure, connection, 'work groups')} onRetry={scope.refresh} />
+        <AthenaReadFailure failure={scope.failure} things="work groups" onRetry={scope.refresh} />
       )}
     </SpaceBetween>
   );
