@@ -10,6 +10,7 @@ import {
 export const INTRODUCTION = 'Run SQL, inspect results and manage reusable queries and work groups.';
 
 export const WORK_GROUPS_TITLE = 'Work groups';
+export const PREPARED_STATEMENTS_TITLE = 'Prepared statements';
 
 const SESSIONS_PATH = `${ATHENA_PATH}/sessions`;
 
@@ -20,7 +21,7 @@ export const ENTRIES: readonly EntryGroup[] = [
       { label: WORK_GROUPS_TITLE, path: WORK_GROUPS_PATH, listedBy: 'ListWorkGroups' },
       { label: 'Named queries', path: NAMED_QUERIES_PATH, listedBy: 'ListNamedQueries' },
       {
-        label: 'Prepared statements',
+        label: PREPARED_STATEMENTS_TITLE,
         path: PREPARED_STATEMENTS_PATH,
         listedBy: 'ListPreparedStatements',
         listedInside: WORK_GROUPS_PATH,
