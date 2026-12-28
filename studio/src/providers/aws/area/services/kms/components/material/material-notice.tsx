@@ -31,7 +31,8 @@ function Records({ of, materials }: { of: string; materials: readonly KeyMateria
   return (
     <TextContent>
       {of} lists:
-      <ul aria-label={`Material records: ${of}`}>
+      {/* A bullet would stand beside the last line of a wrapped ID. */}
+      <ul aria-label={`Material records: ${of}`} style={{ listStyle: 'none', paddingInlineStart: 0 }}>
         {materials.map(({ KeyMaterialId, KeyMaterialState }, index) => (
           // Records can repeat an ID or have none.
           <li key={index}>
