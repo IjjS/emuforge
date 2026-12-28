@@ -14,6 +14,7 @@ import { canBecomePrimary, relatedKeys, REPLICA_OPERATIONS, type RelatedKey } fr
 import { KeyState } from '../lifecycle/key-state';
 import { ChangeDialog } from './change-dialog';
 import { primaryChange, type RegionalDialogProps } from './regional-change';
+import { useChoiceRead } from './use-choice-read';
 import { useSourceRead } from './use-source-read';
 
 export const CHANGE_PRIMARY = 'Change primary Region';
@@ -45,34 +46,37 @@ export function ChangePrimaryDialog({
   const source = useSourceRead(connection.engineOrigin, place.source);
   const pending = changes.pending !== undefined;
 
+  const choices = useChoiceRead(connection.engineOrigin, KMS_OPERATIONS.describeKey, async (at, signal) => {
+    const current = await source.read(at, signal);
+    const listed = current === null ? [] : relatedKeys(current).filter(({ role }) => role === 'replica');
+    let refused: unknown;
+    const states = await Promise.all(
+      listed.map(async (replica): Promise<ReplicaState> => {
+        try {
+          const answer = await describeKey(at, replica.keyId, signal, replica.region);
+          return { ...replica, state: answer?.KeyState };
+        } catch (error) {
+          signal.throwIfAborted();
+          refused ??= error;
+          return { ...replica, state: undefined, failure: failureOf(error, KMS_OPERATIONS.describeKey) };
+        }
+      }),
+    );
+    signal.throwIfAborted();
+    setLatest(states);
+    if (states.some(isEligible)) return { items: states };
+    // Without every answer, that no replica is Enabled is not known.
+    if (refused !== undefined) throw refused;
+    return { items: [] };
+  });
+
   const replicas: ChoiceSource<ReplicaState> = {
     key: ['kms', 'primary-candidates', place.source.keyId, place.home],
     endpoint: connection.engineOrigin,
     operation: KMS_OPERATIONS.describeKey,
     filtering: 'local',
     readAgainOnOpen: true,
-    read: async (at, _text, _token, signal) => {
-      const current = await source.read(at, signal);
-      const listed = current === null ? [] : relatedKeys(current).filter(({ role }) => role === 'replica');
-      let refused: unknown;
-      const states = await Promise.all(
-        listed.map(async (replica): Promise<ReplicaState> => {
-          try {
-            const answer = await describeKey(at, replica.keyId, signal, replica.region);
-            return { ...replica, state: answer?.KeyState };
-          } catch (error) {
-            signal.throwIfAborted();
-            refused ??= error;
-            return { ...replica, state: undefined, failure: failureOf(error, KMS_OPERATIONS.describeKey) };
-          }
-        }),
-      );
-      setLatest(states);
-      if (states.some(isEligible)) return { items: states };
-      // Without every answer, that no replica is Enabled is not known.
-      if (refused !== undefined) throw refused;
-      return { items: [] };
-    },
+    read: choices.read,
     optionOf: (replica) => ({
       value: replica.region,
       label: replica.region,
@@ -83,7 +87,9 @@ export function ChangePrimaryDialog({
 
   const related = chosen === undefined || relatedKeys(metadata).some(({ arn }) => arn === chosen.arn);
   const value = latest?.find(({ arn }) => arn === chosen?.arn) ?? chosen;
-  const lost = value !== undefined && !(related && isEligible(value));
+  // The other replicas can have answered when the chosen one did not, which says nothing of its state.
+  const failure = choices.failure ?? value?.failure;
+  const lost = value !== undefined && !(related && (isEligible(value) || value.failure !== undefined));
   const destination = value === undefined || lost ? undefined : value.region;
   const unavailable =
     destination !== undefined &&
@@ -95,6 +101,7 @@ export function ChangePrimaryDialog({
       changes={changes}
       connection={connection}
       source={source}
+      held={value === undefined ? undefined : { ...choices, failure, things: 'replicas' }}
       blockedReason={
         blockedReason ??
         (unavailable
@@ -126,7 +133,7 @@ export function ChangePrimaryDialog({
             onChange={setChosen}
           />
         </FormField>
-        {value !== undefined && destination !== undefined && (
+        {value !== undefined && destination !== undefined && failure === undefined && (
           <>
             {/* The closed field has no room for an ARN. */}
             <KeyValuePairs

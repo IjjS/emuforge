@@ -284,7 +284,9 @@ function addTag(key: string, value: string) {
 }
 
 function customPolicy(document: string, bypass = false) {
-  fireEvent.click(within(dialog().getElement()).getByRole('radio', { name: /^Custom key policy/ }));
+  const custom = dialog().findContent().findRadioGroup()?.findInputByValue('custom')?.getElement();
+  if (!custom) throw new Error('Missing custom policy choice');
+  fireEvent.click(custom);
   enter('Policy document', document);
   if (bypass) {
     fireEvent.click(within(dialog().getElement()).getByRole('checkbox', { name: 'Bypass policy lockout check' }));
@@ -606,6 +608,34 @@ describe('creating a replica', () => {
     expect(dialogText()).not.toContain('key material');
   });
 
+  it('holds a chosen Region while the Regions could not be read again', async () => {
+    let failing = false;
+    const { calls } = open(world(), ({ operation }) =>
+      failing && operation === 'DescribeRegions'
+        ? new Response('<Response><Errors><Error><Code>InternalError</Code></Error></Errors></Response>', {
+            status: 400,
+            headers: { 'content-type': 'text/xml' },
+          })
+        : undefined,
+    );
+    await openPanel();
+    await openDialog(CREATE);
+    await choose(CAPE);
+    failing = true;
+    act(() => choices().openDropdown());
+    await waitFor(() => expect(dialogText()).toContain('InternalError'));
+    closeChoices();
+    await waitFor(() => expect(submitButton('Retry')).toBeVisible());
+    expect(isUsable(submitButton(CREATE))).toBe(false);
+    fireEvent.click(submitButton(CREATE));
+    expect(calls('ReplicateKey')).toHaveLength(0);
+
+    failing = false;
+    fireEvent.click(submitButton('Retry'));
+    await submit(CREATE);
+    await waitFor(() => expect(calls('ReplicateKey')).toHaveLength(1));
+  });
+
   it('takes no Region that a related key took after it was chosen', async () => {
     const held = world();
     const { calls } = open(held);
@@ -667,6 +697,28 @@ describe('changing the primary Region', () => {
     expect(dialogText()).not.toContain('No enabled replicas available.');
   });
 
+  it('holds a chosen replica that could not be read while another one could', async () => {
+    let failing = false;
+    const { calls } = open(world([CAPE, HOME]), ({ operation, region }) =>
+      failing && operation === 'DescribeKey' && region === CAPE ? refusal('KMSInternalException', 'Later.') : undefined,
+    );
+    await openPanel();
+    await openDialog(CHANGE);
+    await choose(CAPE);
+    failing = true;
+    await readOptions();
+    closeChoices();
+    await waitFor(() => expect(submitButton('Retry')).toBeVisible());
+    expect(dialogText()).not.toContain('is no longer Enabled.');
+    fireEvent.click(submitButton(CHANGE));
+    expect(calls('UpdatePrimaryRegion')).toHaveLength(0);
+
+    failing = false;
+    fireEvent.click(submitButton('Retry'));
+    await submit(CHANGE);
+    await waitFor(() => expect(calls('UpdatePrimaryRegion')).toHaveLength(1));
+  });
+
   it('withdraws a chosen replica that is no longer Enabled', async () => {
     const held = world([CAPE, HOME]);
     const { calls } = open(held);
@@ -685,6 +737,163 @@ describe('changing the primary Region', () => {
 
 describe.each(ACTIONS)('$operation', (action) => {
   const { name, operation, requested, confirmed, input } = action;
+
+  it.each([
+    {
+      what: 'is Disabled',
+      change: (held: World) => Object.assign(held, { extra: { [WEST]: { KeyState: 'Disabled' } } }),
+      said: 'The primary key must be Enabled. It is Disabled.',
+    },
+    {
+      what: 'is a replica',
+      change: (held: World) => Object.assign(held, world([WEST, ...held.replicas], {}, HOME)),
+      said: `Only the primary key takes this action. Open the key in ${HOME}.`,
+    },
+  ])('stays blocked when the choices found that the key $what and the opening read answers last', async (late) => {
+    const opening = deferred();
+    const held: World = action.before();
+    const before = describeIn(held, WEST);
+    let described = 0;
+    const { calls } = open(held, (sent) => {
+      if (sent.operation !== 'DescribeKey' || sent.region !== WEST) return undefined;
+      described += 1;
+      // The page asked first, the dialog as it opened second and its choices third.
+      return described === 2 ? opening.promise : undefined;
+    });
+    await openPanel();
+    await openDialog(name);
+    late.change(held);
+    await choose(CAPE);
+    await waitFor(() => expect(isUsable(pageButton(name))).toBe(false));
+    expect(calls('DescribeKey', WEST).length).toBeGreaterThanOrEqual(3);
+    expect(dialogText()).toContain('Reading the key again…');
+
+    await opening.resolve(before);
+
+    await waitFor(() => expect(dialogText()).not.toContain('Reading the key again…'));
+    expect(dialogText()).toContain(late.said);
+    expect(isUsable(submitButton(name))).toBe(false);
+    fireEvent.click(submitButton(name));
+    expect(calls(operation)).toHaveLength(0);
+  });
+
+  /** Opens the action's dialog with CAPE chosen and submittable. `next` answers each later description of the key. */
+  async function chosen(held: World = action.before()) {
+    const next: { answer?: () => unknown } = {};
+    const page = open(held, (sent) =>
+      sent.operation === 'DescribeKey' && sent.region === WEST ? next.answer?.() : undefined,
+    );
+    await openPanel();
+    await openDialog(name);
+    await choose(CAPE);
+    if (name === CREATE) enter('Description - optional', 'Cape copy');
+    await waitFor(() => expect(isUsable(submitButton(name))).toBe(true));
+    const reopen = async (answer: () => unknown) => {
+      next.answer = answer;
+      const reads = page.calls('DescribeKey', WEST).length;
+      act(() => choices().openDropdown());
+      await waitFor(() => expect(page.calls('DescribeKey', WEST).length).toBeGreaterThan(reads));
+      closeChoices();
+    };
+    const expectHeld = () => {
+      expect(isUsable(submitButton(name))).toBe(false);
+      fireEvent.click(submitButton(name));
+      expect(page.calls(operation)).toHaveLength(0);
+      expect(choices().findTrigger().getElement()).toHaveTextContent(CAPE);
+      if (name === CREATE) expect(dialogField('Description - optional')).toHaveValue('Cape copy');
+    };
+    const expectSent = async () => {
+      await submit(name);
+      await waitFor(() => expect(page.calls(operation)).toHaveLength(1));
+      expect(page.calls(operation)[0]?.input).toEqual(
+        name === CREATE ? { ...input, Description: 'Cape copy' } : { ...input },
+      );
+    };
+    return { ...page, held, next, reopen, expectHeld, expectSent };
+  }
+
+  it('holds a choice while its reopened read is pending and submits it once that read allows it', async () => {
+    const { held, reopen, expectHeld, expectSent } = await chosen();
+    const pending = deferred();
+    await reopen(() => pending.promise);
+    await waitFor(() => expect(dialogText()).toMatch(/Reading the (Regions|replicas) again…/));
+    expectHeld();
+
+    await pending.resolve(describeIn(held, WEST));
+    await waitFor(() => expect(isUsable(submitButton(name))).toBe(true));
+    await expectSent();
+  });
+
+  it('holds a choice whose reopened read failed until the read is done again', async () => {
+    const { next, reopen, expectHeld, expectSent } = await chosen();
+    await reopen(() => refusal('KMSInternalException', 'Later.'));
+    await waitFor(() => expect(dialogText()).toContain('KMSInternalException'));
+    expectHeld();
+
+    // A read that goes on is no permission either.
+    const again = deferred();
+    next.answer = () => again.promise;
+    fireEvent.click(submitButton('Retry'));
+    await waitFor(() => expect(dialogText()).toMatch(/Reading the (Regions|replicas) again…/));
+    expectHeld();
+    await again.resolve(refusal('KMSInternalException', 'Still not.'));
+    await waitFor(() => expect(dialogText()).toContain('Still not.'));
+    expectHeld();
+
+    delete next.answer;
+    fireEvent.click(submitButton('Retry'));
+    await waitFor(() => expect(isUsable(submitButton(name))).toBe(true));
+    await expectSent();
+  });
+
+  it('takes no permission from an earlier read of the choices that answers after a failed one', async () => {
+    const { held, reopen, expectHeld } = await chosen();
+    const earlier = deferred();
+    await reopen(() => earlier.promise);
+    await reopen(() => refusal('KMSInternalException', 'Later.'));
+    await waitFor(() => expect(dialogText()).toContain('KMSInternalException'));
+    await earlier.resolve(describeIn(held, WEST));
+    expect(dialogText()).toContain('KMSInternalException');
+    expectHeld();
+  });
+
+  it.each([
+    { first: 'the viewed key', gone: WEST, other: CAPE },
+    { first: 'the other key', gone: CAPE, other: WEST },
+  ])('warns at once when $first is missing and ignores the late answer in a retry', async ({ gone, other }) => {
+    let step: 'before' | 'missing' | 'retried' = 'before';
+    const late = deferred();
+    const retried: Record<string, ReturnType<typeof deferred>> = { [gone]: deferred(), [other]: deferred() };
+    const { held, calls } = await request(action, (sent) => {
+      if (sent.operation === operation) step = 'missing';
+      if (step === 'before' || sent.operation !== 'DescribeKey') return undefined;
+      if (step === 'retried') return retried[sent.region]?.promise;
+      return sent.region === gone ? missing() : late.promise;
+    });
+    await waitFor(() => expect(noticeText()).toContain(UNVERIFIED));
+    expect(noticeText()).toContain(requested);
+    expect(noticeText()).toContain(`DescribeKey in ${gone}: the key was not found`);
+    expect(noticeText()).not.toContain(`DescribeKey in ${other}`);
+    const settled: World = action.before();
+    action.settle(settled);
+
+    step = 'retried';
+    const before = calls('DescribeKey', gone).length;
+    fireEvent.click(within(notice() as HTMLElement).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(calls('DescribeKey', gone).length).toBeGreaterThan(before));
+    // The retry reads the key that was missing, which is there now, before the answer of the first round arrives.
+    await retried[gone]?.resolve(describeIn(settled, gone));
+    await late.resolve(describeIn(settled, other));
+    expect(notice()).not.toBeNull();
+    expect(noticeText()).toContain('Confirming the change…');
+    expect(flashText()).not.toContain(confirmed);
+
+    action.settle(held);
+    await retried[other]?.resolve(describeIn(held, other));
+    await waitFor(() => expect(flashText()).toContain(confirmed));
+    expect(notice()).toBeNull();
+    expect(calls(operation)).toHaveLength(1);
+  });
 
   it.each([
     {

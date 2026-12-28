@@ -1,5 +1,12 @@
 import type { KeyMetadata } from '@aws-sdk/client-kms';
-import { useQueries, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import {
+  useQueries,
+  useQuery,
+  useQueryClient,
+  type Query,
+  type QueryFunctionContext,
+  type QueryKey,
+} from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 import { reportedServiceCode, type RequestFailure } from '../../../../../lib/aws/request';
@@ -54,6 +61,29 @@ export function useCustomerKeys(
   });
 }
 
+// One key description has several readers: the query that shows it, a dialog, a readback. Every DescribeKey for it takes
+// its place in one order as it starts, so an answer that arrives late never replaces that of a read started after it.
+let reads = 0;
+/** The read whose outcome each query holds, its own or one shown in it. */
+const heldRead = new WeakMap<Query, number>();
+/** The latest read each query started itself. */
+const ownRead = new WeakMap<Query, number>();
+
+/** The query function of a query that shows a key's description. */
+function describeShownKey(endpoint: string | undefined, keyId: string, region: string | undefined) {
+  return async ({ client, queryKey, signal }: QueryFunctionContext) => {
+    const query = client.getQueryCache().find({ queryKey, exact: true });
+    const order = (reads += 1);
+    if (query !== undefined) ownRead.set(query, order);
+    try {
+      return await describeKey(endpoint ?? noEndpoint(), keyId, signal, region);
+    } finally {
+      // A failure is an outcome too: an earlier answer does not hide it.
+      if (query !== undefined && !signal.aborted) heldRead.set(query, Math.max(order, heldRead.get(query) ?? 0));
+    }
+  };
+}
+
 let visits = 0;
 
 export function useKmsKey(endpoint: string | undefined, keyId: string, enabled: boolean, region?: string) {
@@ -67,7 +97,7 @@ export function useKmsKey(endpoint: string | undefined, keyId: string, enabled: 
   });
   const query = useQuery({
     queryKey,
-    queryFn: ({ signal }) => describeKey(endpoint ?? noEndpoint(), keyId, signal, region),
+    queryFn: describeShownKey(endpoint, keyId, region),
     enabled: enabled && endpoint !== undefined,
     retry: false,
     gcTime: 0,
@@ -83,15 +113,24 @@ export function useKmsKey(endpoint: string | undefined, keyId: string, enabled: 
 
 export type ShowKey = (metadata: KeyMetadata | null, signal: AbortSignal) => Promise<void>;
 
-/** Shows a DescribeKey answer read elsewhere in the query that holds the key, in place of a read still under way. */
+/**
+ * Shows a DescribeKey answer read elsewhere in the query that holds the key. Called as that read starts, which is its
+ * place in the order: the answer replaces what earlier reads gave or would still give, and nothing of a later one.
+ */
 export function useShownKey(): (queryKey: QueryKey) => ShowKey {
   const queryClient = useQueryClient();
   return useCallback(
-    (queryKey) => async (metadata, signal) => {
-      const exact = { queryKey, exact: true };
-      if (queryClient.getQueryCache().find(exact) === undefined) return;
-      await queryClient.cancelQueries(exact);
-      if (!signal.aborted) queryClient.setQueryData(queryKey, metadata);
+    (queryKey) => {
+      const order = (reads += 1);
+      return async (metadata, signal) => {
+        const exact = { queryKey, exact: true };
+        const query = queryClient.getQueryCache().find(exact);
+        if (query === undefined || signal.aborted || order < (heldRead.get(query) ?? 0)) return;
+        heldRead.set(query, order);
+        // A read the query started after this one goes on, and its answer follows.
+        if ((ownRead.get(query) ?? 0) < order) await queryClient.cancelQueries(exact);
+        if (heldRead.get(query) === order) queryClient.setQueryData(queryKey, metadata);
+      };
     },
     [queryClient],
   );
@@ -106,7 +145,7 @@ export function useRelatedKeyStates(
   return useQueries({
     queries: keys.map(({ keyId, region }) => ({
       queryKey: [...KMS_KEYS.related(keyId, region), endpoint],
-      queryFn: ({ signal }: { signal: AbortSignal }) => describeKey(endpoint ?? noEndpoint(), keyId, signal, region),
+      queryFn: describeShownKey(endpoint, keyId, region),
       enabled: endpoint !== undefined && offline === undefined,
       retry: false,
       gcTime: 0,
