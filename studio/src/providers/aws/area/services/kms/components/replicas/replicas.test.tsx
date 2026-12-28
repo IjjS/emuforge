@@ -1,0 +1,889 @@
+import createWrapper from '@cloudscape-design/components/test-utils/dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor as waitForDom, within } from '@testing-library/react';
+import { useState } from 'react';
+import { createMemoryRouter, RouterProvider, useLocation } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import AwsArea from '../../../../index';
+import { keyPath } from '../../paths';
+import { useCustomerKeys } from '../../queries';
+import { READBACK } from '../../reconcile';
+
+// Related keys share one ID, so every request is told apart by the Region it was signed for. The page opened is the
+// key in WEST; what each Region holds is the test's own and changes as KMS would change it.
+
+const HOME = 'us-east-1';
+const WEST = 'us-west-2';
+const CAPE = 'af-south-1';
+const REGIONS = [
+  [HOME, 'opt-in-not-required'],
+  [WEST, 'opt-in-not-required'],
+  [CAPE, 'not-opted-in'],
+] as const;
+const KEY = 'mrk-1234567890abcdef1234567890abcdef';
+const POLICY = '{"Version":"2012-10-17","Statement":[]}';
+const CREATE = 'Create replica';
+const CHANGE = 'Change primary Region';
+const PENDING = 'The change is still pending. Refresh to check its status.';
+const UNVERIFIED = 'Could not verify the change. Retry the read before submitting again.';
+const PAGE = createWrapper(document.body);
+let nextPort = 9020;
+
+interface Sent {
+  region: string;
+  operation: string;
+  input: Record<string, unknown>;
+}
+type Answer = (sent: Sent) => unknown;
+type Metadata = Record<string, unknown>;
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/x-amz-json-1.1' } });
+const refusal = (code: string, message: string, status = 400) => json({ __type: code, message }, status);
+const missing = () => refusal('NotFoundException', 'No such key.');
+const regionsAnswer = () =>
+  new Response(
+    `<DescribeRegionsResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><requestId>r</requestId><regionInfo>${REGIONS.map(
+      ([name, status]) => `<item><regionName>${name}</regionName><optInStatus>${status}</optInStatus></item>`,
+    ).join('')}</regionInfo></DescribeRegionsResponse>`,
+    { headers: { 'content-type': 'text/xml' } },
+  );
+
+const arnIn = (region: string) => `arn:aws:kms:${region}:000000000000:key/${KEY}`;
+const named = (region: string) => ({ Arn: arnIn(region), Region: region });
+
+/** The key in `region` of the relationship of `primary` and `replicas`, as DescribeKey returns it there. */
+function related(region: string, primary: string, replicas: readonly string[], extra: Metadata = {}) {
+  return {
+    KeyMetadata: {
+      KeyId: KEY,
+      Arn: arnIn(region),
+      KeyManager: 'CUSTOMER',
+      KeyState: 'Enabled',
+      KeySpec: 'SYMMETRIC_DEFAULT',
+      KeyUsage: 'ENCRYPT_DECRYPT',
+      Origin: 'AWS_KMS',
+      Description: `Key in ${region}`,
+      CreationDate: 1_795_000_000,
+      MultiRegion: true,
+      MultiRegionConfiguration: {
+        MultiRegionKeyType: region === primary ? 'PRIMARY' : 'REPLICA',
+        PrimaryKey: named(primary),
+        ReplicaKeys: replicas.map(named),
+      },
+      ...extra,
+    },
+  };
+}
+
+/** What the emulator holds: the relationship, and what differs in one Region. */
+interface World {
+  primary: string;
+  replicas: string[];
+  extra: Record<string, Metadata>;
+}
+const world = (replicas: string[] = [], extra: World['extra'] = {}, primary = WEST): World => ({
+  primary,
+  replicas,
+  extra,
+});
+
+function describeIn(held: World, region: string) {
+  return [held.primary, ...held.replicas].includes(region)
+    ? related(region, held.primary, held.replicas, held.extra[region])
+    : missing();
+}
+
+/** Reads the key list of a Region beside the page, so an invalidation of it is a read of its own. */
+function ListObserver({ endpoint, region }: { endpoint: string; region: string }) {
+  useCustomerKeys(endpoint, true, 0, region);
+  return null;
+}
+
+function open(held: World, answer: Answer = () => undefined, observeLists = false) {
+  const engineOrigin = `http://127.0.0.1:${String(nextPort++)}`;
+  const emulator = { port: 9329, endpoint: 'https://127.0.0.1:9329' };
+  const sent: Sent[] = [];
+  vi.stubGlobal('fetch', async (target: RequestInfo | URL, init?: RequestInit) => {
+    const request = target instanceof Request ? target : new Request(target, init);
+    if (new URL(request.url).pathname === '/__emuforge/session') return json({ token: 'test-session' });
+    const [, region = ''] = /Credential=[^/]+\/\d{8}\/([^/]+)\//.exec(request.headers.get('authorization') ?? '') ?? [];
+    const body = await request.text();
+    const target_ = request.headers.get('x-amz-target')?.split('.').at(-1);
+    const call: Sent = {
+      region,
+      operation: target_ ?? new URLSearchParams(body).get('Action') ?? '',
+      input: target_ === undefined ? {} : (JSON.parse(body) as Record<string, unknown>),
+    };
+    sent.push(call);
+    const given = (await answer(call)) ?? defaultAnswer(call);
+    return given instanceof Response ? given : json(given);
+  });
+  function defaultAnswer({ operation, region }: Sent): unknown {
+    switch (operation) {
+      case 'DescribeRegions':
+        return regionsAnswer();
+      case 'DescribeKey':
+        return describeIn(held, region);
+      case 'ListKeys':
+        return { Keys: [], Truncated: false };
+      case 'ListAliases':
+        return { Aliases: [], Truncated: false };
+      case 'ListResourceTags':
+        return { Tags: [], Truncated: false };
+      default:
+        return {};
+    }
+  }
+  function Frame() {
+    const { pathname } = useLocation();
+    const [visit, setVisit] = useState({ pathname, count: 0 });
+    const latest = pathname === visit.pathname ? visit : { pathname, count: visit.count + 1 };
+    if (latest !== visit) setVisit(latest);
+    return (
+      <AwsArea
+        headerSelector="#top-bar"
+        connection={{ engineOrigin, result: { kind: 'connected', checkedAt: 0, emulator } }}
+        targetGeneration={0}
+        routeChanges={latest.count}
+        onPageTitle={() => undefined}
+        onContentTarget={() => undefined}
+      />
+    );
+  }
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false } },
+  });
+  const router = createMemoryRouter([{ path: '/aws/*', Component: Frame }], { initialEntries: [keyPath(KEY, WEST)] });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+      {observeLists &&
+        [WEST, CAPE].map((region) => <ListObserver key={region} endpoint={engineOrigin} region={region} />)}
+    </QueryClientProvider>,
+  );
+  return {
+    calls: (operation: string, region?: string) =>
+      sent.filter((call) => call.operation === operation && (region === undefined || call.region === region)),
+    address: () => router.state.location.pathname + router.state.location.search,
+    go: (to: string) => act(() => router.navigate(to)),
+  };
+}
+
+function deferred() {
+  let resolve!: (answer: unknown) => void;
+  const promise = new Promise<unknown>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve: (answer: unknown) => act(async () => resolve(answer)) };
+}
+
+// An observer of attributes would run a check again for the mark Cloudscape's own finders leave on an element.
+const waitFor = (check: () => void) =>
+  waitForDom(check, { mutationObserverOptions: { subtree: true, childList: true, characterData: true } });
+
+function content() {
+  const region = PAGE.findAppLayout()?.findContentRegion();
+  if (!region) throw new Error('Missing content region');
+  return region;
+}
+
+function dialog() {
+  const modal = PAGE.findModal();
+  if (!modal) throw new Error('Missing dialog');
+  return modal;
+}
+
+const text = () => content().getElement().textContent ?? '';
+const flashText = () => content().findFlashbar()?.getElement().textContent ?? '';
+const dialogText = () => dialog().getElement().textContent ?? '';
+const notice = () => screen.queryByRole('group', { name: 'Requested change' });
+const noticeText = () => notice()?.textContent ?? '';
+// The Labels tab keeps tables of its own beside the panel's.
+const panel = () =>
+  content()
+    .findAllTables()
+    .find((table) => table.findHeaderSlot()?.getElement().textContent?.includes('Related keys'));
+const isUsable = (button: HTMLElement) =>
+  !(button as HTMLButtonElement).disabled && button.getAttribute('aria-disabled') !== 'true';
+const pageButton = (name: string) => within(content().getElement()).getByRole('button', { name });
+const submitButton = (name: string) => within(dialog().getElement()).getByRole('button', { name });
+
+/** The rows of the panel: Region, role and status, a link's address after its Region. */
+const rows = () =>
+  (panel()?.findRows() ?? []).map((_, index) =>
+    [1, 2, 3].map((column) => {
+      const cell = panel()
+        ?.findBodyCell(index + 1, column)
+        ?.getElement();
+      const link = cell?.querySelector('a')?.getAttribute('href');
+      return `${cell?.textContent ?? ''}${link ? ` ${link}` : ''}`;
+    }),
+  );
+
+async function openPanel() {
+  await waitFor(() => expect(panel()?.getElement()).toHaveTextContent('Related keys'));
+}
+
+async function openDialog(name: typeof CREATE | typeof CHANGE) {
+  await waitFor(() => expect(isUsable(pageButton(name))).toBe(true));
+  fireEvent.click(pageButton(name));
+  await waitFor(() => expect(PAGE.findModal()?.isVisible()).toBe(true));
+}
+
+async function cancel() {
+  fireEvent.click(submitButton('Cancel'));
+  await waitFor(() => expect(PAGE.findModal()).toBeNull());
+}
+
+function choices() {
+  const select = dialog().findContent().findSelect();
+  if (!select) throw new Error('Missing choices');
+  return select;
+}
+
+/** Opens the choices, and gives each option's value, description and whether it can be chosen. */
+async function readOptions() {
+  act(() => choices().openDropdown());
+  await waitFor(() => expect(choices().findDropdown().findOptions().length).toBeGreaterThan(0));
+  return choices()
+    .findDropdown()
+    .findOptions()
+    .map((option) => [
+      option.findLabel().getElement().textContent,
+      option.findDescription()?.getElement().textContent ?? '',
+      !option.isDisabled(),
+    ]);
+}
+
+const closeChoices = () => act(() => choices().closeDropdown());
+
+async function choose(region: string) {
+  await readOptions();
+  act(() => choices().selectOptionByValue(region));
+}
+
+function dialogField(label: string) {
+  const field = dialog()
+    .findContent()
+    .findAllFormFields()
+    .find((item) => item.findLabel()?.getElement().textContent === label);
+  const control = field?.findControl()?.findTextarea()?.findNativeTextarea().getElement();
+  if (!control) throw new Error(`Missing ${label} field`);
+  return control;
+}
+
+const enter = (label: string, value: string) => fireEvent.change(dialogField(label), { target: { value } });
+
+function addTag(key: string, value: string) {
+  fireEvent.click(submitButton('Add tag'));
+  const last = (name: string) => within(dialog().getElement()).getAllByRole('textbox', { name }).at(-1) as HTMLElement;
+  fireEvent.change(last('Key'), { target: { value: key } });
+  fireEvent.change(last('Value - optional'), { target: { value } });
+}
+
+function customPolicy(document: string, bypass = false) {
+  fireEvent.click(within(dialog().getElement()).getByRole('radio', { name: /^Custom key policy/ }));
+  enter('Policy document', document);
+  if (bypass) {
+    fireEvent.click(within(dialog().getElement()).getByRole('checkbox', { name: 'Bypass policy lockout check' }));
+  }
+}
+
+async function submit(name: string) {
+  await waitFor(() => expect(isUsable(submitButton(name))).toBe(true));
+  fireEvent.click(submitButton(name));
+}
+
+/** The two writes of the panel, each from its dialog to CAPE, and how KMS changes what it holds. */
+const ACTIONS = [
+  {
+    name: CREATE,
+    operation: 'ReplicateKey',
+    requested: 'Replica creation requested.',
+    confirmed: `Replica created in ${CAPE}.`,
+    before: () => world(),
+    input: { KeyId: KEY, ReplicaRegion: CAPE },
+    accept: (held: World) => Object.assign(held, world([CAPE], { [CAPE]: { KeyState: 'Creating' } })),
+    settle: (held: World) => Object.assign(held, world([CAPE])),
+    observed: `${CAPE} is Creating.`,
+  },
+  {
+    name: CHANGE,
+    operation: 'UpdatePrimaryRegion',
+    requested: 'Primary Region change requested.',
+    confirmed: `${CAPE} is now the primary Region.`,
+    before: () => world([CAPE]),
+    input: { KeyId: KEY, PrimaryRegion: CAPE },
+    accept: (held: World) =>
+      Object.assign(held, world([CAPE], { [WEST]: { KeyState: 'Updating' }, [CAPE]: { KeyState: 'Updating' } })),
+    settle: (held: World) => Object.assign(held, world([WEST], {}, CAPE)),
+    observed: `${WEST} is Updating. ${CAPE} is Updating.`,
+  },
+] as const;
+type Action = (typeof ACTIONS)[number];
+
+/** Opens the page and sends the action's write, accepted by an emulator that has not settled it. */
+async function request(action: Action, answer: Answer = () => undefined, observeLists = false) {
+  const held: World = action.before();
+  const page = open(
+    held,
+    (sent) => {
+      if (sent.operation === action.operation) action.accept(held);
+      return answer(sent);
+    },
+    observeLists,
+  );
+  await openPanel();
+  await openDialog(action.name);
+  await choose(CAPE);
+  await submit(action.name);
+  await waitFor(() => expect(noticeText()).toContain(action.requested));
+  return { ...page, held };
+}
+
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    media,
+    matches: false,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('the related keys of a regional key', () => {
+  it('shows none for a single-Region key', async () => {
+    open(world([], { [WEST]: { MultiRegion: false, MultiRegionConfiguration: undefined } }));
+    await waitFor(() => expect(text()).toContain('Single-Region'));
+    expect(panel()).toBeUndefined();
+    expect(text()).not.toContain('No replicas yet.');
+    expect(within(content().getElement()).queryByRole('button', { name: CREATE })).toBeNull();
+  });
+
+  it('says that a lone primary has no replicas and offers its changes', async () => {
+    const { calls } = open(world());
+    await openPanel();
+    expect(rows()).toEqual([]);
+    expect(panel()?.getElement()).toHaveTextContent('No replicas yet.');
+    expect(isUsable(pageButton(CREATE))).toBe(true);
+    expect(isUsable(pageButton(CHANGE))).toBe(true);
+    expect(calls('DescribeKey')).toHaveLength(1);
+  });
+
+  it('shows each regional key once with the state and address of its own Region', async () => {
+    const configuration = {
+      MultiRegionKeyType: 'PRIMARY',
+      PrimaryKey: named(WEST),
+      ReplicaKeys: [CAPE, WEST, CAPE, HOME].map(named),
+    };
+    const held = world([CAPE, HOME], {
+      [WEST]: { MultiRegionConfiguration: configuration },
+      [CAPE]: { KeyState: 'Creating' },
+      [HOME]: { KeyState: 'PendingDeletion' },
+    });
+    const { calls } = open(held);
+    await openPanel();
+    await waitFor(() =>
+      expect(rows()).toEqual([
+        [`${WEST}This key`, 'Primary', 'Enabled'],
+        [`${CAPE} ${keyPath(KEY, CAPE)}`, 'Replica', 'Creating'],
+        [`${HOME} ${keyPath(KEY, HOME)}`, 'Replica', 'PendingDeletion'],
+      ]),
+    );
+    for (const region of [WEST, CAPE, HOME]) {
+      expect(panel()?.getElement()).toHaveTextContent(arnIn(region));
+      expect(calls('DescribeKey', region).map(({ input }) => input)).toEqual([{ KeyId: KEY }]);
+    }
+  });
+
+  it('links a replica to its primary and leaves the changes to it', async () => {
+    const page = open(world([WEST, HOME], {}, CAPE));
+    await openPanel();
+    await waitFor(() =>
+      expect(rows()).toEqual([
+        [`${CAPE} ${keyPath(KEY, CAPE)}`, 'Primary', 'Enabled'],
+        [`${WEST}This key`, 'Replica', 'Enabled'],
+        [`${HOME} ${keyPath(KEY, HOME)}`, 'Replica', 'Enabled'],
+      ]),
+    );
+    for (const name of [CREATE, CHANGE]) {
+      expect(isUsable(pageButton(name))).toBe(false);
+      fireEvent.click(pageButton(name));
+    }
+    expect(PAGE.findModal()).toBeNull();
+
+    fireEvent.click(within(content().getElement()).getByRole('link', { name: CAPE }));
+    await waitFor(() => expect(page.address()).toBe(keyPath(KEY, CAPE)));
+    await waitFor(() => expect(isUsable(pageButton(CREATE))).toBe(true));
+  });
+
+  it.each(['Disabled', 'PendingImport', 'PendingDeletion', 'Creating', 'Updating'])(
+    'offers no change on a primary that is %s',
+    async (KeyState) => {
+      open(world([CAPE], { [WEST]: { KeyState } }));
+      await openPanel();
+      expect(isUsable(pageButton(CREATE))).toBe(false);
+      expect(isUsable(pageButton(CHANGE))).toBe(false);
+    },
+  );
+
+  it('names a failed read by operation and Region, and reads that Region again', async () => {
+    let failing = true;
+    const { calls } = open(world([CAPE, HOME]), ({ operation, region }) =>
+      failing && operation === 'DescribeKey' && region === CAPE
+        ? refusal('KMSInternalException', 'Not ready.')
+        : undefined,
+    );
+    await openPanel();
+    await waitFor(() => expect(rows()[1]?.[2]).toContain(`DescribeKey in ${CAPE}`));
+    expect(rows()[1]?.[2]).toContain('Not ready.');
+    await waitFor(() => expect(rows()[2]?.[2]).toBe('Enabled'));
+
+    failing = false;
+    fireEvent.click(pageButton(`Retry DescribeKey in ${CAPE}`));
+    await waitFor(() => expect(rows()[1]?.[2]).toBe('Enabled'));
+    expect(calls('DescribeKey', CAPE)).toHaveLength(2);
+    expect(calls('DescribeKey', HOME)).toHaveLength(1);
+  });
+});
+
+describe('creating a replica', () => {
+  it('reads the relationship and every Region again on each opening', async () => {
+    const held = world([HOME]);
+    const { calls } = open(held);
+    await openPanel();
+    await openDialog(CREATE);
+    expect(dialogText()).toContain('The replica has its own description, tags and policy.');
+    expect((await readOptions()).map(([name, status]) => [name, status])).toEqual([
+      [CAPE, expect.stringContaining('not-opted-in')],
+    ]);
+    closeChoices();
+    await cancel();
+
+    held.replicas = [];
+    await openDialog(CREATE);
+    expect((await readOptions()).map(([name]) => name)).toEqual([HOME, CAPE]);
+    closeChoices();
+    held.replicas = [HOME, CAPE];
+    act(() => choices().openDropdown());
+    await waitFor(() => expect(dialogText()).toContain('No other Regions available.'));
+    expect(calls('DescribeRegions').length).toBeGreaterThanOrEqual(4);
+    closeChoices();
+    await cancel();
+    expect(rows()).toHaveLength(3);
+    expect(calls('ReplicateKey')).toHaveLength(0);
+  });
+
+  it('says why the Regions could not be read and reads them again', async () => {
+    let failing = false;
+    open(world(), ({ operation }) =>
+      failing && operation === 'DescribeRegions'
+        ? new Response('<Response><Errors><Error><Code>InternalError</Code></Error></Errors></Response>', {
+            status: 400,
+            headers: { 'content-type': 'text/xml' },
+          })
+        : undefined,
+    );
+    await openPanel();
+    await openDialog(CREATE);
+    failing = true;
+    act(() => choices().openDropdown());
+    await waitFor(() => expect(dialogText()).toContain('The Regions could not be loaded: InternalError'));
+    failing = false;
+    act(() => choices().findErrorRecoveryButton()?.click());
+    await waitFor(() => expect(choices().findDropdown().findOptions()).toHaveLength(2));
+  });
+
+  it.each([
+    { given: 'the destination alone', fill: () => undefined, settings: {} },
+    {
+      given: 'a description',
+      fill: () => enter('Description - optional', 'Cape copy'),
+      settings: { Description: 'Cape copy' },
+    },
+    {
+      given: 'tags, one with no value',
+      fill: () => {
+        addTag('team', 'payments');
+        addTag('blank', '');
+      },
+      settings: {
+        Tags: [
+          { TagKey: 'team', TagValue: 'payments' },
+          { TagKey: 'blank', TagValue: '' },
+        ],
+      },
+    },
+    { given: 'a policy', fill: () => customPolicy(POLICY), settings: { Policy: POLICY } },
+    {
+      given: 'a policy past the lockout check',
+      fill: () => customPolicy(POLICY, true),
+      settings: { Policy: POLICY, BypassPolicyLockoutSafetyCheck: true },
+    },
+  ])('sends the source and $given', async ({ fill, settings }) => {
+    const { calls } = open(world());
+    await openPanel();
+    await openDialog(CREATE);
+    expect(dialogField('Description - optional')).toHaveValue('');
+    await choose(CAPE);
+    fill();
+    await submit(CREATE);
+    await waitFor(() => expect(calls('ReplicateKey')).toHaveLength(1));
+    expect(calls('ReplicateKey')).toEqual([
+      { operation: 'ReplicateKey', region: WEST, input: { KeyId: KEY, ReplicaRegion: CAPE, ...settings } },
+    ]);
+  });
+
+  it('sends nothing until the Region and every setting is valid', async () => {
+    const { calls } = open(world());
+    await openPanel();
+    await openDialog(CREATE);
+    await submit(CREATE);
+    await waitFor(() => expect(dialogText()).toContain('Choose a Region for the replica.'));
+    await choose(CAPE);
+
+    enter('Description - optional', 'x'.repeat(8193));
+    await submit(CREATE);
+    await waitFor(() => expect(dialogText()).toContain('The description can have up to 8192 characters.'));
+    enter('Description - optional', '');
+
+    addTag('aws:team', 'x');
+    await submit(CREATE);
+    const key = within(dialog().getElement()).getByRole('textbox', { name: /^Key/ });
+    await waitFor(() => expect(key).toHaveFocus());
+    fireEvent.change(key, { target: { value: 'team' } });
+
+    customPolicy('{');
+    await submit(CREATE);
+    await waitFor(() => expect(dialogText()).toContain('Invalid JSON.'));
+    expect(calls('ReplicateKey')).toHaveLength(0);
+  });
+
+  it('takes no Region that a related key took after it was chosen', async () => {
+    const held = world();
+    const { calls } = open(held);
+    await openPanel();
+    await openDialog(CREATE);
+    await choose(CAPE);
+    held.replicas = [CAPE];
+    await readOptions();
+    closeChoices();
+    await waitFor(() => expect(dialogText()).toContain(`A related key is already in ${CAPE}.`));
+    fireEvent.click(submitButton(CREATE));
+    expect(calls('ReplicateKey')).toHaveLength(0);
+  });
+});
+
+describe('changing the primary Region', () => {
+  it('reads the replicas again on each opening and lets only an Enabled one be chosen', async () => {
+    const held = world([CAPE, HOME], { [CAPE]: { KeyState: 'Disabled' } });
+    const { calls, address } = open(held);
+    await openPanel();
+    await openDialog(CHANGE);
+    expect(await readOptions()).toEqual([
+      [CAPE, `Disabled · ${arnIn(CAPE)}`, false],
+      [HOME, `Enabled · ${arnIn(HOME)}`, true],
+    ]);
+    act(() => choices().selectOptionByValue(HOME));
+    await waitFor(() => expect(dialogText()).toContain(`Make ${HOME} the primary and ${WEST} a replica?`));
+    await cancel();
+
+    held.extra = { [HOME]: { KeyState: 'PendingDeletion' } };
+    await openDialog(CHANGE);
+    expect(await readOptions()).toEqual([
+      [CAPE, `Enabled · ${arnIn(CAPE)}`, true],
+      [HOME, `PendingDeletion · ${arnIn(HOME)}`, false],
+    ]);
+    closeChoices();
+    held.extra = { [HOME]: { KeyState: 'Disabled' }, [CAPE]: { KeyState: 'Creating' } };
+    act(() => choices().openDropdown());
+    await waitFor(() => expect(dialogText()).toContain('No enabled replicas available.'));
+    closeChoices();
+    expect(isUsable(submitButton(CHANGE))).toBe(false);
+    await cancel();
+    expect(calls('UpdatePrimaryRegion')).toHaveLength(0);
+    expect(address()).toBe(keyPath(KEY, WEST));
+  });
+
+  it('never takes a failed read for a replica that is not there', async () => {
+    let failing = false;
+    open(world([CAPE]), ({ operation, region }) =>
+      failing && operation === 'DescribeKey' && region === CAPE ? refusal('KMSInternalException', 'Later.') : undefined,
+    );
+    await openPanel();
+    await openDialog(CHANGE);
+    failing = true;
+    act(() => choices().openDropdown());
+    await waitFor(() =>
+      expect(dialogText()).toContain('The replicas could not be loaded: KMSInternalException: Later.'),
+    );
+    expect(dialogText()).not.toContain('No enabled replicas available.');
+  });
+
+  it('withdraws a chosen replica that is no longer Enabled', async () => {
+    const held = world([CAPE, HOME]);
+    const { calls } = open(held);
+    await openPanel();
+    await openDialog(CHANGE);
+    await choose(CAPE);
+    await waitFor(() => expect(isUsable(submitButton(CHANGE))).toBe(true));
+    held.extra = { [CAPE]: { KeyState: 'Disabled' } };
+    await readOptions();
+    closeChoices();
+    await waitFor(() => expect(dialogText()).toContain(`The replica in ${CAPE} is no longer Enabled.`));
+    fireEvent.click(submitButton(CHANGE));
+    expect(calls('UpdatePrimaryRegion')).toHaveLength(0);
+  });
+});
+
+describe.each(ACTIONS)('$operation', (action) => {
+  const { name, operation, requested, confirmed, input } = action;
+
+  it.each([
+    {
+      kind: 'refusal',
+      given: () => refusal('KMSInvalidStateException', 'Not in this state.'),
+      said: 'Not in this state.',
+    },
+    {
+      kind: 'access failure',
+      given: () => refusal('AccessDeniedException', 'Not you.'),
+      said: `${operation} was refused: Not you.`,
+    },
+    { kind: '501', given: () => refusal('NotImplemented', 'No.', 501), said: `501 Not Implemented for ${operation}` },
+  ])('keeps the edits after a $kind and sends one request for two presses', async ({ kind, given, said }) => {
+    const write = deferred();
+    const held = action.before();
+    held.replicas = [...held.replicas, HOME].filter((region) => name === CHANGE || region !== HOME);
+    const { calls } = open(held, (sent) => (sent.operation === operation ? write.promise : undefined));
+    await openPanel();
+    await openDialog(name);
+    await choose(CAPE);
+    if (name === CREATE) enter('Description - optional', 'Cape copy');
+    await waitFor(() => expect(isUsable(submitButton(name))).toBe(true));
+    const button = submitButton(name);
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(calls(operation)).toHaveLength(1));
+
+    await write.resolve(given());
+
+    await waitFor(() => expect(dialogText()).toContain(said));
+    expect(choices().findTrigger().getElement()).toHaveTextContent(CAPE);
+    if (name === CREATE) expect(dialogField('Description - optional')).toHaveValue('Cape copy');
+    expect(notice()).toBeNull();
+    // Only a 501 makes the same choices unavailable, and only those.
+    expect(isUsable(submitButton(name))).toBe(kind !== '501');
+    await choose(HOME);
+    await waitFor(() => expect(isUsable(submitButton(name))).toBe(true));
+    expect(calls(operation)).toHaveLength(1);
+  });
+
+  it.each([
+    { order: 'the source first', regions: [WEST, CAPE] },
+    { order: 'the other key first', regions: [CAPE, WEST] },
+  ])('says it was requested, then confirms the settled pair with $order', async ({ regions }) => {
+    const reads: Record<string, ReturnType<typeof deferred>[]> = { [WEST]: [], [CAPE]: [] };
+    let holding = false;
+    const page = await request(
+      action,
+      (sent) => {
+        if (sent.operation === operation) holding = true;
+        if (!holding || sent.operation !== 'DescribeKey') return undefined;
+        const read = deferred();
+        reads[sent.region]?.push(read);
+        return read.promise;
+      },
+      true,
+    );
+    const { held, calls } = page;
+    expect(calls(operation)).toEqual([{ operation, region: WEST, input }]);
+    expect(flashText()).not.toContain(confirmed);
+    const lists = [WEST, CAPE].map((region) => calls('ListKeys', region).length);
+    /** Answers every read asked so far, one Region after the other. */
+    const answerAll = async () => {
+      for (const region of regions) {
+        for (const read of reads[region]?.splice(0) ?? []) await read.resolve(describeIn(held, region));
+      }
+    };
+
+    await waitFor(() => expect([reads[WEST]?.length, reads[CAPE]?.length]).toEqual([1, expect.any(Number)]));
+    await waitFor(() => expect(reads[CAPE]?.length).toBeGreaterThan(0));
+    await answerAll();
+    await waitFor(() => expect(noticeText()).toContain(action.observed));
+    expect(flashText()).not.toContain(confirmed);
+    expect(isUsable(pageButton(CREATE))).toBe(false);
+
+    action.settle(held);
+    await waitFor(() => expect(Math.min(reads[WEST]?.length ?? 0, reads[CAPE]?.length ?? 0)).toBeGreaterThan(0));
+    await answerAll();
+    holding = false;
+    await waitFor(() => expect(flashText()).toContain(confirmed));
+    await answerAll();
+
+    expect(notice()).toBeNull();
+    await waitFor(() =>
+      expect(rows().map(([, role, state]) => [role, state])).toEqual([
+        ['Primary', 'Enabled'],
+        ['Replica', 'Enabled'],
+      ]),
+    );
+    await waitFor(() => {
+      expect(calls('ListKeys', WEST).length).toBeGreaterThan(lists[0] ?? 0);
+      expect(calls('ListKeys', CAPE).length).toBeGreaterThan(lists[1] ?? 0);
+    });
+    expect(calls(operation)).toHaveLength(1);
+    expect(page.address()).toBe(keyPath(KEY, WEST));
+  });
+
+  it('leaves an unsettled change pending after its rounds and reads it again on Refresh', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { held, calls } = await request(action);
+    for (let round = 0; round < READBACK.rounds; round += 1) {
+      await act(() => vi.advanceTimersByTimeAsync(READBACK.intervalMs));
+    }
+    await waitFor(() => expect(noticeText()).toContain(PENDING));
+    expect(noticeText()).toContain(requested);
+    expect(noticeText()).toContain(action.observed);
+    expect(flashText()).not.toContain(confirmed);
+    const reads = calls('DescribeKey', WEST).length;
+    await act(() => vi.advanceTimersByTimeAsync(READBACK.intervalMs * 4));
+    expect(calls('DescribeKey', WEST)).toHaveLength(reads);
+
+    action.settle(held);
+    fireEvent.click(within(notice() as HTMLElement).getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(flashText()).toContain(confirmed));
+    expect(notice()).toBeNull();
+    expect(calls(operation)).toHaveLength(1);
+  });
+
+  it.each([
+    {
+      what: 'the viewed key is missing',
+      region: WEST,
+      given: missing,
+      said: `DescribeKey in ${WEST}: the key was not found`,
+    },
+    {
+      what: 'the other key is missing',
+      region: CAPE,
+      given: missing,
+      said: `DescribeKey in ${CAPE}: the key was not found`,
+    },
+    {
+      what: 'the other key cannot be read',
+      region: CAPE,
+      given: () => refusal('KMSInternalException', 'Later.'),
+      said: `DescribeKey in ${CAPE}`,
+    },
+  ])('keeps the request and a warning while $what, and recovers with reads alone', async ({ region, given, said }) => {
+    let accepted = false;
+    let failing = true;
+    const { held, calls } = await request(action, (sent) => {
+      if (sent.operation === operation) accepted = true;
+      return accepted && failing && sent.operation === 'DescribeKey' && sent.region === region ? given() : undefined;
+    });
+    await waitFor(() => expect(noticeText()).toContain(UNVERIFIED));
+    expect(noticeText()).toContain(requested);
+    expect(noticeText()).toContain(said);
+    if (region === WEST) await waitFor(() => expect(text()).toContain('Key not found'));
+    const retry = () => within(notice() as HTMLElement).getByRole('button', { name: 'Retry' });
+
+    // A failure that goes on is still no confirmation.
+    const before = [WEST, CAPE].map((each) => calls('DescribeKey', each).length);
+    fireEvent.click(retry());
+    await waitFor(() => {
+      expect(calls('DescribeKey', WEST).length).toBeGreaterThan(before[0] ?? 0);
+      expect(calls('DescribeKey', CAPE).length).toBeGreaterThan(before[1] ?? 0);
+    });
+    await waitFor(() => expect(noticeText()).toContain(UNVERIFIED));
+
+    failing = false;
+    fireEvent.click(retry());
+    await waitFor(() => expect(noticeText()).toContain(action.observed));
+    expect(flashText()).not.toContain(confirmed);
+    action.settle(held);
+    await waitFor(() => expect(flashText()).toContain(confirmed));
+    expect(notice()).toBeNull();
+    expect(text()).not.toContain('Key not found');
+    await openPanel();
+    expect(calls(operation)).toHaveLength(1);
+  });
+
+  it('shows nothing of the change on the page of another key', async () => {
+    const late = deferred();
+    let holding = false;
+    const page = await request(action, (sent) => {
+      if (sent.operation === operation) holding = true;
+      return holding && sent.operation === 'DescribeKey' && sent.region === WEST ? late.promise : undefined;
+    });
+    action.settle(page.held);
+    await page.go(keyPath(KEY, CAPE));
+    await waitFor(() => expect(text()).toContain(`Key in ${CAPE}`));
+    await late.resolve(describeIn(page.held, WEST));
+
+    expect(notice()).toBeNull();
+    expect(flashText()).not.toContain(confirmed);
+    expect(text()).toContain(`Key in ${CAPE}`);
+    expect(page.calls(operation)).toHaveLength(1);
+  });
+});
+
+describe('confirming a relationship', () => {
+  it('takes a replica that waits for its own import as created', async () => {
+    const action = ACTIONS[0];
+    const external = { Origin: 'EXTERNAL' };
+    const { held, calls } = await request({
+      ...action,
+      before: () => world([], { [WEST]: external }),
+      accept: (current: World) =>
+        Object.assign(current, world([CAPE], { [WEST]: external, [CAPE]: { ...external, KeyState: 'Creating' } })),
+    } as unknown as Action);
+    await waitFor(() => expect(noticeText()).toContain(action.observed));
+    held.extra = { [WEST]: external, [CAPE]: { ...external, KeyState: 'PendingImport' } };
+    await waitFor(() => expect(flashText()).toContain(action.confirmed));
+    await waitFor(() => expect(rows()[1]?.[2]).toBe('PendingImport'));
+    expect(calls('ReplicateKey')).toHaveLength(1);
+  });
+
+  it('waits while only one of the two names the other or both keep their old roles', async () => {
+    const action = ACTIONS[1];
+    let destination: Metadata | undefined;
+    const { held } = await request(action, (sent) =>
+      sent.operation === 'DescribeKey' && sent.region === CAPE && destination !== undefined
+        ? related(CAPE, WEST, [CAPE], destination)
+        : undefined,
+    );
+    // Both Enabled with the roles of before.
+    held.extra = {};
+    destination = {};
+    await waitFor(() => expect(noticeText()).not.toContain('is Updating.'));
+    // The former primary already names the new one, which does not know yet.
+    action.settle(held);
+    await waitFor(() => expect(text()).toContain('REPLICA'));
+    expect(notice()).not.toBeNull();
+    expect(flashText()).not.toContain(action.confirmed);
+    destination = undefined;
+    await waitFor(() => expect(flashText()).toContain(action.confirmed));
+  });
+
+  it('reads the other related keys again after a change of the primary', async () => {
+    const action = ACTIONS[1];
+    const { held, calls } = await request({
+      ...action,
+      before: () => world([CAPE, HOME]),
+      accept: (current: World) => Object.assign(current, { extra: { [HOME]: { KeyState: 'Disabled' } } }),
+    } as unknown as Action);
+    const before = calls('DescribeKey', HOME).length;
+    Object.assign(held, world([WEST, HOME], { [HOME]: { KeyState: 'Disabled' } }, CAPE));
+    await waitFor(() => expect(flashText()).toContain(action.confirmed));
+    await waitFor(() => expect(rows().find(([region]) => region?.startsWith(HOME))?.[2]).toBe('Disabled'));
+    expect(calls('DescribeKey', HOME).length).toBeGreaterThan(before);
+  });
+});
