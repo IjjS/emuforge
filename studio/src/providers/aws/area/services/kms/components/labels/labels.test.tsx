@@ -687,7 +687,7 @@ describe('key labels', () => {
       fireEvent.change(confirmation, { target: { value: 'remove' } });
       const submit = footer.getByRole('button', { name: 'Remove tag' });
       update({ currentConnection: offlineConnection });
-      expect(submit).toBeDisabled();
+      expect(submit).toHaveAttribute('aria-disabled', 'true');
       fireEvent.keyDown(confirmation, { key: 'Enter' });
       expect(send.mock.calls.some(([command]) => command instanceof UntagResourceCommand)).toBe(false);
 

@@ -934,7 +934,7 @@ describe('KMS key access', () => {
     update({ connection: offline, writesEnabled: true });
     expect(confirmation).toHaveValue('revoke');
     const submit = dialog.footer.getByRole('button', { name: 'Revoke grant' });
-    expect(submit).toBeDisabled();
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
     fireEvent.keyDown(confirmation, { key: 'Enter', keyCode: 13 });
     expect(send.mock.calls.some(([command]) => command instanceof RevokeGrantCommand)).toBe(false);
 
