@@ -30,7 +30,7 @@ import { useAthenaPage } from '../shared/visit';
 import { isPrimaryWorkGroup, type WorkGroupDetail } from '../shared/work-groups';
 import { DeleteDialog } from './delete-dialog';
 import { copyPair, textPair, type Pair } from './pairs';
-import { useDeleteWorkGroup, useIsWorkGroupAbsent, useTagListing, useWorkGroupArn } from './queries';
+import { useDeleteWorkGroup, useIsWorkGroupAbsent, useSaveTags, useTagListing, useWorkGroupArn } from './queries';
 import { clearRefusal, unavailableReason } from './refusals';
 import { Section, WorkGroupSettings } from './settings';
 import { StateText } from './state-text';
@@ -120,7 +120,8 @@ function WorkGroupView({ name }: { name: string }) {
   const follow = useFollow();
   const read = useWorkGroup(name);
   const arn = useWorkGroupArn(name);
-  const tags = useTagListing(arn.value);
+  const save = useSaveTags();
+  const tags = useTagListing(arn.value, save.failure);
   // Held above what the reads show, so a deletion and its refusal outlast a read of the group that fails.
   const deletion = useDeleteWorkGroup();
   const [deleting, setDeleting] = useState(false);
@@ -138,7 +139,7 @@ function WorkGroupView({ name }: { name: string }) {
   // A read the emulator does not implement is not sent again. The others are refreshed without it.
   const groupUnsupported = unavailableReason(read.failure);
   const arnUnsupported = unavailableReason(arn.failure);
-  const tagsUnsupported = arnUnsupported ?? unavailableReason(tags.failure);
+  const tagsUnsupported = unavailableReason(tags.failure) ?? arnUnsupported;
   const refreshReason =
     groupUnsupported !== undefined && tagsUnsupported !== undefined
       ? `${groupUnsupported} ${tagsUnsupported}`
@@ -206,7 +207,7 @@ function WorkGroupView({ name }: { name: string }) {
       )}
       {!isAbsent && <SqlLinks name={name} />}
       {group !== undefined && <WorkGroupSettings group={group} />}
-      <WorkGroupTags name={name} arn={arn} listing={tags} />
+      <WorkGroupTags name={name} arn={arn} listing={tags} save={save} />
       {deleting && (
         <DeleteDialog
           name={name}

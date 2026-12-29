@@ -59,6 +59,7 @@ export function findDataCatalog(
   return findOnPages(
     (token) => listDataCatalogs(endpoint, { token }, signal),
     (catalog) => isDataCatalog(catalog, name),
+    LIST_DATA_CATALOGS,
   );
 }
 
@@ -71,5 +72,6 @@ export function findDatabase(
   return findOnPages(
     (token) => listDatabases(endpoint, catalog, { token }, signal),
     (database) => isDatabase(database, name),
+    LIST_DATABASES,
   );
 }
