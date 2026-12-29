@@ -102,7 +102,7 @@ export async function tagResource(
   await sendAthenaOnce(endpoint, TAG_RESOURCE, (client, options) => client.send(command, options), signal);
 }
 
-/** Every tag of `arn`, from all the pages the emulator returns. */
+/** Every tag of `arn`, from all the pages the emulator returns. Fails when they cannot be read to their end. */
 async function savedTags(endpoint: string, arn: string, signal: AbortSignal): Promise<TagRow[]> {
   const tags: TagRow[] = [];
   const collect = async (token: string | undefined) => {
@@ -110,7 +110,7 @@ async function savedTags(endpoint: string, arn: string, signal: AbortSignal): Pr
     tags.push(...page.items);
     return page;
   };
-  await findOnPages(collect, () => false);
+  await findOnPages(collect, () => false, LIST_TAGS_FOR_RESOURCE);
   return tags;
 }
 

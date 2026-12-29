@@ -139,7 +139,7 @@ function WorkGroupView({ name }: { name: string }) {
   // A read the emulator does not implement is not sent again. The others are refreshed without it.
   const groupUnsupported = unavailableReason(read.failure);
   const arnUnsupported = unavailableReason(arn.failure);
-  const tagsUnsupported = arnUnsupported ?? unavailableReason(tags.failure);
+  const tagsUnsupported = unavailableReason(tags.failure) ?? arnUnsupported;
   const refreshReason =
     groupUnsupported !== undefined && tagsUnsupported !== undefined
       ? `${groupUnsupported} ${tagsUnsupported}`
