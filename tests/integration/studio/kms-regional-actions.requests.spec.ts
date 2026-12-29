@@ -103,6 +103,14 @@ test('studio.kms-request-regional-grant-basic', async ({ ctx }) => {
   const { b, e, scope, access } = await request(ctx);
   const KeyId = await create(b),
     grantee = root(await describe(b, KeyId));
+  // Compare the representation of an omitted name with the same direct grant on a separate key.
+  const control = await create(b);
+  await b.createGrant({
+    KeyId: control,
+    GranteePrincipal: grantee,
+    Operations: ['Encrypt'],
+  });
+  const unnamed = (await b.listGrants({ KeyId: control })).Grants![0]!;
   await (await access()).createGrant(e, KeyId, { grantee, operations: ['Encrypt'] }, ...scope);
   const grants = (await b.listGrants({ KeyId })).Grants!;
   expect(grants).toHaveLength(1);
@@ -110,7 +118,7 @@ test('studio.kms-request-regional-grant-basic', async ({ ctx }) => {
   expect([g.GranteePrincipal, g.Operations, g.Name, g.RetiringPrincipal]).toEqual([
     grantee,
     ['Encrypt'],
-    undefined,
+    unnamed.Name,
     undefined,
   ]);
 });
@@ -135,6 +143,15 @@ test('studio.kms-request-regional-grant-retiring', async ({ ctx }) => {
   const { b, e, scope, access } = await request(ctx);
   const KeyId = await create(b),
     grantee = root(await describe(b, KeyId));
+  // Compare the representation of an omitted name with the same direct grant on a separate key.
+  const control = await create(b);
+  await b.createGrant({
+    KeyId: control,
+    GranteePrincipal: grantee,
+    Operations: ['Encrypt'],
+    RetiringPrincipal: grantee,
+  });
+  const unnamed = (await b.listGrants({ KeyId: control })).Grants![0]!;
   await (await access()).createGrant(e, KeyId, { grantee, operations: ['Encrypt'], retiring: grantee }, ...scope);
   const grants = (await b.listGrants({ KeyId })).Grants!;
   expect(grants).toHaveLength(1);
@@ -142,7 +159,7 @@ test('studio.kms-request-regional-grant-retiring', async ({ ctx }) => {
   expect([g.GranteePrincipal, g.Operations, g.Name, g.RetiringPrincipal]).toEqual([
     grantee,
     ['Encrypt'],
-    undefined,
+    unnamed.Name,
     grantee,
   ]);
 });
