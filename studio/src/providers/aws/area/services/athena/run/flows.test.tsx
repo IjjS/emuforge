@@ -352,12 +352,43 @@ describe('the review of a run', () => {
     ]);
   });
 
-  it('says nothing of enforcement while the settings are not read', async () => {
-    athena.hold(GROUP);
+  it.each([
+    ['refused', () => refused('MetadataException', 'Not now.'), /Not now\./],
+    ['not implemented', () => refused('NotImplemented', 'No.', 501), /501 Not Implemented for GetWorkGroup/],
+    ['unanswered', () => refused('EmulatorUnavailable', 'Gone.', 502), 'The emulator did not answer'],
+  ])('says that the settings of the group are unknown when their read was %s, and runs', async (_what, answer, why) => {
+    athena.handlers[GROUP] = answer;
+    await open();
+    await says(why);
+    await writeSql(SQL);
+    const text = (await review()).textContent;
+    expect(text).toContain(
+      'Work group settingsCould not be loaded. The output location and enforcement of this work group are unknown.',
+    );
+    expect(text).toContain('Work group settings can override your output settings.');
+    for (const known of ['Work group output location', 'Enforce work group settings', 'No value returned']) {
+      expect(text).not.toContain(known);
+    }
+    await closeReview();
+    await confirm();
+    expect(started()).toEqual([{ QueryString: SQL, WorkGroup: 'a' }]);
+  });
+
+  it('says that the settings of the group are still loading, and shows them once they are read', async () => {
+    const answers = athena.hold(GROUP);
     await open();
     await ready();
     await writeSql(SQL);
-    expect((await review()).textContent).not.toContain('Enforce work group settings');
+    const shown = await review();
+    expect(shown.textContent).toContain(
+      'Work group settingsStill loading. The output location and enforcement of this work group are not known yet.',
+    );
+    expect(shown.textContent).not.toContain('Enforce work group settings');
+    await answers(0, settings('a', { EnforceWorkGroupConfiguration: true }));
+    await waitFor(() => expect(shown.textContent).toContain('Enforce work group settingsYes'));
+    expect(shown.textContent).toContain('Work group output locationNo value returned');
+    expect(shown.textContent).not.toContain('Still loading');
+    expect(athena.asks(START)).toEqual([]);
   });
 
   it('leads to the execution in its group, whether or not the settings were read', async () => {
@@ -649,30 +680,48 @@ describe('a refused run', () => {
     expect(document.body.textContent).not.toContain('SELEC');
   });
 
+  const unsure = 'The query may have been accepted. Check the query executions before you run it again.';
+
   it.each([
     [
       'denied',
       () => refused('AccessDeniedException', 'No permission.'),
       'StartQueryExecution was refused: No permission.',
+      undefined,
     ],
     [
       'unanswered by the emulator',
       () => refused('EmulatorUnavailable', 'Gone.', 502),
       'The emulator did not answer. Gone.',
+      'Start the emulator.',
     ],
-    ['unanswered by the engine', () => Promise.reject(new TypeError('Failed to fetch')), 'The EmuForge engine at'],
-  ])('can be tried again when it was %s', async (what, answer, reason) => {
+    [
+      'unanswered by the engine',
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      'The EmuForge engine at',
+      'Start the EmuForge engine.',
+    ],
+  ])('can be tried again when it was %s', async (_what, answer, reason, start) => {
     athena.handlers[START] = answer;
     await open();
     await ready();
     await writeSql(SQL);
     await confirm();
     await waitFor(() => expect(createWrapper().findAlert()?.getElement().textContent).toContain(reason));
-    if (what !== 'denied') {
+    const shown = createWrapper().findAlert()?.getElement().textContent;
+    if (start === undefined) {
+      expect(shown).not.toContain('Start the');
+      expect(shown).not.toContain(unsure);
+    } else {
+      expect(shown).toContain(`${start}${unsure}Connection status`);
+      expect(shown?.split('Start the')).toHaveLength(2);
+      expect(shown).not.toContain(SQL);
       expect(screen.getByRole('link', { name: 'Connection status' }).getAttribute('href')).toBe('/');
       expect(screen.getByRole('link', { name: 'query executions' }).getAttribute('href')).toBe(HISTORY_A);
     }
     expect(sql()).toBe(SQL);
+    // Nothing is sent again until it is reviewed and confirmed again.
+    expect(athena.asks(START)).toHaveLength(1);
     athena.handlers[START] = () => Response.json({ QueryExecutionId: 'run-1' });
     await confirm();
     expect(flashText()).toBe('Query execution run-1 submitted.');

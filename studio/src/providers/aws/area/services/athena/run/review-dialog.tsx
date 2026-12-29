@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { ConfirmDialog } from '../../../components/confirm-dialog';
 import { NameText } from '../../../components/name-text';
 import { ValueText } from '../../../components/value-text';
+import type { AthenaRead } from '../queries';
 import type { WorkGroupDetail } from '../shared/work-groups';
 import { RUN_QUERY_TITLE } from './draft';
 import { flagText, NO_VALUE } from './returned';
@@ -37,7 +38,10 @@ function Exact({ children }: { children: string }) {
   );
 }
 
-function Reviewed({ input, group }: { input: QueryRunInput; group: WorkGroupDetail | undefined }) {
+function Reviewed({
+  input,
+  group: { value: group, failure },
+}: Pick<ReviewDialogProps, 'group'> & { input: QueryRunInput }) {
   const { QueryString, WorkGroup, QueryExecutionContext: context, ExecutionParameters: parameters = [] } = input;
   const { OutputLocation, ExpectedBucketOwner, AclConfiguration, EncryptionConfiguration } =
     input.ResultConfiguration ?? {};
@@ -66,7 +70,13 @@ function Reviewed({ input, group }: { input: QueryRunInput; group: WorkGroupDeta
       <Fact label="Output location">
         <ValueText kind="address" value={OutputLocation} none={NOT_SET} />
       </Fact>
-      {group !== undefined && (
+      {group === undefined ? (
+        <Fact label="Work group settings">
+          {failure === undefined
+            ? 'Still loading. The output location and enforcement of this work group are not known yet.'
+            : 'Could not be loaded. The output location and enforcement of this work group are unknown.'}
+        </Fact>
+      ) : (
         <>
           <Fact label="Work group output location">
             <ValueText
@@ -115,8 +125,8 @@ function Reviewed({ input, group }: { input: QueryRunInput; group: WorkGroupDeta
 interface ReviewDialogProps {
   /** The request as it will be sent. The dialog is closed without one. */
   input: QueryRunInput | undefined;
-  /** The group as last read, if it was. */
-  group: WorkGroupDetail | undefined;
+  /** The read of the group. A query can run without it, so the dialog says when it is not there. */
+  group: AthenaRead<WorkGroupDetail>;
   pending: boolean;
   onConfirm: (input: QueryRunInput) => void;
   onDismiss: () => void;
