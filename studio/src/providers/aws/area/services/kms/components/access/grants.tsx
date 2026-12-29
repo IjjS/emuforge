@@ -21,6 +21,7 @@ import { ActionNotice } from './action-notice';
 import { checkGrant, EMPTY_GRANT, type GrantDraft, type GrantKey } from './grant-draft';
 import { GrantFields, type GrantFieldsRef } from './grant-fields';
 import { useAccessAction } from './use-access-action';
+import { useFocusAfterDialog } from './use-focus-after-dialog';
 
 const operations = ACCESS_OPERATIONS;
 const COMPACT_BELOW = 720;
@@ -64,6 +65,7 @@ export function Grants({
     if (draft !== undefined) setDraft(undefined);
     if (revoking !== undefined) setRevoking(undefined);
   }
+  const heading = useFocusAfterDialog(!keyMissing && (draft !== undefined || revoking !== undefined), sectionRef);
   const offline = connectionFailure(connection, operations.listGrants);
   if (offline === undefined && attemptedRetry) setAttemptedRetry(false);
   const listing = useTokenListing({
@@ -239,7 +241,9 @@ export function Grants({
               </Button>
             }
           >
-            Grants
+            <span ref={heading} tabIndex={-1}>
+              Grants
+            </span>
           </Header>
         }
         columnDefinitions={columns}

@@ -838,6 +838,33 @@ describe('Key lifecycle', () => {
     await waitFor(() => expect(field('Description')).toHaveTextContent(draft));
   });
 
+  it.each([
+    { state: 'Enabled', name: 'Edit description' },
+    { state: 'Enabled', name: 'Disable key' },
+    { state: 'Enabled', name: 'Schedule key deletion' },
+    { state: 'PendingDeletion', name: 'Cancel key deletion' },
+  ])('moves the focus to the lifecycle group when "$name" is closed while disconnected', async ({ state, name }) => {
+    emulate(key(state));
+    const showTarget = open();
+    const opener = await screen.findByRole('button', { name });
+    await waitFor(() => expect(usable(opener)).toBe(true));
+    act(() => opener.focus());
+    await opened(name);
+
+    showTarget(KEY_ID, {
+      ...connection,
+      result: { kind: 'engine-unreachable', checkedAt: 1, lastEmulatorPort: connection.result.emulator.port },
+    });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', keyCode: 27 });
+    await waitFor(() => expect(PAGE.findModal()).toBeNull());
+    await waitFor(() => expect(lifecycle()).toHaveFocus());
+    expect(opener).toBeDisabled();
+
+    showTarget(KEY_ID, { ...connection, result: { ...connection.result, checkedAt: 2 } });
+    await waitFor(() => expect(usable(opener)).toBe(true));
+    expect(lifecycle()).toHaveFocus();
+  });
+
   it('makes Save unavailable while the description equals the one read, and available once it differs', async () => {
     emulate(key('Enabled'));
     open();

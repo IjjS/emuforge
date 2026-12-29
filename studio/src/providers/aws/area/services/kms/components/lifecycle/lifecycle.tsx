@@ -98,10 +98,10 @@ export function Lifecycle({ action, metadata, region: home }: LifecycleProps) {
     if (next === 'schedule') setDays(String(DELETION_WINDOW.max));
     setDialog(next);
   };
-  const close = (operation?: LifecycleOperation) => {
+  const close = (operation: LifecycleOperation) => {
     action.clearFailure();
     setDialog(undefined);
-    if (operation !== undefined) setRestoreTo(operation);
+    setRestoreTo(operation);
   };
 
   const unavailableReason = (operation: LifecycleOperation) =>
@@ -188,7 +188,7 @@ export function Lifecycle({ action, metadata, region: home }: LifecycleProps) {
             'You can edit the description only while the key is Enabled, Disabled or PendingImport.',
           )}
           failure={action.failure}
-          onDismiss={close}
+          onDismiss={() => close(LIFECYCLE_OPERATIONS.describe)}
           onSubmit={(isOpen) =>
             void action.run(
               LIFECYCLE_OPERATIONS.describe,
@@ -216,7 +216,7 @@ export function Lifecycle({ action, metadata, region: home }: LifecycleProps) {
           disabled={false}
           blockedReason={disableReason}
           failure={action.failure}
-          onDismiss={close}
+          onDismiss={() => close(LIFECYCLE_OPERATIONS.disable)}
           onSubmit={(isOpen) =>
             void action.run(
               LIFECYCLE_OPERATIONS.disable,
@@ -248,7 +248,7 @@ export function Lifecycle({ action, metadata, region: home }: LifecycleProps) {
             'You can schedule key deletion only while the key is Enabled, Disabled or PendingImport.',
           )}
           failure={action.failure}
-          onDismiss={close}
+          onDismiss={() => close(LIFECYCLE_OPERATIONS.schedule)}
           onSubmit={(isOpen) => {
             if (scheduledDays === undefined) return;
             void action.run(
@@ -296,7 +296,7 @@ export function Lifecycle({ action, metadata, region: home }: LifecycleProps) {
             'You can cancel key deletion only while the key is PendingDeletion.',
           )}
           failure={action.failure}
-          onDismiss={close}
+          onDismiss={() => close(LIFECYCLE_OPERATIONS.cancel)}
           onSubmit={(isOpen) =>
             void action.run(
               LIFECYCLE_OPERATIONS.cancel,

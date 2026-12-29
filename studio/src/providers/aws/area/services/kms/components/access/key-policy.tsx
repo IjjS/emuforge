@@ -19,6 +19,7 @@ import { AccessDialog } from './access-dialog';
 import { ActionNotice } from './action-notice';
 import type { AccessProps } from './access';
 import { useAccessAction } from './use-access-action';
+import { useFocusAfterDialog } from './use-focus-after-dialog';
 
 const { listPolicies, getPolicy, putPolicy } = ACCESS_OPERATIONS;
 
@@ -89,6 +90,7 @@ export function KeyPolicy({ connection, keyId, region, writesEnabled = true, key
   const textarea = useRef<TextareaProps.Ref>(null);
   const discardOpener = useRef<Element | null>(null);
   const restoreEditorFocus = useRef(false);
+  const heading = useFocusAfterDialog(!keyMissing && draft !== undefined);
   const pending = action.pending === putPolicy;
 
   if (keyMissing) {
@@ -163,7 +165,9 @@ export function KeyPolicy({ connection, keyId, region, writesEnabled = true, key
             </Button>
           }
         >
-          Key policy
+          <span ref={heading} tabIndex={-1}>
+            Key policy
+          </span>
         </Header>
       }
     >

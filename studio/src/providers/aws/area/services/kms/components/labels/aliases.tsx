@@ -17,6 +17,7 @@ import { aliasTargetChoices, type AliasTargetChoice } from '../../alias-target-c
 import { KMS_OPERATIONS, listKeyAliases } from '../../api';
 import { createAlias, deleteAlias, LABEL_OPERATIONS, updateAlias } from '../../labels-api';
 import { KMS_KEYS } from '../../queries';
+import { useFocusAfterDialog } from '../access/use-focus-after-dialog';
 import { LabelActionError } from './label-action-error';
 import {
   ConfirmLabelRemoval,
@@ -81,6 +82,8 @@ export function Aliases({
     }
   });
   if (keyMissing && edit !== undefined) setEdit(undefined);
+  const section = useRef<HTMLDivElement>(null);
+  const heading = useFocusAfterDialog(!keyMissing && edit !== undefined, section);
 
   const handleOpen = (next: AliasEdit) => {
     setName('');
@@ -95,68 +98,72 @@ export function Aliases({
   return (
     <SpaceBetween size="s">
       <UnavailableActions operations={action.unavailable} />
-      <Table
-        trackBy={(alias) => alias}
-        items={listing.items ?? []}
-        wrapLines
-        loading={listing.loading}
-        loadingText="Loading aliases…"
-        empty={<LabelListEmpty listing={listing} connection={connection} name="aliases" onRetry={listing.refresh} />}
-        header={
-          <>
-            <LabelReadAnnouncement failure={listing.failure} connection={connection} name="aliases" />
-            <Header
-              variant="h2"
-              actions={
-                <Button
-                  disabled={action.disabled(LABEL_OPERATIONS.createAlias) || pendingDeletion}
-                  {...(pendingDeletion ? { disabledReason: PENDING_DELETION_NO_ALIAS } : {})}
-                  onClick={() => handleOpen({ kind: 'create' })}
-                >
-                  Create alias
-                </Button>
-              }
-            >
-              Aliases
-            </Header>
-          </>
-        }
-        pagination={<LabelPagination listing={listing} label="Alias pages" />}
-        columnDefinitions={[
-          {
-            id: 'name',
-            header: 'Alias name',
-            minWidth: '24ch',
-            isRowHeader: true,
-            cell: (alias) => <ValueText kind="address" value={alias} />,
-          },
-          {
-            id: 'actions',
-            header: 'Actions',
-            minWidth: 240,
-            cell: (alias) => (
-              <LabelRowActions>
-                <Button
-                  ariaLabel={`Reassign alias ${alias}`}
-                  wrapText={false}
-                  disabled={action.disabled(LABEL_OPERATIONS.updateAlias)}
-                  onClick={() => handleOpen({ kind: 'reassign', alias })}
-                >
-                  Reassign
-                </Button>
-                <Button
-                  ariaLabel={`Delete alias ${alias}`}
-                  wrapText={false}
-                  disabled={action.disabled(LABEL_OPERATIONS.deleteAlias)}
-                  onClick={() => handleOpen({ kind: 'delete', alias })}
-                >
-                  Delete
-                </Button>
-              </LabelRowActions>
-            ),
-          },
-        ]}
-      />
+      <div ref={section}>
+        <Table
+          trackBy={(alias) => alias}
+          items={listing.items ?? []}
+          wrapLines
+          loading={listing.loading}
+          loadingText="Loading aliases…"
+          empty={<LabelListEmpty listing={listing} connection={connection} name="aliases" onRetry={listing.refresh} />}
+          header={
+            <>
+              <LabelReadAnnouncement failure={listing.failure} connection={connection} name="aliases" />
+              <Header
+                variant="h2"
+                actions={
+                  <Button
+                    disabled={action.disabled(LABEL_OPERATIONS.createAlias) || pendingDeletion}
+                    {...(pendingDeletion ? { disabledReason: PENDING_DELETION_NO_ALIAS } : {})}
+                    onClick={() => handleOpen({ kind: 'create' })}
+                  >
+                    Create alias
+                  </Button>
+                }
+              >
+                <span ref={heading} tabIndex={-1}>
+                  Aliases
+                </span>
+              </Header>
+            </>
+          }
+          pagination={<LabelPagination listing={listing} label="Alias pages" />}
+          columnDefinitions={[
+            {
+              id: 'name',
+              header: 'Alias name',
+              minWidth: '24ch',
+              isRowHeader: true,
+              cell: (alias) => <ValueText kind="address" value={alias} />,
+            },
+            {
+              id: 'actions',
+              header: 'Actions',
+              minWidth: 240,
+              cell: (alias) => (
+                <LabelRowActions>
+                  <Button
+                    ariaLabel={`Reassign alias ${alias}`}
+                    wrapText={false}
+                    disabled={action.disabled(LABEL_OPERATIONS.updateAlias)}
+                    onClick={() => handleOpen({ kind: 'reassign', alias })}
+                  >
+                    Reassign
+                  </Button>
+                  <Button
+                    ariaLabel={`Delete alias ${alias}`}
+                    wrapText={false}
+                    disabled={action.disabled(LABEL_OPERATIONS.deleteAlias)}
+                    onClick={() => handleOpen({ kind: 'delete', alias })}
+                  >
+                    Delete
+                  </Button>
+                </LabelRowActions>
+              ),
+            },
+          ]}
+        />
+      </div>
       {edit?.kind === 'create' && (
         <LabelDialog
           title="Create alias"

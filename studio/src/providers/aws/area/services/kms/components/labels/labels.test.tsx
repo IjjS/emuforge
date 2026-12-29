@@ -669,6 +669,37 @@ describe('key labels', () => {
     await waitFor(() => expect(modal).not.toBeInTheDocument());
   });
 
+  it.each([
+    { title: 'Create alias', opener: 'Create alias', section: 'Aliases' },
+    { title: 'Reassign alias', opener: `Reassign alias ${alias}`, section: 'Aliases' },
+    { title: 'Delete alias', opener: `Delete alias ${alias}`, section: 'Aliases' },
+    { title: 'Add tag', opener: 'Add tag', section: 'Tags' },
+    { title: 'Edit tag', opener: 'Edit tag environment', section: 'Tags' },
+    { title: 'Remove tag', opener: 'Remove tag environment', section: 'Tags' },
+  ])('moves the focus to the section when "$title" is closed while disconnected', async (action) => {
+    send.mockImplementation(async (command: unknown) => {
+      if (command instanceof ListResourceTagsCommand) return tagPage('environment', 'development');
+      if (command instanceof ListAliasesCommand) return aliasPage(alias);
+      return {};
+    });
+    const update = open();
+    const opener = await screen.findByRole('button', { name: action.opener });
+    act(() => opener.focus());
+    fireEvent.click(opener);
+    const { modal } = await labelModal(action.title);
+
+    update({ currentConnection: offlineConnection });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', keyCode: 27 });
+    await waitFor(() => expect(modal).not.toBeInTheDocument());
+    const heading = screen.getByText(action.section, { selector: 'h2 *[tabindex="-1"]' });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(opener).toBeDisabled();
+
+    update({});
+    expect(opener).toBeEnabled();
+    expect(heading).toHaveFocus();
+  });
+
   it.each([{ currentKey: targetId }, { targetGeneration: 1 }])(
     'preserves a removal 501 across reconnect and clears it on scope change %o',
     async (nextScope) => {
