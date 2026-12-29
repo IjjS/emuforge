@@ -1,5 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { present } from '../../../../../../test/home-test-kit';
@@ -518,6 +519,78 @@ describe('what a run sends', () => {
     await press('Review query');
     expect(dialog()).toBeNull();
     expect(athena.asks(START)).toEqual([]);
+  });
+});
+
+describe('Retry among the fields', () => {
+  /** A failed read of each kind, with a loaded query whose whole context is read. */
+  const reads: [string, string, boolean][] = [
+    ['work groups', GROUPS, true],
+    ['work group settings', GROUP, false],
+    ['data catalogs', CATALOGS, true],
+    ['databases', DATABASES, true],
+  ];
+  const openFailing = async (operation: string) => {
+    const held = present(athena.handlers[operation], operation);
+    athena.handlers[operation] = () => refused('MetadataException', 'Not now.');
+    await openSaved(NAMED);
+    await says(/Not now\./);
+    return held;
+  };
+  const enterIn = (label: string) => userEvent.type(input(label).findNativeInput().getElement(), '{Enter}');
+  const untouched = () => {
+    expect(dialog()).toBeNull();
+    expect(fieldError('SQL')).toBeUndefined();
+    expect(document.querySelector('[aria-invalid="true"]')).toBeNull();
+    expect(athena.asks(START)).toEqual([]);
+  };
+
+  it.each(reads)('reads the %s again, and neither reviews nor checks nor runs', async (_what, operation, blocks) => {
+    const held = await openFailing(operation);
+    if (!blocks) await ready();
+    expect(isBlocked()).toBe(blocks);
+    for (const text of [SQL, '']) {
+      await writeSql(text);
+      const before = athena.asks(operation).length;
+      await press('Retry');
+      await waitFor(() => expect(athena.asks(operation)).toHaveLength(before + 1));
+      await says(/Not now\./);
+      untouched();
+    }
+    await writeSql(SQL);
+    athena.handlers[operation] = held;
+    await press('Retry');
+    await waitFor(() => expect(screen.queryByText(/Not now\./)).toBeNull());
+    await ready();
+    untouched();
+    await confirm();
+    expect(started()).toHaveLength(1);
+  });
+
+  it('leaves Enter in a field to the review, and presses no Retry', async () => {
+    await openFailing(GROUP);
+    await ready();
+    await press('Add parameter');
+    await type('Parameter 1', '1');
+    const before = athena.asks(GROUP).length;
+    await writeSql('');
+    await enterIn('Parameter 1');
+    expect(fieldError('SQL')).toBe('Enter the SQL to run.');
+    expect(dialog()).toBeNull();
+    await writeSql(SQL);
+    await enterIn('Parameter 1');
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(athena.asks(GROUP)).toHaveLength(before);
+    expect(athena.asks(START)).toEqual([]);
+  });
+
+  it('does nothing on Enter while the query is blocked', async () => {
+    await openFailing(CATALOGS);
+    await press('Add parameter');
+    const before = athena.asks(CATALOGS).length;
+    await enterIn('Parameter 1');
+    untouched();
+    expect(athena.asks(CATALOGS)).toHaveLength(before);
   });
 });
 
