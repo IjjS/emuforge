@@ -530,82 +530,99 @@ describe('creating a prepared statement', () => {
 });
 
 describe('Retry of a failed read around a form', () => {
-  const refuse = () => refused('InternalServerException', 'Not now.', 500);
-  const enterIn = (label: string) => userEvent.type(control(label), '{Enter}');
-  const unmarked = () => document.querySelector('[aria-invalid="true"]') === null;
-  /** Presses Retry as a user does, focus included, and waits for the read it asks for. */
-  const retry = async (operation: string) => {
-    const before = athena.asks(operation).length;
-    await userEvent.click(button('Retry'));
-    await waitFor(() => expect(athena.asks(operation).length).toBeGreaterThan(before));
+  const nameInput = () =>
+    present(field('Statement name').findControl()?.findInput() ?? null, 'the input of Statement name');
+  const textarea = (label: string) =>
+    present(field(label).findControl()?.findTextarea() ?? null, `the textarea of ${label}`);
+  const nativeName = () => nameInput().findNativeInput().getElement();
+  const nativeText = (label: string) => textarea(label).findNativeTextarea().getElement();
+  const fillName = (value: string) => act(async () => nameInput().setInputValue(value));
+  const fillSql = (value: string) => act(async () => textarea('SQL').setTextareaValue(value));
+  const enterInName = () => userEvent.type(nativeName(), '{Enter}');
+  /** Presses Retry as a user does, focus included. */
+  const retry = () => userEvent.click(button('Retry'));
+  /** No field shows an error, and none of the controls is marked or has the focus. */
+  const untouched = (...controls: HTMLElement[]) => {
+    const errors = createWrapper()
+      .findAllFormFields()
+      .map((each) => each.findError()?.getElement().textContent);
+    expect(errors.filter(Boolean)).toEqual([]);
+    expect(controls.filter((each) => each.getAttribute('aria-invalid') === 'true')).toEqual([]);
+    expect(controls).not.toContain(document.activeElement);
   };
-  const openFailing = async () => {
-    const held = present(athena.handlers[GROUPS], GROUPS);
-    athena.handlers[GROUPS] = refuse;
-    open(NEW_A);
-    await says(/Not now\./);
+  /** Opens the page with a read that fails, each time with a reason of its own. */
+  const openFailing = async (path: string, operation: string) => {
+    const held = present(athena.handlers[operation], operation);
+    let times = 0;
+    athena.handlers[operation] = () => refused('InternalServerException', `Failure ${String((times += 1))}.`, 500);
+    open(path);
+    await says(/Failure 1\./);
     return held;
   };
+  const createdDetail = () =>
+    waitFor(() => expect(createWrapper().findKeyValuePairs()?.getElement().textContent).toContain('By  day'));
 
   it.each([
     ['untouched', '', ''],
     ['filled', NAME, SQL],
   ])('reads the work groups again beside %s fields, and neither checks nor sends', async (_what, name, sql) => {
-    const held = await openFailing();
-    const untouched = () => {
-      expect(unmarked()).toBe(true);
-      expect(['Work group', 'Statement name', 'SQL'].map(errorOf)).toEqual([undefined, undefined, undefined]);
-      expect([control('Statement name'), control('SQL')]).not.toContain(document.activeElement);
-      expect([control('Statement name').value, control('SQL').value]).toEqual([name, sql]);
+    const held = await openFailing(NEW_A, GROUPS);
+    const unchecked = () => {
+      untouched(choiceField('Work group').select.findTrigger().getElement(), nativeName(), nativeText('SQL'));
+      expect([nativeName().value, nativeText('SQL').value]).toEqual([name, sql]);
       expect(athena.asks(CREATE)).toEqual([]);
     };
-    if (name !== '') await enter('Statement name', name);
-    if (sql !== '') await enter('SQL', sql);
-    await retry(GROUPS);
-    await says(/Not now\./);
-    untouched();
+    if (name !== '') await fillName(name);
+    if (sql !== '') await fillSql(sql);
+    await retry();
+    await says(/Failure 2\./);
+    expect(athena.asks(GROUPS)).toHaveLength(2);
+    unchecked();
     athena.handlers[GROUPS] = held;
-    await retry(GROUPS);
+    await retry();
     await waitFor(() => expect(groupShown()).toMatch(/^a/));
-    expect(screen.queryByText(/Not now\./)).toBeNull();
-    untouched();
+    expect(athena.asks(GROUPS)).toHaveLength(3);
+    expect(screen.queryByText(/Failure/)).toBeNull();
+    unchecked();
     // The form's own button still checks and sends.
     athena.handlers[CREATE] = accepted;
     await press('Create prepared statement');
-    if (name === '') expect(document.activeElement).toBe(control('Statement name'));
-    expect(athena.asks(CREATE)).toHaveLength(name === '' ? 0 : 1);
+    if (name === '') {
+      expect(document.activeElement).toBe(nativeName());
+      expect(athena.asks(CREATE)).toEqual([]);
+    } else {
+      await createdDetail();
+      expect(athena.asks(CREATE)).toEqual([{ StatementName: NAME, WorkGroup: 'a', QueryStatement: SQL }]);
+    }
   });
 
   it('leaves Enter in a field to the form, and presses no Retry', async () => {
-    const held = await openFailing();
-    const before = athena.asks(GROUPS).length;
-    await enterIn('Statement name');
+    const held = await openFailing(NEW_A, GROUPS);
+    await enterInName();
     expect(errorOf('Statement name')).toBe('Enter a statement name.');
     expect(errorOf('SQL')).toBe('Enter the SQL.');
-    expect(athena.asks(GROUPS)).toHaveLength(before);
+    expect(athena.asks(GROUPS)).toHaveLength(1);
     expect(athena.asks(CREATE)).toEqual([]);
 
     athena.handlers[GROUPS] = held;
     athena.handlers[CREATE] = accepted;
-    await retry(GROUPS);
+    await retry();
     await waitFor(() => expect(groupShown()).toMatch(/^a/));
-    await enter('SQL', SQL);
-    await enter('Statement name', NAME);
-    await enterIn('Statement name');
-    await says('Details');
+    await fillSql(SQL);
+    await fillName(NAME);
+    await enterInName();
+    await createdDetail();
     expect(athena.asks(CREATE)).toEqual([{ StatementName: NAME, WorkGroup: 'a', QueryStatement: SQL }]);
   });
 
   it('opens the edit form with nothing marked, focused or sent', async () => {
-    const held = present(athena.handlers[GET], GET);
-    athena.handlers[GET] = refuse;
-    open(EDIT);
-    await says(/Not now\./);
+    const held = await openFailing(EDIT, GET);
     athena.handlers[GET] = held;
-    await retry(GET);
+    await retry();
     await screen.findByRole('button', { name: 'Save changes' });
-    expect(unmarked()).toBe(true);
-    expect([control('SQL'), control('Description')]).not.toContain(document.activeElement);
+    expect(nativeText('SQL').value).toBe(SQL);
+    expect(athena.asks(GET)).toHaveLength(2);
+    untouched(nativeText('SQL'), nativeText('Description'));
     expect(isOff('Save changes')).toBe(true);
     expect(athena.asks(UPDATE)).toEqual([]);
   });
