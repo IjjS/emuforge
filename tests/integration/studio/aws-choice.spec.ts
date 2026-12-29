@@ -98,17 +98,29 @@ async function screen(page: Page, data: Resources, label: string, size = phone) 
   async function current(items: Resource[]) {
     if (!(await highlight.count())) return -1;
     const index = await highlight.evaluate(
-      (el, values) =>
-        values.findIndex((value) =>
-          Array.from(el.querySelectorAll('[data-value]')).some((node) => node.getAttribute('data-value') === value),
-        ),
-      items.map((item) => item.arn),
+      (el, selectors) => selectors.findIndex((selector) => el.querySelector(selector) !== null),
+      items.map((item) => dropdown.findOptionByValue(item.arn).toSelector()),
     );
     expect(index).toBeGreaterThanOrEqual(0);
     await exposed(option(items[index].arn), items[index].name);
     return index;
   }
-  return { trigger, open, list, focus, option, status, more, retry, opening, chosen, current, inView, identities };
+  return {
+    disabled: part(dropdown.findDisabledOptions()),
+    trigger,
+    open,
+    list,
+    focus,
+    option,
+    status,
+    more,
+    retry,
+    opening,
+    chosen,
+    current,
+    inView,
+    identities,
+  };
 }
 
 // Intercept only this listing. Keep a failed continuation unavailable to automatic
@@ -169,6 +181,11 @@ test('studio.aws-choice-shows-none-and-no-match-together', async ({ ctx, page })
   expect(await data.urls(prefix)).toEqual([]);
   for (const size of short) {
     const view = await screen(page, data, dead, size);
+    const {
+      items: [prior],
+    } = await view.opening();
+    await clickAt(view.option(prior.arn), prior.name);
+    await view.chosen(prior.name);
     await view.opening();
     await page.keyboard.insertText(prefix);
     const message = `No queues have a name that starts with "${prefix}"`;
@@ -183,6 +200,7 @@ test('studio.aws-choice-shows-none-and-no-match-together', async ({ ctx, page })
     await exposed(view.status, message);
     await clickAt(none, 'None');
     await view.chosen('None');
+    expect(await view.trigger.textContent()).not.toContain(prior.name);
   }
   await data.verify();
 });
@@ -254,9 +272,14 @@ test('studio.aws-choice-respects-page-position-on-continuation', async ({ ctx, p
         const position = () => page.evaluate(() => scrollY);
         const before = await position();
         if (scroll) {
-          await page.evaluate(() => window.scrollBy({ top: innerHeight, behavior: 'instant' }));
+          const gutter = await view.open.evaluate((el) => el.getBoundingClientRect().left / 2);
+          expect(gutter).toBeGreaterThan(0);
+          await page.mouse.move(gutter, phone.height / 2);
+          await page.mouse.wheel(0, phone.height);
+          await expect.poll(position).toBeGreaterThan(before);
           await settled(page);
           expect(await position()).toBeGreaterThan(before);
+          expect(await view.focus.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(0);
           expect(await hasFocus(view.focus)).toBe(true);
         }
 
@@ -265,7 +288,7 @@ test('studio.aws-choice-respects-page-position-on-continuation', async ({ ctx, p
           const next = await data.read(response, roles);
           const added = next.items.find((item) => !items.some((old) => old.arn === item.arn));
           if (!added) throw new Error('Missing new choice');
-          await expect(view.option(added.arn)).toBeAttached(bound);
+          await expect(view.option(added.arn)).toBeVisible(bound);
           return next.items;
         }
 
@@ -279,7 +302,8 @@ test('studio.aws-choice-respects-page-position-on-continuation', async ({ ctx, p
           expect(await position()).toBe(atRelease);
         } else {
           await view.inView();
-          if (roles) await exposed(view.option(items[0].arn), items[0].name);
+          await exposed(view.option(items[0].arn), items[0].name);
+          expect(await view.disabled.count()).toBe(0);
           await view.identities([...items, ...(added ?? [])]);
         }
         await held.remove();
