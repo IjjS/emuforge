@@ -16,6 +16,7 @@ import { useAthenaListing, useAthenaRead, useAthenaWrite, useWorkGroup, WORK_GRO
 import { choiceField, FakeAthena, flashText, paged, refused, renderAthena, type Pages } from './athena-kit.test';
 import { AthenaVisit } from './athena-visit';
 import { joinBatch, refusalText } from './batch';
+import { findDatabase, findDataCatalog } from './catalogs';
 import { athenaRegion, sendAthena, sendAthenaOnce, sendSsoAdmin, sendSts } from './client';
 import { findOnPages, tokenPage } from './pages';
 import { useQueryContext, type ContextStart } from './query-context';
@@ -23,6 +24,7 @@ import { QueryContextFields } from './query-context-fields';
 import { useWorkGroupScope } from './scope';
 import { ScopeField } from './scope-field';
 import { useAthenaPage, type QueryDraft, type Visit } from './visit';
+import { findScopeGroup } from './work-groups';
 
 const LIST = 'ListWorkGroups';
 const GET = 'GetWorkGroup';
@@ -523,6 +525,8 @@ it('reads the account, the region and the Identity Center instances through the 
 });
 
 describe('a search through the pages of a list', () => {
+  type Find = (endpoint: string, signal: AbortSignal) => Promise<unknown>;
+
   /** Each page by the token that leads to it, `''` for the first, with the token it gives. */
   function search(pages: Record<string, [items: string[], next?: string]>) {
     const asked: (string | undefined)[] = [];
@@ -533,7 +537,7 @@ describe('a search through the pages of a list', () => {
         return tokenPage(items, next);
       },
       (item) => item === 'wanted',
-      'ListThings',
+      DATABASES,
     );
     return { found, asked };
   }
@@ -557,7 +561,7 @@ describe('a search through the pages of a list', () => {
   ])('fails when a token leads back to %s, for the list was not read to its end', async (_what, back) => {
     const { found, asked } = search({ '': [['x'], 'b'], b: [[], 'c'], c: [['y'], back] });
     await expect(found).rejects.toMatchObject({
-      failure: { kind: 'other', operation: 'ListThings', code: UNREADABLE_ANSWER, message: REPEATED },
+      failure: { kind: 'other', operation: DATABASES, code: UNREADABLE_ANSWER, message: REPEATED },
     });
     expect(asked).toEqual([undefined, 'b', 'c']);
   });
@@ -566,6 +570,18 @@ describe('a search through the pages of a list', () => {
     const { found, asked } = search({ '': [['x'], 'b'], b: [['wanted'], 'b'] });
     await expect(found).resolves.toBe('wanted');
     expect(asked).toEqual([undefined, 'b']);
+  });
+
+  it.each<[string, string, Find]>([
+    [LIST, 'WorkGroups', (endpoint, signal) => findScopeGroup(endpoint, 'a', signal)],
+    [CATALOGS, 'DataCatalogsSummary', (endpoint, signal) => findDataCatalog(endpoint, 'home', signal)],
+    [DATABASES, 'DatabaseList', (endpoint, signal) => findDatabase(endpoint, 'home', 'sales', signal)],
+  ])('names %s when that list leads round', async (operation, items, find) => {
+    athena.handlers[operation] = () => Response.json({ [items]: [], NextToken: 't1' });
+    await expect(find(athena.endpoint, new AbortController().signal)).rejects.toMatchObject({
+      failure: { kind: 'other', operation, code: UNREADABLE_ANSWER, message: REPEATED },
+    });
+    expect(athena.asks(operation).map(({ NextToken }) => NextToken)).toEqual([undefined, 't1']);
   });
 });
 

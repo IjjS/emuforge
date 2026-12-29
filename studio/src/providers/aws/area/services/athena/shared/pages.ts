@@ -30,7 +30,7 @@ export function tokenPage<T>(items: T[], token: string | undefined): TokenPage<T
 export async function findOnPages<T>(
   read: (token: string | undefined) => Promise<TokenPage<T>>,
   matches: (item: T) => boolean,
-  operation = 'Paged read',
+  operation: string,
 ): Promise<T | undefined> {
   const followed = new Set<string>();
   let token: string | undefined;
