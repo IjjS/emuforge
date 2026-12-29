@@ -18,7 +18,8 @@ export function useLabelAction(
   const [failure, setFailure] = useState<FlashItem>();
   const [unavailable, setUnavailable] = useState<readonly string[]>([]);
   const endpoint = connection.engineOrigin;
-  const connected = connection.result === undefined || connection.result.kind === 'connected';
+  const disconnected =
+    endpoint === undefined || (connection.result !== undefined && connection.result.kind !== 'connected');
 
   useLayoutEffect(() => {
     // Even if a later read finds the key, the dialog for this request has already gone.
@@ -26,7 +27,7 @@ export function useLabelAction(
   }, [keyMissing]);
 
   const disabled = (operation: string) =>
-    keyMissing || !writesEnabled || endpoint === undefined || !connected || pending || unavailable.includes(operation);
+    keyMissing || !writesEnabled || disconnected || pending || unavailable.includes(operation);
 
   const run = async (
     operation: string,
@@ -69,5 +70,5 @@ export function useLabelAction(
     onSaved();
   };
 
-  return { pending, failure, unavailable, disabled, run, clearFailure: () => setFailure(undefined) };
+  return { pending, failure, unavailable, disabled, disconnected, run, clearFailure: () => setFailure(undefined) };
 }

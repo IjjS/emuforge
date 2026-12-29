@@ -1,13 +1,18 @@
-import Box from '@cloudscape-design/components/box';
 import Button from '@cloudscape-design/components/button';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
+import { spaceScaledM, spaceScaledXs } from '@cloudscape-design/design-tokens';
 import { useState, type ReactNode } from 'react';
 
 import { AreaModal, type AreaModalProps } from '../../../../components/area-modal';
+import { useClearOfFooter } from './use-clear-of-footer';
 
 const DISCONNECTED = 'Not connected. Reconnect to submit.';
 const RECOVERING = 'Not available yet. Check the status and fields of this dialog.';
+
+const ROW = { display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', rowGap: spaceScaledXs } as const;
+/** Keeps the room of the reason while there is none, so that the footer does not grow over the field in use. */
+const NOTE = { flex: '0 1 36ch', minBlockSize: '1lh', textAlign: 'end' } as const;
 
 export function AccessDialog({
   title,
@@ -38,6 +43,8 @@ export function AccessDialog({
   if (recovering !== recovers) setRecovering(recovers);
   const unavailable = !pending && (disabled || disconnected);
 
+  const { content, contentEvents, footer } = useClearOfFooter();
+
   function handleDismiss() {
     if (!pending) onDismiss();
   }
@@ -50,33 +57,32 @@ export function AccessDialog({
       closeAriaLabel="Close dialog"
       onDismiss={handleDismiss}
       footer={
-        <>
-          {/* Not a live region: what the dialog holds announces the lost connection. */}
-          {unavailable && disconnected && (
-            <Box textAlign="right" margin={{ bottom: 'xs' }}>
-              <StatusIndicator type="warning">{DISCONNECTED}</StatusIndicator>
-            </Box>
-          )}
-          <Box float="right">
-            <SpaceBetween direction="horizontal" size="xs">
-              <Button variant="link" disabled={pending} onClick={handleDismiss}>
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
-                disabled={unavailable}
-                {...(unavailable && recovers ? { disabledReason: disconnected ? DISCONNECTED : RECOVERING } : {})}
-                loading={pending}
-                onClick={onSubmit}
-              >
-                {submitLabel}
-              </Button>
-            </SpaceBetween>
-          </Box>
-        </>
+        <div ref={footer} style={{ ...ROW, alignItems: 'center', columnGap: spaceScaledM }}>
+          {/* Not a live region: the lost connection is announced where the page or the dialog's content says it. */}
+          <div style={NOTE}>
+            {unavailable && disconnected && <StatusIndicator type="warning">{DISCONNECTED}</StatusIndicator>}
+          </div>
+          {/* Without room for both, the submit is above Cancel, so its tooltip, which opens upwards, leaves Cancel free. */}
+          <div style={{ ...ROW, flexWrap: 'wrap-reverse', columnGap: spaceScaledXs }}>
+            <Button variant="link" disabled={pending} onClick={handleDismiss}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={unavailable}
+              {...(unavailable && recovers ? { disabledReason: disconnected ? DISCONNECTED : RECOVERING } : {})}
+              loading={pending}
+              onClick={onSubmit}
+            >
+              {submitLabel}
+            </Button>
+          </div>
+        </div>
       }
     >
-      <SpaceBetween size="m">{children}</SpaceBetween>
+      <div ref={content} {...contentEvents}>
+        <SpaceBetween size="m">{children}</SpaceBetween>
+      </div>
     </AreaModal>
   );
 }

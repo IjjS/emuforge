@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useRef, type ComponentProps } from 'react';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { AreaRootContext } from '../../../../area-root';
 import { AccessDialog } from './access-dialog';
@@ -26,6 +26,9 @@ async function open(initial: Partial<ComponentProps<typeof AccessDialog>> = {}) 
             {...props}
           >
             <input aria-label="Reason" />
+            <div data-testid="file">
+              <input type="file" aria-label="Choose file" />
+            </div>
           </AccessDialog>
         </AreaRootContext.Provider>
       </div>
@@ -143,4 +146,106 @@ it('disables the submit natively and says nothing of the connection by default',
   expect(submit).toBeDisabled();
   expect(submit).not.toHaveAccessibleDescription();
   expect(instruction()).toBeUndefined();
+});
+
+describe('with the sticky footer over the content', () => {
+  const FOOTER_TOP = 500;
+
+  /** Lays out what jsdom does not: the dialog from 0, the footer at FOOTER_TOP and `control` up to `bottom`. */
+  function place(control: Element, bottom: number, height = 32) {
+    const footer = screen.getByRole('button', { name: 'Cancel' }).parentElement?.parentElement?.parentElement;
+    const rect = (top: number, end: number) => () => new DOMRect(0, top, 300, end - top);
+    if (!footer) throw new Error('Expected the footer.');
+    footer.getBoundingClientRect = rect(FOOTER_TOP, 585);
+    screen.getByRole('dialog').getBoundingClientRect = rect(0, 585);
+    control.getBoundingClientRect = rect(bottom - height, bottom);
+  }
+
+  it('keeps the room of the instruction while connected, so the footer does not grow', async () => {
+    const { update } = await open();
+    update({ disconnected: true });
+    // Its width is what puts it on a line of its own in a narrow footer, with or without the instruction.
+    const room = instruction()?.closest('[style*="36ch"]');
+    expect(room).toBeInTheDocument();
+    update({});
+    expect(room).toBeInTheDocument();
+    expect(room).toBeEmptyDOMElement();
+  });
+
+  it('scrolls a file control that takes the focus clear of the footer, with its outline', async () => {
+    await open();
+    const file = screen.getByLabelText('Choose file');
+    // The browser has the input of one pixel in view; its button is what is covered.
+    place(screen.getByTestId('file'), FOOTER_TOP + 20);
+    act(() => file.focus());
+    expect(screen.getByRole('dialog').scrollTop).toBe(28);
+    expect(file).toHaveFocus();
+  });
+
+  it('scrolls a covered field clear when it is typed into, and leaves one in view and a press alone', async () => {
+    await open();
+    const dialog = screen.getByRole('dialog');
+    const field = screen.getByRole('textbox', { name: 'Reason' });
+    place(field, FOOTER_TOP);
+    act(() => field.focus());
+    fireEvent.input(field, { target: { value: 'a' } });
+    expect(dialog.scrollTop).toBe(0);
+
+    place(field, FOOTER_TOP + 12);
+    act(() => field.blur());
+    act(() => field.focus());
+    expect(dialog.scrollTop).toBe(0);
+    fireEvent.input(field, { target: { value: 'ab' } });
+    expect(dialog.scrollTop).toBe(12);
+    expect(field).toHaveFocus();
+  });
+
+  it('keeps the start of a field taller than the room above the footer in view', async () => {
+    await open();
+    const field = screen.getByRole('textbox', { name: 'Reason' });
+    place(field, FOOTER_TOP + 100, 580);
+    fireEvent.input(field, { target: { value: 'a' } });
+    expect(screen.getByRole('dialog').scrollTop).toBe(20);
+  });
+
+  it('follows a footer that grows, and never undoes a scroll that covered the field before', async () => {
+    let resize: ((height: number) => void) | undefined;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        readonly #report: ResizeObserverCallback;
+        constructor(report: ResizeObserverCallback) {
+          this.#report = report;
+        }
+        observe(element: Element) {
+          if (!element.contains(screen.queryByRole('button', { name: 'Cancel' }))) return;
+          if (element.getAttribute('style')?.includes('flex') !== true) return;
+          resize = (height) =>
+            this.#report(
+              [{ target: element, contentRect: new DOMRect(0, 0, 300, height) } as unknown as ResizeObserverEntry],
+              this as unknown as ResizeObserver,
+            );
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    try {
+      await open();
+      const dialog = screen.getByRole('dialog');
+      const field = screen.getByRole('textbox', { name: 'Reason' });
+      act(() => field.focus());
+      resize?.(60);
+      place(field, FOOTER_TOP + 20);
+      resize?.(80);
+      expect(dialog.scrollTop).toBe(20);
+      expect(field).toHaveFocus();
+
+      place(field, FOOTER_TOP + 200);
+      resize?.(100);
+      expect(dialog.scrollTop).toBe(20);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

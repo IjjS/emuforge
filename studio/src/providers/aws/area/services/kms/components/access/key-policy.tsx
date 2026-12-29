@@ -198,6 +198,7 @@ export function KeyPolicy({ connection, keyId, region, writesEnabled = true, key
           size="large"
           pending={pending}
           disabled={action.disabled(putPolicy)}
+          disconnected={action.disconnected}
           onDismiss={handleDismiss}
           onSubmit={handleSave}
         >

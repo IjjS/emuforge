@@ -162,6 +162,7 @@ export function Aliases({
           title="Create alias"
           submit="Create alias"
           disabled={action.disabled(LABEL_OPERATIONS.createAlias) || pendingDeletion}
+          disconnected={action.disconnected}
           pending={action.pending}
           onDismiss={handleClose}
           onSubmit={() => {
@@ -195,6 +196,7 @@ export function Aliases({
           title="Reassign alias"
           submit="Reassign alias"
           disabled={target === undefined || action.disabled(LABEL_OPERATIONS.updateAlias)}
+          disconnected={action.disconnected}
           pending={action.pending}
           onDismiss={handleClose}
           onSubmit={() => {
@@ -236,6 +238,7 @@ export function Aliases({
           }
           word="delete"
           disabled={action.disabled(LABEL_OPERATIONS.deleteAlias)}
+          disconnected={action.disconnected}
           pending={action.pending}
           onDismiss={handleClose}
           onConfirm={() => {
