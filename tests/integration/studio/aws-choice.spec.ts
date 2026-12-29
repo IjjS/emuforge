@@ -62,12 +62,20 @@ async function screen(page: Page, data: Resources, label: string, size = phone) 
     await expect(open).toBeVisible();
     // Observe the open state after Cloudscape's entrance motion, with the read
     // still held. The loading spinner runs indefinitely and is not a boundary.
-    await open.evaluate(async (el) => {
-      const motion = el
-        .getAnimations({ subtree: true })
-        .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime));
-      await Promise.all(motion.map((animation) => animation.finished));
-    });
+    // Placement may cancel and replace a transition. Observe the current
+    // animations instead of retaining a finished promise from a discarded one.
+    await expect
+      .poll(() =>
+        open.evaluate((el) =>
+          el
+            .getAnimations({ subtree: true })
+            .some(
+              (animation) =>
+                animation.playState === 'running' && Number.isFinite(animation.effect?.getComputedTiming().endTime),
+            ),
+        ),
+      )
+      .toBe(false);
     await settled(page);
     if (roles) await loadingRoles(list, status);
     else await inView();
