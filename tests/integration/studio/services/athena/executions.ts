@@ -8,7 +8,9 @@ export async function executions(w: Check, id: string) {
   const { a, name, e, s } = w,
     r = await w.api('executions/requests');
   await w.bucket();
-  await w.group(name, { Configuration: w.output });
+  // CTAS can choose its own table location only without enforced work group output.
+  const Configuration = id === 'manifest' ? { ...w.output, EnforceWorkGroupConfiguration: false } : w.output;
+  await w.group(name, { Configuration });
   const empty = await w.group(name + 'empty');
   if (id === 'history' || id === 'execution-batch') {
     await w.seed('SELECT 1');
