@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: plan
 Issue-Key: studio|aws.choice-select|opening-placement
-Issue-Check-Ids:
+Issue-Check-Ids: studio.aws-choice-opens-with-first-resource-visible studio.aws-choice-shows-none-and-no-match-together
 Issue-Commit: 7a20fc984a366dfa07a8c27a6c6147aad9fd0465
 
 # Keep AWS choice filters and first options visible on opening in short windows and below fixed bars
