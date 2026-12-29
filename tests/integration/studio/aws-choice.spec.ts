@@ -2,7 +2,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Page, Route } from '@playwright/test';
 import { test, expect } from './support';
 import { listing, resources, type Resources, type Resource } from './support/choice-resources';
-import { clickAt, exposed, low } from './support/choice-view';
+import { clickAt, exposed, loadingRoles, low } from './support/choice-view';
 import { hasFocus, lineAnswered, settled } from './support/focus';
 import { formField, triggerOf, OPTION_BOUND_MS } from './support/form-choices';
 import { heading } from './support/frame';
@@ -60,8 +60,17 @@ async function screen(page: Page, data: Resources, label: string, size = phone) 
     else await page.keyboard.press('Enter');
     await held.started;
     await expect(open).toBeVisible();
+    // Observe the open state after Cloudscape's entrance motion, with the read
+    // still held. The loading spinner runs indefinitely and is not a boundary.
+    await open.evaluate(async (el) => {
+      const motion = el
+        .getAnimations({ subtree: true })
+        .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime));
+      await Promise.all(motion.map((animation) => animation.finished));
+    });
     await settled(page);
-    await inView();
+    if (roles) await loadingRoles(list, status);
+    else await inView();
     const first = page.waitForResponse((r) => listing(r.request(), roles), bound);
     held.release(false);
     const result = await data.read(await first, roles);

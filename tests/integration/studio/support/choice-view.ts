@@ -24,6 +24,21 @@ async function bars(page: Page) {
   return Math.max(banner.y + banner.height, ...bottoms);
 }
 
+// Before any role arrives Cloudscape focuses an empty list of zero height.
+// Its loading words are in the adjacent status footer, outside that list.
+export async function loadingRoles(list: Locator, status: Locator) {
+  expect(await list.evaluate((el) => document.activeElement === el)).toBe(true);
+  const top = await bars(list.page());
+  const box = await list.evaluate((el) => el.getBoundingClientRect().toJSON());
+  expect(box.width).toBeGreaterThan(0);
+  expect(box.left).toBeGreaterThanOrEqual(0);
+  expect(box.right).toBeLessThanOrEqual(list.page().viewportSize()!.width);
+  expect(box.top).toBeGreaterThanOrEqual(top);
+  expect(box.bottom).toBeLessThanOrEqual(list.page().viewportSize()!.height);
+  if (box.height > 0) await exposed(list);
+  await exposed(status, 'Loading roles');
+}
+
 // Measure before any Playwright action can reveal the target. Use the rendered text
 // fragments, since the option box may include a long secondary description.
 export async function exposed(target: Locator, words?: string) {
