@@ -60,8 +60,9 @@ export function WorkGroupTags({ name, arn, listing, save }: WorkGroupTagsProps) 
   // The page that was shown when a change was accepted. It is out of date, and another one is on its way.
   const [outdated, setOutdated] = useState<readonly TagRow[]>();
   const current = items === outdated ? undefined : items;
-  const failure = arn.failure ?? listing.failure;
-  const unsupported = unavailableReason(failure);
+  // The emulator implements no read of tags, whatever comes of a later read of the identity.
+  const tagsUnsupported = unavailableReason(listing.failure);
+  const unsupported = tagsUnsupported ?? unavailableReason(arn.failure);
   const selectedTags = (current ?? []).filter(({ key }) => selected.includes(key));
   const unread =
     unsupported ?? (arn.value === undefined || current === undefined ? 'The current tags are not loaded.' : undefined);
@@ -84,10 +85,17 @@ export function WorkGroupTags({ name, arn, listing, save }: WorkGroupTagsProps) 
   }
 
   let empty = <Box color="inherit">No tags found.</Box>;
-  if (arn.failure !== undefined) {
-    empty = <AthenaReadFailure failure={arn.failure} things="account identity for tags" onRetry={arn.refresh} />;
-  } else if (listing.failure !== undefined) {
-    empty = <AthenaReadFailure failure={listing.failure} things="tags" onRetry={listing.refresh} />;
+  if (arn.failure !== undefined || listing.failure !== undefined) {
+    empty = (
+      <SpaceBetween size="m">
+        {listing.failure !== undefined && (
+          <AthenaReadFailure failure={listing.failure} things="tags" onRetry={listing.refresh} />
+        )}
+        {arn.failure !== undefined && (
+          <AthenaReadFailure failure={arn.failure} things="account identity for tags" onRetry={arn.refresh} />
+        )}
+      </SpaceBetween>
+    );
   } else if (listing.pastEnd) {
     empty = (
       <SpaceBetween size="xs" alignItems="center">
@@ -153,7 +161,10 @@ export function WorkGroupTags({ name, arn, listing, save }: WorkGroupTagsProps) 
         onSelectionChange={({ detail }) => setSelected(detail.selectedItems.map(({ key }) => key))}
         columnDefinitions={COLUMNS}
         wrapLines
-        loading={arn.loading || listing.loading || (items !== undefined && current === undefined)}
+        loading={
+          tagsUnsupported === undefined &&
+          (arn.loading || listing.loading || (items !== undefined && current === undefined))
+        }
         loadingText="Loading tags…"
         empty={
           <Box textAlign="center" color="inherit">
@@ -166,7 +177,7 @@ export function WorkGroupTags({ name, arn, listing, save }: WorkGroupTagsProps) 
               currentPageIndex={listing.currentPage}
               pagesCount={listing.pagesCount}
               openEnd={listing.openEnd}
-              disabled={unavailableReason(listing.failure) !== undefined}
+              disabled={tagsUnsupported !== undefined}
               onChange={({ detail }) => handlePage(detail.currentPageIndex)}
               ariaLabels={{
                 paginationLabel: 'Pages of tags',

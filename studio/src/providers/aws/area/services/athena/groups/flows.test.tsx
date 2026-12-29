@@ -194,9 +194,7 @@ describe('the states of the Work groups list', () => {
     await screen.findByText('Not implemented by the emulator');
     screen.getByText(/501 Not Implemented for ListWorkGroups, so Studio cannot show the work groups\./);
     expect(isOff('Refresh')).toBe(true);
-    expect(button('Refresh').parentElement?.textContent).toContain(
-      'ListWorkGroups is not implemented by the emulator.',
-    );
+    expect(await offReason('Refresh')).toBe('ListWorkGroups is not implemented by the emulator.');
     await press('Refresh');
     expect(athena.asks(LIST)).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
@@ -255,6 +253,15 @@ const button = (name: string) => screen.getByRole('button', { name });
 const isOff = (name: string) => {
   const element = button(name);
   return element.hasAttribute('disabled') || element.getAttribute('aria-disabled') === 'true';
+};
+/** Why a button is off, as it says once it has the focus. */
+const offReason = async (name: string) => {
+  const element = button(name);
+  await act(async () => element.focus());
+  const found = wrapper()
+    .findAllButtons()
+    .find((each) => each.getElement() === element);
+  return present(found, name).findDisabledReason()?.getElement().textContent;
 };
 const ready = () =>
   waitFor(() => {
@@ -872,6 +879,42 @@ describe('the tags of a work group', () => {
     expect(athena.asks(TAG)).toEqual([{ ResourceARN: ARN, Tags: [{ Key: 'key', Value: 'value' }] }]);
   });
 
+  it('saves nothing by a comparison that the emulator leads round in a circle', async () => {
+    athena.handlers[TAG] = () => Response.json({});
+    await open();
+    await press('Add or overwrite tags');
+    await enter(1, 'env', 'prod');
+    await addRow();
+    await enter(2, 'key', 'value');
+    athena.handlers[TAGS] = ({ NextToken: token }) =>
+      Response.json({ Tags: token === undefined ? [{ Key: 'env', Value: 'dev' }] : [], NextToken: 't1' });
+    await inDialog('Save tags');
+    await waitFor(() =>
+      expect(dialogText()).toMatch(/Load tags failed.*The emulator repeated a page token.*nothing was saved/),
+    );
+    expect(dialogText()).not.toMatch(/Nothing to save|Tags not saved yet|may have made the change/);
+    expect(entered()).toEqual([
+      ['env', 'prod'],
+      ['key', 'value'],
+    ]);
+    expect(athena.asks(TAGS).slice(1)).toEqual([{ ResourceARN: ARN }, { ResourceARN: ARN, NextToken: 't1' }]);
+    expect(athena.asks(TAG)).toEqual([]);
+    expect(flashText()).toBe('');
+    // Saving again reads every page again, and a list that ends lets the change through.
+    athena.handlers[TAGS] = twoPages;
+    await inDialog('Save tags');
+    await waitFor(() => expect(flashText()).toBe('Tags updated.'));
+    expect(athena.asks(TAG)).toEqual([
+      {
+        ResourceARN: ARN,
+        Tags: [
+          { Key: 'env', Value: 'prod' },
+          { Key: 'key', Value: 'value' },
+        ],
+      },
+    ]);
+  });
+
   it('reads and edits no tags on this visit once the comparison was not implemented', async () => {
     athena.handlers[TAGS] = twoPages;
     await open();
@@ -894,9 +937,7 @@ describe('the tags of a work group', () => {
     expect(tagRows()).toEqual([]);
     for (const name of ['Refresh tags', 'Remove tags', 'Add or overwrite tags']) {
       expect(isOff(name)).toBe(true);
-      expect(button(name).parentElement?.textContent).toContain(
-        'ListTagsForResource is not implemented by the emulator.',
-      );
+      expect(await offReason(name)).toBe('ListTagsForResource is not implemented by the emulator.');
       await press(name);
     }
     expect(wrapper().findModal()).toBeNull();
@@ -905,12 +946,40 @@ describe('the tags of a work group', () => {
     const counts = () => [GET, IDENTITY, TAGS, UNTAG, TAG].map((operation) => athena.asks(operation).length);
     expect(counts()).toEqual([1, 1, 2, 0, 0]);
     expect(isOff('Refresh')).toBe(false);
+    athena.handlers[GET] = () => group({ Description: 'read again' });
     await press('Refresh');
-    await waitFor(() => expect(counts()).toEqual([2, 2, 2, 0, 0]));
-    await screen.findByRole('heading', { name: 'Details' });
+    await waitFor(() => expect(valuesOf('Description')).toEqual(['read again']));
     await waitFor(() => expect(valuesOf('ARN')[0]).toContain(ARN));
     expect(tagText()).toContain('501 Not Implemented for ListTagsForResource');
     expect(counts()).toEqual([2, 2, 2, 0, 0]);
+
+    // The identity fails next. It has a Retry of its own, and takes nothing from what is known of the tags.
+    athena.handlers[GET] = () => group({ Description: 'read a third time' });
+    athena.handlers[IDENTITY] = silent;
+    await press('Refresh');
+    await waitFor(() => expect(valuesOf('Description')).toEqual(['read a third time']));
+    await waitFor(() => expect(tagText()).toContain('Could not load account identity for tags.'));
+    const staysOff = async () => {
+      expect(tagText()).toContain('501 Not Implemented for ListTagsForResource, so Studio cannot show the tags.');
+      for (const name of ['Refresh tags', 'Remove tags', 'Add or overwrite tags']) {
+        expect(isOff(name)).toBe(true);
+        expect(await offReason(name)).toBe('ListTagsForResource is not implemented by the emulator.');
+        await press(name);
+      }
+      expect(tagTable().findPagination()).toBeNull();
+      expect(wrapper().findModal()).toBeNull();
+    };
+    await staysOff();
+    expect(counts()).toEqual([3, 3, 2, 0, 0]);
+    const answerIdentity = athena.hold(IDENTITY);
+    await press('Retry');
+    await waitFor(() => expect(counts()).toEqual([3, 4, 2, 0, 0]));
+    await staysOff();
+    await answerIdentity(0, account());
+    await waitFor(() => expect(valuesOf('ARN')[0]).toContain(ARN));
+    expect(tagText()).not.toContain('account identity');
+    await staysOff();
+    expect(counts()).toEqual([3, 4, 2, 0, 0]);
   });
 
   it('sends nothing when the page is left during the comparison', async () => {
