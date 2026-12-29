@@ -63,8 +63,9 @@ async function screen(page: Page, data: Resources, label: string, size = phone) 
     await settled(page);
     await inView();
     const first = page.waitForResponse((r) => listing(r.request(), roles), bound);
-    await held.finish(false);
+    held.release(false);
     const result = await data.read(await first, roles);
+    await held.remove();
     await expect(more).toBeVisible(bound);
     await settled(page);
     await inView();
@@ -112,14 +113,8 @@ async function hold(page: Page, roles: boolean, token?: string) {
   };
   await page.route('**/*', handler);
   const remove = () => page.unroute('**/*', handler);
-  return {
-    started,
-    remove,
-    async finish(fail: boolean) {
-      release(fail);
-      if (!fail) await remove();
-    },
-  };
+  // Keep interception installed until the response or failure has been observed.
+  return { started, remove, release };
 }
 
 test('studio.aws-choice-opens-with-first-resource-visible', async ({ ctx, page }) => {
@@ -259,7 +254,7 @@ test('studio.aws-choice-respects-page-position-on-continuation', async ({ ctx, p
 
         const loaded = fail ? undefined : additional();
         const atRelease = await position();
-        await held.finish(fail);
+        held.release(fail);
         const added = await loaded;
         if (fail) await expect(view.retry).toBeVisible(bound);
         await settled(page);
@@ -270,8 +265,8 @@ test('studio.aws-choice-respects-page-position-on-continuation', async ({ ctx, p
           if (roles) await exposed(view.option(items[0].arn), items[0].name);
           await view.identities([...items, ...(added ?? [])]);
         }
+        await held.remove();
         if (fail) {
-          await held.remove();
           if (!scroll) {
             await exposed(view.retry, 'Retry');
             if (!roles) {
