@@ -55,7 +55,6 @@ async function screen(page: Page, data: Resources, label: string, size = phone) 
   async function opening(pointer = false, position = true) {
     if (position) await low(trigger);
     await settled(page);
-    const first = page.waitForResponse((r) => listing(r.request(), roles), bound);
     const held = await hold(page, roles);
     if (pointer) await clickAt(trigger);
     else await page.keyboard.press('Enter');
@@ -63,6 +62,7 @@ async function screen(page: Page, data: Resources, label: string, size = phone) 
     await expect(open).toBeVisible();
     await settled(page);
     await inView();
+    const first = page.waitForResponse((r) => listing(r.request(), roles), bound);
     await held.finish(false);
     const result = await data.read(await first, roles);
     await expect(more).toBeVisible(bound);

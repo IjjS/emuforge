@@ -34,7 +34,7 @@ function rolePage(xml: string) {
 
 function tagMembers(xml: string) {
   const roles = /<Roles>([\s\S]*?)<\/Roles>/.exec(xml)?.[1] ?? '';
-  return [...roles.matchAll(/<member>([\s\S]*?)<\/member>/g)].map((m) => m[1]);
+  return [...roles.matchAll(/<member(?:\s[^>]*)?>([\s\S]*?)<\/member>/g)].map((m) => m[1]);
 }
 
 export function listing(request: Request, roles: boolean, token?: string) {

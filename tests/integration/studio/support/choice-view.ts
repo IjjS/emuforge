@@ -1,18 +1,27 @@
 import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Locator, Page } from '@playwright/test';
 import { expect } from './check';
-import { frame } from './frame';
+import { frame, NAVIGATION_TOGGLE } from './frame';
 
-const toolbar = createWrapper().findAppLayout().findToolbar().toSelector();
+// AppLayout can render a mobile bar without a universal toolbar, or neither on desktop.
+const layout = createWrapper().findAppLayout();
+const barContents = [NAVIGATION_TOGGLE, layout.findBreadcrumbs().toSelector(), layout.findToolbar().toSelector()];
 
 async function bars(page: Page) {
-  const bounds = await Promise.all([frame(page).banner.boundingBox(), page.locator(toolbar).boundingBox()]);
-  return Math.max(
-    ...bounds.map((box) => {
-      if (!box) throw new Error('Missing fixed bar');
-      return box.y + box.height;
-    }),
-  );
+  const banner = await frame(page).banner.boundingBox();
+  if (!banner) throw new Error('Missing Studio bar');
+  const bottoms = await page.locator(barContents.join(', ')).evaluateAll((nodes) => {
+    const edges: number[] = [];
+    for (const node of nodes) {
+      for (let bar: Element | null = node; bar; bar = bar.parentElement) {
+        if (!['sticky', 'fixed'].includes(getComputedStyle(bar).position)) continue;
+        const box = bar.getBoundingClientRect();
+        if (box.width >= document.documentElement.clientWidth && box.height < innerHeight) edges.push(box.bottom);
+      }
+    }
+    return edges;
+  });
+  return Math.max(banner.y + banner.height, ...bottoms);
 }
 
 // Measure before any Playwright action can reveal the target. Use the rendered text
