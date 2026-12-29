@@ -1,4 +1,4 @@
-import { listDataCatalogs, type ListedDataCatalog } from '../shared/catalogs';
+import { LIST_DATA_CATALOGS, listDataCatalogs, type ListedDataCatalog } from '../shared/catalogs';
 import { findOnPages } from '../shared/pages';
 
 /** Whether an execution in `catalog` reads back as `returned`. The emulator returns every catalog in lower case. */
@@ -21,6 +21,7 @@ export async function findReturnedCatalogs(
       if (isReturnedAs(catalog, returned)) found.push(catalog);
       return found.length > 1;
     },
+    LIST_DATA_CATALOGS,
   );
   return found;
 }
