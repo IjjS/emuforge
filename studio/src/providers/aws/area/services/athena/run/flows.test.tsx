@@ -17,6 +17,7 @@ import {
 import { AthenaVisit } from '../shared/athena-visit';
 import { useAthenaPage, type QueryDraft } from '../shared/visit';
 import { RunQueryPage } from './page';
+import { findReturnedCatalogs } from './returned-catalog';
 
 const GROUPS = 'ListWorkGroups';
 const GROUP = 'GetWorkGroup';
@@ -112,20 +113,31 @@ const describes = (name: string) =>
   document.getElementById(button(name).getAttribute('aria-describedby') ?? '')?.textContent;
 const reason = () => describes('Review query');
 const ready = () => waitFor(() => expect(isBlocked()).toBe(false));
-const dialog = () => screen.queryByRole('dialog');
+/** The open dialog. A closed one is not rendered. */
+const dialog = () => createWrapper().findModal();
+const openDialog = () => waitFor(() => present(dialog(), 'the dialog'));
+const dialogText = async () => (await openDialog()).getElement().textContent;
+const dialogInput = () => present(dialog()?.findContent().findInput() ?? null, 'the input of the dialog');
+const dialogButton = (name: string) =>
+  present(
+    dialog()
+      ?.findFooter()
+      ?.findAllButtons()
+      .find((each) => each.getElement().textContent === name),
+    `${name} in the dialog`,
+  );
 
 async function review() {
   await press('Review query');
-  return screen.findByRole('dialog');
+  return dialogText();
 }
 
-const closeReview = () =>
-  act(async () => fireEvent.click(within(present(dialog(), 'the dialog')).getByRole('button', { name: 'Cancel' })));
+const closeReview = () => act(async () => dialogButton('Cancel').click());
 
 async function confirm(word = 'run') {
-  const shown = await review();
-  fireEvent.change(within(shown).getByRole('textbox'), { target: { value: word } });
-  await act(async () => fireEvent.click(within(shown).getByRole('button', { name: 'Run query' })));
+  await review();
+  await act(async () => dialogInput().setInputValue(word));
+  await act(async () => dialogButton('Run query').click());
 }
 
 /** The requests that ran something, without the token of each. */
@@ -287,10 +299,7 @@ describe('the review of a run', () => {
     await closeReview();
     expect(dialog()).toBeNull();
     await confirm('Run');
-    expect(within(present(dialog(), 'the dialog')).getByRole('button', { name: 'Run query' })).toHaveProperty(
-      'disabled',
-      true,
-    );
+    expect(dialogButton('Run query').isDisabled()).toBe(true);
     await closeReview();
     await writeSql('SELECT 2');
     expect(dialog()).toBeNull();
@@ -307,7 +316,7 @@ describe('the review of a run', () => {
     await writeSql(SQL);
     await press('Add parameter');
     await type('Parameter 1', " 'one' ");
-    const text = (await review()).textContent;
+    const text = await review();
     for (const part of [
       'This SQL can change or remove data in the local emulator.',
       SQL,
@@ -335,7 +344,7 @@ describe('the review of a run', () => {
     await ready();
     await writeSql(SQL);
     if (withOutput) await type('Expected bucket owner', '123456789012');
-    const text = (await review()).textContent;
+    const text = await review();
     expect(text).toContain(`Enforce work group settings${value}`);
     expect(text.includes('This work group enforces its settings over your output settings.')).toBe(
       enforced === true && withOutput,
@@ -361,7 +370,7 @@ describe('the review of a run', () => {
     await open();
     await says(why);
     await writeSql(SQL);
-    const text = (await review()).textContent;
+    const text = await review();
     expect(text).toContain(
       'Work group settingsCould not be loaded. The output location and enforcement of this work group are unknown.',
     );
@@ -379,15 +388,16 @@ describe('the review of a run', () => {
     await open();
     await ready();
     await writeSql(SQL);
-    const shown = await review();
-    expect(shown.textContent).toContain(
+    await review();
+    const shown = () => dialog()?.getElement().textContent;
+    expect(shown()).toContain(
       'Work group settingsStill loading. The output location and enforcement of this work group are not known yet.',
     );
-    expect(shown.textContent).not.toContain('Enforce work group settings');
+    expect(shown()).not.toContain('Enforce work group settings');
     await answers(0, settings('a', { EnforceWorkGroupConfiguration: true }));
-    await waitFor(() => expect(shown.textContent).toContain('Enforce work group settingsYes'));
-    expect(shown.textContent).toContain('Work group output locationNo value returned');
-    expect(shown.textContent).not.toContain('Still loading');
+    await waitFor(() => expect(shown()).toContain('Enforce work group settingsYes'));
+    expect(shown()).toContain('Work group output locationNo value returned');
+    expect(shown()).not.toContain('Still loading');
     expect(athena.asks(START)).toEqual([]);
   });
 
@@ -407,10 +417,9 @@ describe('the review of a run', () => {
     await ready();
     await writeSql('SELECT 1');
     await confirm();
-    const shown = present(dialog(), 'the dialog');
     await act(async () => {
-      fireEvent.keyDown(within(shown).getByRole('textbox'), { key: 'Enter', keyCode: 13 });
-      fireEvent.click(within(shown).getByRole('button', { name: 'Cancel' }));
+      fireEvent.keyDown(dialogInput().findNativeInput().getElement(), { key: 'Enter', keyCode: 13 });
+      dialogButton('Cancel').click();
     });
     expect(dialog()).not.toBeNull();
     expect(athena.asks(START)).toHaveLength(1);
@@ -561,18 +570,30 @@ describe('Retry among the fields', () => {
     ['data catalogs', CATALOGS, true],
     ['databases', DATABASES, true],
   ];
+  const LOCATION = 's3://returned/';
+  /** The settings of the group, as returned, are in the form. Nothing that a Retry started is still under way. */
+  const settled = async () => {
+    await waitFor(() => expect(createWrapper().findKeyValuePairs()?.getElement().textContent).toContain(LOCATION));
+    await ready();
+  };
+  /** Opens the form with a read that fails, each time with a reason of its own. */
   const openFailing = async (operation: string) => {
+    athena.handlers[GROUP] = () => settings('a', { ResultConfiguration: { OutputLocation: LOCATION } });
     const held = present(athena.handlers[operation], operation);
-    athena.handlers[operation] = () => refused('MetadataException', 'Not now.');
+    let times = 0;
+    athena.handlers[operation] = () => refused('MetadataException', `Failure ${String((times += 1))}.`);
     await openSaved(NAMED);
-    await says(/Not now\./);
+    await says(/Failure 1\./);
     return held;
   };
   const enterIn = (label: string) => userEvent.type(input(label).findNativeInput().getElement(), '{Enter}');
+  const nativeSql = () => sqlField().findNativeTextarea().getElement();
   const untouched = () => {
     expect(dialog()).toBeNull();
-    expect(fieldError('SQL')).toBeUndefined();
-    expect(document.querySelector('[aria-invalid="true"]')).toBeNull();
+    const fields = createWrapper().findAllFormFields();
+    expect(fields.map((field) => field.findError()?.getElement().textContent).filter(Boolean)).toEqual([]);
+    expect(nativeSql().getAttribute('aria-invalid')).not.toBe('true');
+    expect(document.activeElement).not.toBe(nativeSql());
     expect(athena.asks(START)).toEqual([]);
   };
 
@@ -580,22 +601,27 @@ describe('Retry among the fields', () => {
     const held = await openFailing(operation);
     if (!blocks) await ready();
     expect(isBlocked()).toBe(blocks);
-    for (const text of [SQL, '']) {
+    for (const [at, text] of [SQL, ''].entries()) {
       await writeSql(text);
-      const before = athena.asks(operation).length;
       await press('Retry');
-      await waitFor(() => expect(athena.asks(operation)).toHaveLength(before + 1));
-      await says(/Not now\./);
+      await says(new RegExp(`Failure ${String(at + 2)}\\.`));
+      expect(athena.asks(operation)).toHaveLength(at + 2);
       untouched();
     }
     await writeSql(SQL);
     athena.handlers[operation] = held;
     await press('Retry');
-    await waitFor(() => expect(screen.queryByText(/Not now\./)).toBeNull());
-    await ready();
+    await settled();
+    expect(screen.queryByText(/Failure/)).toBeNull();
     untouched();
     await confirm();
-    expect(started()).toHaveLength(1);
+    expect(started()).toEqual([
+      {
+        QueryString: SQL,
+        WorkGroup: 'a',
+        QueryExecutionContext: { Catalog: 'AwsDataCatalog', Database: 'sales' },
+      },
+    ]);
   });
 
   it('leaves Enter in a field to the review, and presses no Retry', async () => {
@@ -603,25 +629,24 @@ describe('Retry among the fields', () => {
     await ready();
     await press('Add parameter');
     await type('Parameter 1', '1');
-    const before = athena.asks(GROUP).length;
     await writeSql('');
     await enterIn('Parameter 1');
     expect(fieldError('SQL')).toBe('Enter the SQL to run.');
+    expect(document.activeElement).toBe(nativeSql());
     expect(dialog()).toBeNull();
     await writeSql(SQL);
     await enterIn('Parameter 1');
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    expect(athena.asks(GROUP)).toHaveLength(before);
+    expect((await openDialog()).findHeader().getElement().textContent).toBe('Run this query?');
+    expect(athena.asks(GROUP)).toHaveLength(1);
     expect(athena.asks(START)).toEqual([]);
   });
 
   it('does nothing on Enter while the query is blocked', async () => {
     await openFailing(CATALOGS);
     await press('Add parameter');
-    const before = athena.asks(CATALOGS).length;
     await enterIn('Parameter 1');
     untouched();
-    expect(athena.asks(CATALOGS)).toHaveLength(before);
+    expect(athena.asks(CATALOGS)).toHaveLength(1);
   });
 });
 
@@ -1105,6 +1130,12 @@ describe('a copy of an execution in the editor', () => {
     await run({ Catalog: 'mixed', Database: 'sales' });
   });
 
+  it('names the operation whose list led round', async () => {
+    athena.handlers[CATALOGS] = () => Response.json({ DataCatalogsSummary: [], NextToken: 't1' });
+    const search = findReturnedCatalogs(athena.endpoint, 'mixed', new AbortController().signal);
+    await expect(search).rejects.toMatchObject({ failure: { kind: 'other', operation: CATALOGS } });
+  });
+
   it('runs nothing in the one catalog that was found before the list led round', async () => {
     holding({ mixed: [['sales']] });
     athena.handlers[CATALOGS] = ({ NextToken: token }) =>
@@ -1414,7 +1445,7 @@ describe('the SQL of a prepared statement', () => {
     expect(sql()).toBe(command);
     await press('Add parameter');
     await type('Parameter 1', '7');
-    expect((await review()).textContent).not.toContain('DELETE');
+    expect(await review()).not.toContain('DELETE');
     await closeReview();
     await confirm();
     expect(started()).toStrictEqual([{ QueryString: command, WorkGroup: 'a', ExecutionParameters: ['7'] }]);
