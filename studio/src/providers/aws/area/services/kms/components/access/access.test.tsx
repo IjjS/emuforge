@@ -999,6 +999,59 @@ describe('KMS key access', () => {
     await waitFor(() => expect(element).not.toBeInTheDocument());
   });
 
+  it.each([
+    { title: 'Create grant', opener: 'Create grant', section: 'Grants' },
+    { title: 'Revoke grant', opener: `Revoke grant ${grant.GrantId}`, section: 'Grants' },
+    { title: 'Edit key policy', opener: 'Edit key policy', section: 'Key policy' },
+  ])('moves the focus to the section when "$title" is closed while disconnected', async (action) => {
+    send.mockImplementation(async (command: unknown) => {
+      if (command instanceof ListGrantsCommand) return { Grants: [grant] };
+      return fallback(command);
+    });
+    const update = open();
+    const opener = await screen.findByRole('button', { name: action.opener });
+    await waitFor(() => expect(opener).toBeEnabled());
+    act(() => opener.focus());
+    fireEvent.click(opener);
+    const { element } = await modalSections(action.title);
+
+    update({ connection: offline });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', keyCode: 27 });
+    await waitFor(() => expect(element).not.toBeInTheDocument());
+    const heading = screen.getByText(action.section, { selector: 'h2 *[tabindex="-1"]' });
+    await waitFor(() => expect(heading).toHaveFocus());
+    const button = screen.queryByRole('button', { name: action.opener });
+    if (button !== null) expect(button).toBeDisabled();
+
+    update({ connection: online });
+    await waitFor(() => expect(screen.getByRole('button', { name: action.opener })).toBeEnabled());
+    expect(heading).toHaveFocus();
+  });
+
+  it('returns the focus to the new row button when "Revoke grant" is closed after a reconnection', async () => {
+    send.mockImplementation(async (command: unknown) => {
+      if (command instanceof ListGrantsCommand) return { Grants: [grant] };
+      return fallback(command);
+    });
+    const name = `Revoke grant ${grant.GrantId}`;
+    const update = open();
+    const opener = await screen.findByRole('button', { name });
+    await waitFor(() => expect(opener).toBeEnabled());
+    act(() => opener.focus());
+    fireEvent.click(opener);
+    const { element } = await modalSections('Revoke grant');
+
+    update({ connection: offline });
+    expect(opener).not.toBeInTheDocument();
+    update({ connection: online });
+    const row = await screen.findByRole('button', { name });
+    await waitFor(() => expect(row).toBeEnabled());
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', keyCode: 27 });
+    await waitFor(() => expect(element).not.toBeInTheDocument());
+    await waitFor(() => expect(row).toHaveFocus());
+  });
+
   it('keeps Enter focus on the protected revoke confirmation and sends a single write', async () => {
     const response = deferred<undefined>();
     send.mockImplementation(async (command: unknown) => {

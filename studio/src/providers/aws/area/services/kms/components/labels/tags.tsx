@@ -11,6 +11,7 @@ import { useTokenListing } from '../../../../components/use-token-listing';
 import { ValueText } from '../../../../components/value-text';
 import { LABEL_OPERATIONS, listKeyTags, tagKey, untagKey, type KeyTag } from '../../labels-api';
 import { KMS_KEYS } from '../../queries';
+import { useFocusAfterDialog } from '../access/use-focus-after-dialog';
 import { LabelActionError } from './label-action-error';
 import {
   ConfirmLabelRemoval,
@@ -56,6 +57,7 @@ export function Tags({
   });
   const action = useLabelAction(connection, writesEnabled, keyMissing, () => setGeneration((current) => current + 1));
   if (keyMissing && edit !== undefined) setEdit(undefined);
+  const heading = useFocusAfterDialog(!keyMissing && edit !== undefined, tableSection);
   const hasRows = (listing.items?.length ?? 0) > 0;
   const showOverflowHint = hasRows && overflows;
 
@@ -138,7 +140,9 @@ export function Tags({
                 </Button>
               }
             >
-              Tags
+              <span ref={heading} tabIndex={-1}>
+                Tags
+              </span>
             </Header>
           }
           pagination={<LabelPagination listing={listing} label="Tag pages" />}
