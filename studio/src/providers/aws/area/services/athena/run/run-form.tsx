@@ -90,6 +90,7 @@ export function RunForm({ scope, origin, handed }: RunFormProps) {
   const [reviewed, setReviewed] = useState<QueryRunInput>();
   const [discarding, setDiscarding] = useState(false);
   const form = useRef<HTMLFormElement>(null);
+  const fields = useRef<HTMLDivElement>(null);
   const refusal = useRef<HTMLDivElement>(null);
   const contextFields = useRef<HTMLDivElement>(null);
 
@@ -121,6 +122,9 @@ export function RunForm({ scope, origin, handed }: RunFormProps) {
 
   function handleReview(event: FormEvent) {
     event.preventDefault();
+    // A button among the fields, as the Retry of a failed read, submits the form around it.
+    const { submitter } = event.nativeEvent as SubmitEvent;
+    if (submitter && fields.current?.contains(submitter)) return;
     if (blocked !== undefined || write.pending || scope.group === undefined) return;
     if (!isRunnable(runErrors(draft))) {
       setTries(tries + 1);
@@ -153,6 +157,8 @@ export function RunForm({ scope, origin, handed }: RunFormProps) {
   return (
     <>
       <form ref={form} onSubmit={handleReview} noValidate>
+        {/* Enter in a field presses the first submit button of the form, which must not be a Retry among the fields. */}
+        <button type="submit" hidden />
         <Form
           actions={
             <SpaceBetween direction="horizontal" size="xs">
@@ -166,93 +172,95 @@ export function RunForm({ scope, origin, handed }: RunFormProps) {
           }
         >
           <SpaceBetween size="l">
-            <Grid gridDefinition={[WIDE, NARROW, WIDE, NARROW].map((colspan) => ({ colspan }))}>
-              <Container header={<Header variant="h2">Query</Header>}>
-                <SpaceBetween size="l">
-                  <DocumentField
-                    label="SQL"
-                    description="Nothing runs until you review and confirm it."
-                    errorText={errors.sql}
-                    rows={12}
-                    value={draft.sql}
-                    onChange={(sql) => change({ sql })}
-                  />
-                  {handed?.kind === 'statement' && handed.definition && (
-                    // Another visit starts with it hidden, also where the entry is kept.
-                    <StatementSql key={visit.id} sql={handed.definition} workGroup={handed.workGroup} />
-                  )}
-                  <ParameterRows
-                    parameters={draft.parameters}
-                    errors={errors.parameters}
-                    hint={parameterHint(handed)}
-                    onChange={(parameters) => change({ parameters })}
-                  />
-                </SpaceBetween>
-              </Container>
-              <Container header={<Header variant="h2">Context</Header>}>
-                <SpaceBetween size="l">
-                  <ScopeField scope={scope} />
-                  {scope.group !== undefined && isDisabled && (
-                    <Alert type="warning">
-                      Work group <NameText name={scope.group.Name} /> is disabled. The emulator can refuse this query.
-                    </Alert>
-                  )}
-                  {scope.group !== undefined && <GroupOutput group={group} />}
-                  {loadedCatalog !== undefined && <LoadedName {...loadedCatalog} />}
-                  {loaded !== undefined && (
-                    <LoadedName
-                      label={loaded.label}
-                      name={loaded.name}
-                      guidance={loaded.guidance}
-                      onClear={loaded.clear && handleClear}
-                      replacement={loaded.replacement}
+            <div ref={fields}>
+              <Grid gridDefinition={[WIDE, NARROW, WIDE, NARROW].map((colspan) => ({ colspan }))}>
+                <Container header={<Header variant="h2">Query</Header>}>
+                  <SpaceBetween size="l">
+                    <DocumentField
+                      label="SQL"
+                      description="Nothing runs until you review and confirm it."
+                      errorText={errors.sql}
+                      rows={12}
+                      value={draft.sql}
+                      onChange={(sql) => change({ sql })}
                     />
-                  )}
-                  <div ref={contextFields}>
-                    <QueryContextFields
-                      context={context}
-                      required={loaded !== undefined || loadedCatalog !== undefined}
+                    {handed?.kind === 'statement' && handed.definition && (
+                      // Another visit starts with it hidden, also where the entry is kept.
+                      <StatementSql key={visit.id} sql={handed.definition} workGroup={handed.workGroup} />
+                    )}
+                    <ParameterRows
+                      parameters={draft.parameters}
+                      errors={errors.parameters}
+                      hint={parameterHint(handed)}
+                      onChange={(parameters) => change({ parameters })}
                     />
-                  </div>
-                </SpaceBetween>
-              </Container>
-              <OptionalSection
-                title="Output settings - optional"
-                summary={outputSummary(draft)}
-                failing={Object.keys(errors.result).length > 0}
-              >
-                <ResultFields draft={draft.result} errors={errors.result} onChange={(result) => change({ result })} />
-              </OptionalSection>
-              <OptionalSection
-                title="Result reuse - optional"
-                summary={reuseSummary(draft)}
-                failing={errors.reuse !== undefined || errors.age !== undefined}
-              >
-                <SpaceBetween size="l">
-                  <FixedField
-                    label="Reuse results"
-                    options={REUSE_OPTIONS}
-                    unset={NOT_SET}
-                    error={errors.reuse}
-                    value={draft.reuse}
-                    onChange={(reuse) => change({ reuse })}
-                  />
-                  <FormField
-                    label="Maximum age in minutes - optional"
-                    constraintText={AGE_RULE}
-                    {...optional({ errorText: errors.age })}
-                  >
-                    <Input
-                      value={draft.age}
-                      inputMode="numeric"
-                      invalid={errors.age !== undefined}
-                      autoComplete={false}
-                      onChange={({ detail }) => change({ age: detail.value })}
+                  </SpaceBetween>
+                </Container>
+                <Container header={<Header variant="h2">Context</Header>}>
+                  <SpaceBetween size="l">
+                    <ScopeField scope={scope} />
+                    {scope.group !== undefined && isDisabled && (
+                      <Alert type="warning">
+                        Work group <NameText name={scope.group.Name} /> is disabled. The emulator can refuse this query.
+                      </Alert>
+                    )}
+                    {scope.group !== undefined && <GroupOutput group={group} />}
+                    {loadedCatalog !== undefined && <LoadedName {...loadedCatalog} />}
+                    {loaded !== undefined && (
+                      <LoadedName
+                        label={loaded.label}
+                        name={loaded.name}
+                        guidance={loaded.guidance}
+                        onClear={loaded.clear && handleClear}
+                        replacement={loaded.replacement}
+                      />
+                    )}
+                    <div ref={contextFields}>
+                      <QueryContextFields
+                        context={context}
+                        required={loaded !== undefined || loadedCatalog !== undefined}
+                      />
+                    </div>
+                  </SpaceBetween>
+                </Container>
+                <OptionalSection
+                  title="Output settings - optional"
+                  summary={outputSummary(draft)}
+                  failing={Object.keys(errors.result).length > 0}
+                >
+                  <ResultFields draft={draft.result} errors={errors.result} onChange={(result) => change({ result })} />
+                </OptionalSection>
+                <OptionalSection
+                  title="Result reuse - optional"
+                  summary={reuseSummary(draft)}
+                  failing={errors.reuse !== undefined || errors.age !== undefined}
+                >
+                  <SpaceBetween size="l">
+                    <FixedField
+                      label="Reuse results"
+                      options={REUSE_OPTIONS}
+                      unset={NOT_SET}
+                      error={errors.reuse}
+                      value={draft.reuse}
+                      onChange={(reuse) => change({ reuse })}
                     />
-                  </FormField>
-                </SpaceBetween>
-              </OptionalSection>
-            </Grid>
+                    <FormField
+                      label="Maximum age in minutes - optional"
+                      constraintText={AGE_RULE}
+                      {...optional({ errorText: errors.age })}
+                    >
+                      <Input
+                        value={draft.age}
+                        inputMode="numeric"
+                        invalid={errors.age !== undefined}
+                        autoComplete={false}
+                        onChange={({ detail }) => change({ age: detail.value })}
+                      />
+                    </FormField>
+                  </SpaceBetween>
+                </OptionalSection>
+              </Grid>
+            </div>
             {failure !== undefined && (
               <div ref={refusal}>
                 <RunRefusal failure={failure} workGroup={scope.group?.Name} />
