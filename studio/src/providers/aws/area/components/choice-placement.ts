@@ -158,15 +158,17 @@ export function placeOfPage(): PagePlace {
 }
 
 /**
- * Whether the browser itself moved the page up from `from`: the document got shorter since, the page could not stay where
- * it stood, and it stands at the new end. Where that is not certain the developer scrolled it.
+ * Whether the browser itself moved the page up from `from`: the document got shorter since, and the page stands at its new
+ * end. A page that stood at its end before went up by as much as the end did, one further up lost the place it stood at.
+ * Any other move counts as the developer's.
  */
 export function broughtUpByEnd(from: PagePlace): boolean {
   const { at, end } = placeOfPage();
   if (end >= from.end || at >= from.at || at <= end - 1) return false;
-  // The page's position has parts of a pixel, so the true end is less than a pixel from the one told: a place less than
-  // a pixel past the one told may still have fitted. Of a page that stood at its end before, that end was the place.
-  return from.at >= end + 1 || from.at > from.end - 1;
+  // The page's position has parts of a pixel, so the true end is less than a pixel from the one told.
+  if (from.at <= from.end - 1) return from.at >= end + 1;
+  // The difference of two such positions is not exact.
+  return Math.abs(from.at - at - (from.end - end)) < 0.01;
 }
 
 /** Where a field stands in the window, and the page with it. */
@@ -182,17 +184,13 @@ export function placeOfField(trigger: Element): FieldPlace {
 /**
  * Whether the developer may have scrolled the page since the field stood at `from`. The page's own layout brings the page
  * up to a new end, or moves it by as much as the field moved in the document, which so keeps its place in the window. A
- * page that moved in any other way may have been scrolled as the layout moved the field: how far each went does not tell
- * what moved them, so it counts as scrolled.
+ * page that moved while the field left that place, by however little, may have been scrolled as the layout moved the
+ * field: how far each went does not tell what moved them, so it counts as scrolled.
  */
 export function scrolledFrom(from: FieldPlace, trigger: Element): boolean {
   const now = placeOfField(trigger);
-  const scrolled = now.page.at - from.page.at;
-  if (scrolled === 0 || broughtUpByEnd(from.page)) return false;
-  const moved = Math.abs(now.top - from.top);
-  const inDocument = Math.abs(now.top - from.top + scrolled);
-  // Less than a pixel is what the rounding of a layout leaves, but not when the field stayed in the document.
-  return moved >= 1 || inDocument <= moved;
+  if (now.page.at === from.page.at || broughtUpByEnd(from.page)) return false;
+  return now.top !== from.top;
 }
 
 /** Whether the whole of `target` can be seen: below the bars and above the window's end. */
