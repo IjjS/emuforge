@@ -9,6 +9,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { UNREADABLE_ANSWER } from '../../../../../../lib/aws/request';
 import type { FlashResult } from '../../../components/page-flash';
 import { itemPath, listPath, NAMED_QUERIES_PATH, newPath, QUERY_EXECUTIONS_PATH, WORK_GROUPS_PATH } from '../paths';
 import { useAthenaListing, useAthenaRead, useAthenaWrite, useWorkGroup, WORK_GROUP_LISTS } from '../queries';
@@ -33,6 +34,7 @@ const START = 'StartQueryExecution';
 
 const HISTORY_A = listPath(QUERY_EXECUTIONS_PATH, 'a');
 const HISTORY_B = listPath(QUERY_EXECUTIONS_PATH, 'b');
+const REPEATED = 'The emulator repeated a page token, so the list could not be read to its end.';
 const success = (content: string): FlashResult => [{ type: 'success', content }];
 
 const group = (Name: string, more = {}) => ({ Name, State: 'ENABLED', ...more });
@@ -196,6 +198,23 @@ describe('the scope of a page', () => {
     await view.name('local');
     await says(`listed ${name} first`);
     expect(view.address()).toBe(path);
+  });
+
+  it.each([
+    ['a group', HISTORY_A, 'a'],
+    ['no group', QUERY_EXECUTIONS_PATH, 'primary'],
+  ])('does not call the group absent when the list leads round, at an address with %s', async (_what, path, name) => {
+    athena.handlers[LIST] = () => Response.json({ WorkGroups: [group('other')], NextToken: 't1' });
+    renderAthena(athena, path, pages);
+    await says('failed none -');
+    await says(new RegExp(REPEATED));
+    expect(choiceField('Work group').error()).toBeUndefined();
+    expect(screen.queryByText(/not found/)).toBeNull();
+    expect(athena.asks(LIST)).toEqual([{ MaxResults: 50 }, { MaxResults: 50, NextToken: 't1' }]);
+    expect(athena.asks(HISTORY)).toEqual([]);
+    athena.handlers[LIST] = paged('WorkGroups', [[group('other')], [group(name)]]);
+    await press('Retry');
+    await says(`listed ${name} first`);
   });
 
   it('finds its group behind an empty page that is not the last', async () => {
@@ -413,6 +432,23 @@ describe('group, catalog and database choices', () => {
     expect(athena.asks(DATABASES)).toHaveLength(1);
   });
 
+  it('does not call a catalog or a database absent when its list leads round', async () => {
+    holding({ home: [['sales']] });
+    const { [CATALOGS]: listed } = athena.handlers;
+    athena.handlers[CATALOGS] = () => Response.json({ DataCatalogsSummary: catalogs('other'), NextToken: 't1' });
+    athena.handlers[DATABASES] = () => Response.json({ DatabaseList: names('other'), NextToken: 't1' });
+    renderAthena(athena, HISTORY_A, pagesFrom(START_PAIR));
+    await says('failed failed false false');
+    await says(new RegExp(REPEATED));
+    expect(choiceField('Data catalog').error()).toBeUndefined();
+    if (listed !== undefined) athena.handlers[CATALOGS] = listed;
+    await press('Retry');
+    await says('listed failed false false');
+    await says(new RegExp(REPEATED));
+    expect(choiceField('Database').shown()).toContain('sales');
+    expect(choiceField('Database').error()).toBeUndefined();
+  });
+
   it('says that a database is not found only once every page lacks it, until another is chosen', async () => {
     holding({ home: [['x'], ['y']], away: [['x']] });
     const answer = athena.hold(DATABASES);
@@ -488,15 +524,16 @@ it('reads the account, the region and the Identity Center instances through the 
 
 describe('a search through the pages of a list', () => {
   /** Each page by the token that leads to it, `''` for the first, with the token it gives. */
-  async function search(pages: Record<string, [items: string[], next?: string]>) {
+  function search(pages: Record<string, [items: string[], next?: string]>) {
     const asked: (string | undefined)[] = [];
-    const found = await findOnPages(
+    const found = findOnPages(
       async (token) => {
         asked.push(token);
         const [items, next] = pages[token ?? ''] ?? [[]];
         return tokenPage(items, next);
       },
       (item) => item === 'wanted',
+      'ListThings',
     );
     return { found, asked };
   }
@@ -508,13 +545,27 @@ describe('a search through the pages of a list', () => {
   ] satisfies [string, Record<string, [string[], string?]>, string | undefined][])(
     'follows the tokens through %s without items',
     async (_what, pages, found) => {
-      await expect(search(pages)).resolves.toEqual({ found, asked: [undefined, 'b', 'c', 'd'] });
+      const searched = search(pages);
+      await expect(searched.found).resolves.toBe(found);
+      expect(searched.asked).toEqual([undefined, 'b', 'c', 'd']);
     },
   );
 
-  it('ends when a token comes back that it has followed', async () => {
-    const pages: Record<string, [string[], string?]> = { '': [['x'], 'b'], b: [[], 'c'], c: [[], 'b'] };
-    await expect(search(pages)).resolves.toEqual({ found: undefined, asked: [undefined, 'b', 'c'] });
+  it.each([
+    ['an earlier page', 'b'],
+    ['the same page', 'c'],
+  ])('fails when a token leads back to %s, for the list was not read to its end', async (_what, back) => {
+    const { found, asked } = search({ '': [['x'], 'b'], b: [[], 'c'], c: [['y'], back] });
+    await expect(found).rejects.toMatchObject({
+      failure: { kind: 'other', operation: 'ListThings', code: UNREADABLE_ANSWER, message: REPEATED },
+    });
+    expect(asked).toEqual([undefined, 'b', 'c']);
+  });
+
+  it('takes a match from the page whose token leads back', async () => {
+    const { found, asked } = search({ '': [['x'], 'b'], b: [['wanted'], 'b'] });
+    await expect(found).resolves.toBe('wanted');
+    expect(asked).toEqual([undefined, 'b']);
   });
 });
 

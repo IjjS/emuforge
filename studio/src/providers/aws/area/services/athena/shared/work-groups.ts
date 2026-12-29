@@ -56,6 +56,7 @@ export function findScopeGroup(
   return findOnPages(
     (token) => listWorkGroups(endpoint, { token }, signal),
     (group) => isScopeGroup(group, requested),
+    LIST_WORK_GROUPS,
   );
 }
 
