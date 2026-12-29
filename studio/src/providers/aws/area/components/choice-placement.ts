@@ -145,15 +145,50 @@ export function ignoreRelease(field: HTMLElement) {
   window.addEventListener('mousedown', () => waiting.abort(), { capture: true, signal });
 }
 
-/**
- * Whether the browser itself moved the page up from `pageAt`: the document got shorter than that, so the page stands at
- * its new end. A page scrolled up by the developer stands above the end, or can still be scrolled down to `pageAt`.
- */
-export function broughtUpByEnd(pageAt: number): boolean {
+/** Where the page stands, and the furthest it could be scrolled to then. The browser tells the end in whole pixels. */
+export interface PagePlace {
+  at: number;
+  end: number;
+}
+
+export function placeOfPage(): PagePlace {
+  const at = window.scrollY;
   const { scrollHeight, clientHeight } = document.documentElement;
-  // The heights are whole pixels, the page's position is not: the true end is less than a pixel from this one.
-  const end = scrollHeight - clientHeight;
-  return end < Math.floor(pageAt) && window.scrollY < pageAt && window.scrollY > end - 1;
+  return { at, end: scrollHeight - clientHeight };
+}
+
+/**
+ * Whether the browser itself moved the page up from `from`: the document got shorter since, and the page stands at its
+ * new end. A page scrolled up by the developer stands above the end, or in a document no shorter than it was.
+ */
+export function broughtUpByEnd(from: PagePlace): boolean {
+  const { at, end } = placeOfPage();
+  // The page's position has parts of a pixel, so the true end is less than a pixel from the one told: only the end told
+  // before says that the document got shorter, not where the page stood.
+  return end < from.end && at < from.at && at > end - 1;
+}
+
+/** Where a field stands in the window, and the page with it. */
+export interface FieldPlace {
+  page: PagePlace;
+  top: number;
+}
+
+export function placeOfField(trigger: Element): FieldPlace {
+  return { page: placeOfPage(), top: trigger.getBoundingClientRect().top };
+}
+
+/**
+ * Whether the developer scrolled the page since the field stood at `from`. A scroll takes the field along in the window
+ * by as much as the page moves. The page's own layout moves the field in the document, and the page to make up for that,
+ * or brings the page up to a new end. Of both together the one that moved the field further counts.
+ */
+export function scrolledFrom(from: FieldPlace, trigger: Element): boolean {
+  const now = placeOfField(trigger);
+  const scrolled = now.page.at - from.page.at;
+  if (scrolled === 0 || broughtUpByEnd(from.page)) return false;
+  const moved = now.top - from.top;
+  return Math.abs(moved + scrolled) < Math.abs(moved);
 }
 
 /** Whether the whole of `target` can be seen: below the bars and above the window's end. */
