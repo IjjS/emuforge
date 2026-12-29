@@ -1,5 +1,6 @@
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { present } from '../../../../../../test/home-test-kit';
@@ -525,6 +526,88 @@ describe('creating a prepared statement', () => {
     await enter('SQL', SQL);
     await create();
     expect(athena.asks(CREATE)).toEqual([]);
+  });
+});
+
+describe('Retry of a failed read around a form', () => {
+  const refuse = () => refused('InternalServerException', 'Not now.', 500);
+  const enterIn = (label: string) => userEvent.type(control(label), '{Enter}');
+  const unmarked = () => document.querySelector('[aria-invalid="true"]') === null;
+  /** Presses Retry as a user does, focus included, and waits for the read it asks for. */
+  const retry = async (operation: string) => {
+    const before = athena.asks(operation).length;
+    await userEvent.click(button('Retry'));
+    await waitFor(() => expect(athena.asks(operation).length).toBeGreaterThan(before));
+  };
+  const openFailing = async () => {
+    const held = present(athena.handlers[GROUPS], GROUPS);
+    athena.handlers[GROUPS] = refuse;
+    open(NEW_A);
+    await says(/Not now\./);
+    return held;
+  };
+
+  it.each([
+    ['untouched', '', ''],
+    ['filled', NAME, SQL],
+  ])('reads the work groups again beside %s fields, and neither checks nor sends', async (_what, name, sql) => {
+    const held = await openFailing();
+    const untouched = () => {
+      expect(unmarked()).toBe(true);
+      expect(['Work group', 'Statement name', 'SQL'].map(errorOf)).toEqual([undefined, undefined, undefined]);
+      expect([control('Statement name'), control('SQL')]).not.toContain(document.activeElement);
+      expect([control('Statement name').value, control('SQL').value]).toEqual([name, sql]);
+      expect(athena.asks(CREATE)).toEqual([]);
+    };
+    if (name !== '') await enter('Statement name', name);
+    if (sql !== '') await enter('SQL', sql);
+    await retry(GROUPS);
+    await says(/Not now\./);
+    untouched();
+    athena.handlers[GROUPS] = held;
+    await retry(GROUPS);
+    await waitFor(() => expect(groupShown()).toMatch(/^a/));
+    expect(screen.queryByText(/Not now\./)).toBeNull();
+    untouched();
+    // The form's own button still checks and sends.
+    athena.handlers[CREATE] = accepted;
+    await press('Create prepared statement');
+    if (name === '') expect(document.activeElement).toBe(control('Statement name'));
+    expect(athena.asks(CREATE)).toHaveLength(name === '' ? 0 : 1);
+  });
+
+  it('leaves Enter in a field to the form, and presses no Retry', async () => {
+    const held = await openFailing();
+    const before = athena.asks(GROUPS).length;
+    await enterIn('Statement name');
+    expect(errorOf('Statement name')).toBe('Enter a statement name.');
+    expect(errorOf('SQL')).toBe('Enter the SQL.');
+    expect(athena.asks(GROUPS)).toHaveLength(before);
+    expect(athena.asks(CREATE)).toEqual([]);
+
+    athena.handlers[GROUPS] = held;
+    athena.handlers[CREATE] = accepted;
+    await retry(GROUPS);
+    await waitFor(() => expect(groupShown()).toMatch(/^a/));
+    await enter('SQL', SQL);
+    await enter('Statement name', NAME);
+    await enterIn('Statement name');
+    await says('Details');
+    expect(athena.asks(CREATE)).toEqual([{ StatementName: NAME, WorkGroup: 'a', QueryStatement: SQL }]);
+  });
+
+  it('opens the edit form with nothing marked, focused or sent', async () => {
+    const held = present(athena.handlers[GET], GET);
+    athena.handlers[GET] = refuse;
+    open(EDIT);
+    await says(/Not now\./);
+    athena.handlers[GET] = held;
+    await retry(GET);
+    await screen.findByRole('button', { name: 'Save changes' });
+    expect(unmarked()).toBe(true);
+    expect([control('SQL'), control('Description')]).not.toContain(document.activeElement);
+    expect(isOff('Save changes')).toBe(true);
+    expect(athena.asks(UPDATE)).toEqual([]);
   });
 });
 

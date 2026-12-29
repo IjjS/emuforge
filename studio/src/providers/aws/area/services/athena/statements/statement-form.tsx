@@ -46,6 +46,7 @@ export function StatementForm({
 }: StatementFormProps) {
   const navigate = useNavigate();
   const form = useRef<HTMLFormElement>(null);
+  const fields = useRef<HTMLDivElement>(null);
   const [checked, setChecked] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const { pending, failure } = write;
@@ -53,6 +54,9 @@ export function StatementForm({
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
+    // A button among the fields, as the Retry of a failed read, submits the form around it.
+    const { submitter } = event.nativeEvent as SubmitEvent;
+    if (submitter && fields.current?.contains(submitter)) return;
     if (pending || disabled || unavailable) return;
     if (input !== undefined) {
       onSend(input);
@@ -65,6 +69,8 @@ export function StatementForm({
   return (
     <>
       <form ref={form} noValidate onSubmit={handleSubmit}>
+        {/* Enter in a field presses the first submit button of the form, which must not be a Retry among the fields. */}
+        <button type="submit" hidden />
         <DialogRefusalScope>
           <Form
             actions={
@@ -90,7 +96,9 @@ export function StatementForm({
             }
           >
             <SpaceBetween size="l">
-              <Container>{children(checked)}</Container>
+              <Container>
+                <div ref={fields}>{children(checked)}</div>
+              </Container>
               {failure !== undefined && <WriteFailure failure={failure} action={action} />}
             </SpaceBetween>
           </Form>
