@@ -940,6 +940,21 @@ describe('a copy of an execution in the editor', () => {
     await run({ Catalog: 'mixed', Database: 'sales' });
   });
 
+  it('runs nothing in the one catalog that was found before the list led round', async () => {
+    holding({ mixed: [['sales']] });
+    athena.handlers[CATALOGS] = ({ NextToken: token }) =>
+      Response.json({ DataCatalogsSummary: token === undefined ? [{ CatalogName: 'mixed' }] : [], NextToken: 't1' });
+    await openSaved({ ...COPY, catalog: 'mixed', database: 'sales' });
+    await says(/The emulator repeated a page token/);
+    blockedWith(UNREAD_CATALOGS);
+    expect(athena.asks(CATALOGS).map((ask) => ask.NextToken)).toEqual([undefined, 't1']);
+    await press('Review query');
+    expect(dialog()).toBeNull();
+    expect(isBlocked()).toBe(true);
+    expect(athena.asks(DATABASES)).toEqual([]);
+    expect(athena.asks(START)).toEqual([]);
+  });
+
   it('finds the other of two catalogs behind an empty page, and runs only in the one that is chosen', async () => {
     const answers = athena.hold(CATALOGS);
     await openSaved({ ...COPY, catalog: 'mixed', database: 'sales' });
