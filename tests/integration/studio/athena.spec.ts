@@ -51,6 +51,7 @@ test('studio.athena-run-query', async ({ ctx, page }) => {
   const result = (await w.a.getQueryResults({ QueryExecutionId: id })).ResultSet!.Rows!;
   expect(result.at(-1)!.Data![0]!.VarCharValue).toBe(w.name);
   await expect(rows).toContainText(result.map((r) => r.Data![0]!.VarCharValue!));
+  expect((await w.history()).sort()).toEqual([external, id].sort());
 });
 test('studio.athena-manage-work-group', async ({ ctx, page }) => {
   const w = world(ctx, (await startStack(ctx, { ownEmulator: true })).emulatorPort);

@@ -2,13 +2,13 @@ import { expect } from '../../support/check';
 import { type Check, pages, listing, refusal } from './check';
 import type { Data } from './direct';
 
-export async function role(w: Check, RoleName = w.name) {
+export async function role(w: Check, RoleName = w.name, service = 'athena.amazonaws.com') {
   const { Role } = await w.iam.createRole({
     RoleName,
     Description: 'Test ' + RoleName,
     AssumeRolePolicyDocument: JSON.stringify({
       Version: '2012-10-17',
-      Statement: [{ Effect: 'Allow', Principal: { Service: 'athena.amazonaws.com' }, Action: 'sts:AssumeRole' }],
+      Statement: [{ Effect: 'Allow', Principal: { Service: service }, Action: 'sts:AssumeRole' }],
     }),
   });
   w.own(() => w.iam.deleteRole({ RoleName }));
@@ -95,15 +95,23 @@ export async function choices(w: Check, id: string) {
       await w.database();
       await w.database(name + 'two');
       for (const parent of [catalog, name]) {
+        async function underParent(read: () => Promise<any>) {
+          const start = w.bodies('ListDatabases').length;
+          const answer = await read();
+          const calls = w.bodies('ListDatabases').slice(start);
+          expect(calls.length).toBeGreaterThan(0);
+          for (const call of calls) expect(call.CatalogName).toBe(parent);
+          return answer;
+        }
         const all = await pages(
-          (t) => shared.listDatabases(e, parent, { token: t, limit: 1 }, s),
+          (t) => underParent(() => shared.listDatabases(e, parent, { token: t, limit: 1 }, s)),
           listing(a, 'listDatabases', 'DatabaseList', { CatalogName: parent }),
         );
         expect(all.map((x) => x.Name)).toContain(name);
         for (const value of [name, name + 'absent']) {
           const target = all.find((x) => x.Name === value);
           expect(all.find((x) => shared.isDatabase(x, value))).toEqual(target);
-          expect(await shared.findDatabase(e, parent, value, s)).toEqual(target);
+          expect(await underParent(() => shared.findDatabase(e, parent, value, s))).toEqual(target);
         }
       }
     }
@@ -162,7 +170,7 @@ export async function choices(w: Check, id: string) {
     return;
   }
   if (id === 'roles') {
-    const arn = await role(w);
+    const arn = await role(w, name, 'lambda.amazonaws.com');
     for (let i = 0; i < 50; i++) await role(w, name + i);
     const source = (await load('components/role-choices')).roleChoices(e, () => ({}));
     const all = await pages(
@@ -198,6 +206,10 @@ export async function choices(w: Check, id: string) {
     alias = 'alias/' + name;
   await w.kms.createAlias({ AliasName: alias, TargetKeyId: k.KeyId! });
   await w.kms.disableKey({ KeyId: (await key(w)).KeyId! });
+  // Discover the default page boundary on this isolated emulator without overriding the source's limit.
+  for (let batch = 0; batch < 128 && !(await w.kms.listKeys({})).NextMarker; batch++) {
+    await Promise.all(Array.from({ length: 8 }, () => key(w)));
+  }
   const source = (await load('components/kms-key-choices')).kmsKeyChoices(e, { references: 'key' });
   const { matchesKmsKeyReference } = await load('components/kms-key-reference');
   const aliases = (await w.kms.listAliases({})).Aliases!;
@@ -205,10 +217,12 @@ export async function choices(w: Check, id: string) {
   const all = await pages(
     async () => {
       previous = await (previous ? previous.readNext(s) : source.read(e, '', undefined, s));
-      return previous!;
+      if (!previous) throw new Error('Missing KMS key page');
+      return previous;
     },
     async (Marker) => {
       const list = await w.kms.listKeys({ Marker });
+      if (Marker === undefined) expect(list.NextMarker).toBeTruthy();
       const items = await Promise.all(
         list.Keys!.map(async ({ KeyId }) => {
           const m = (await w.kms.describeKey({ KeyId: KeyId! })).KeyMetadata!;

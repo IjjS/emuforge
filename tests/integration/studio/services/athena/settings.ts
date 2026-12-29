@@ -227,7 +227,13 @@ export async function create(w: Check, id: string) {
   expect(got.Name).toBe(name);
   expect({ ...got, Name: other, CreationTime: raw.CreationTime }).toEqual(raw);
   if (fields.Configuration) expect(got.Configuration).toMatchObject(fields.Configuration);
-  expect(await w.tags()).toEqual(await w.tags(other));
+  if (fields.Description !== undefined) expect(got.Description).toBe(fields.Description);
+  const storedTags = await w.tags();
+  expect(storedTags).toEqual(await w.tags(other));
+  if (fields.Tags) {
+    expect(storedTags).toHaveLength(fields.Tags.length);
+    expect(storedTags).toEqual(expect.arrayContaining(fields.Tags));
+  }
 }
 async function starting(w: Check, part: string): Promise<Data> {
   const c: Data = { PublishCloudWatchMetricsEnabled: false, AdditionalConfiguration: 'old' };

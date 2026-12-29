@@ -103,7 +103,7 @@ test('studio.athena-request-execution-missing', async ({ ctx }) => {
 
 test('studio.athena-request-runtime', async ({ ctx }) => {
   const { studio, emulatorPort } = await ownEmulatorStudio(ctx);
-  await run(check(ctx, studio, emulatorPort), 'runtime');
+  await executions(check(ctx, studio, emulatorPort), 'runtime');
 });
 
 test('studio.athena-request-rows', async ({ ctx }) => {
@@ -369,7 +369,7 @@ test('studio.athena-request-run-malformed', async ({ ctx }) => {
 
 test('studio.athena-request-runtime-removed', async ({ ctx }) => {
   const { studio, emulatorPort } = await ownEmulatorStudio(ctx);
-  await run(check(ctx, studio, emulatorPort), 'runtime-removed');
+  await executions(check(ctx, studio, emulatorPort), 'runtime-removed');
 });
 
 test('studio.athena-request-stop-removed', async ({ ctx }) => {

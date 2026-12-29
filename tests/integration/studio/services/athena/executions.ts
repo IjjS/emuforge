@@ -110,12 +110,26 @@ export async function executions(w: Check, id: string) {
   if (id === 'stop') {
     const before = await w.finish(query);
     await r.stopQueryExecution(e, query, s);
+    w.wire('StopQueryExecution', identity);
     expect((await a.getQueryExecution(identity)).QueryExecution?.Status).toEqual(before.Status);
     return;
   }
   const mode = id.startsWith('manifest') ? 'manifest' : 'rows',
     limit = 1;
-  const read = (token?: string) => r.getQueryResults(e, { id: query, mode, limit, token }, s);
+  const read = async (token?: string) => {
+    const count = w.bodies('GetQueryResults').length;
+    try {
+      return await r.getQueryResults(e, { id: query, mode, limit, token }, s);
+    } finally {
+      expect(w.bodies('GetQueryResults')).toHaveLength(count + 1);
+      w.wire('GetQueryResults', {
+        ...identity,
+        MaxResults: limit,
+        ...(token !== undefined && { NextToken: token }),
+        ...(mode === 'manifest' && { QueryResultType: 'DATA_MANIFEST' }),
+      });
+    }
+  };
   const direct = (NextToken?: string) =>
     a.getQueryResults({
       ...identity,
@@ -158,12 +172,8 @@ export async function run(w: Check, id: string) {
   const { a, name: WorkGroup, location, e, s } = w;
   const { startQueryExecution } = await w.api('run/start-query-execution');
   await w.bucket();
-  await w.group(
-    WorkGroup,
-    id === 'run-refused'
-      ? {}
-      : { Configuration: { ...w.output, EnforceWorkGroupConfiguration: id === 'run-enforced' } },
-  );
+  const groupFields = { Configuration: { ...w.output, EnforceWorkGroupConfiguration: id === 'run-enforced' } };
+  await w.group(WorkGroup, id === 'run-refused' ? {} : groupFields);
   if (id === 'run-disabled') await a.updateWorkGroup({ WorkGroup, State: 'DISABLED' });
   const submit = (input: Data) => startQueryExecution(e, input, s);
   if (['run-disabled', 'run-refused', 'run-malformed'].includes(id)) {
@@ -182,11 +192,16 @@ export async function run(w: Check, id: string) {
     expect(q).toMatchObject({ QueryExecutionId: query, WorkGroup, Query: input.QueryString });
     expect(await values(w, query)).toEqual(expected);
     // The service chooses defaults and folds catalog names. Compare two completed submissions.
-    const direct = await w.seed(input.QueryString, input),
+    // Give each reuse comparison a separate group with the same initially empty history.
+    const comparison = input.ResultReuseConfiguration
+      ? { ...input, WorkGroup: await w.group(WorkGroup + 'direct', groupFields) }
+      : input;
+    const direct = await w.seed(input.QueryString, comparison),
       other = await w.finish(direct);
     const settings = (x: Data) => ({
       context: x.QueryExecutionContext,
       reuse: x.ResultReuseConfiguration,
+      outcome: x.Statistics?.ResultReuseInformation,
       managed: x.ManagedQueryResultsConfiguration,
       result: {
         ...x.ResultConfiguration,
