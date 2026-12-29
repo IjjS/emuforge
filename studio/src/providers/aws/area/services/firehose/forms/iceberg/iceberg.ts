@@ -190,13 +190,16 @@ export function icebergConfiguration(draft: IcebergDraft): IcebergDestinationCon
   };
 }
 
-/** The members that differ, each whole: S3 too, which an Iceberg update replaces. `undefined` when none does. */
+/**
+ * The members that differ, each whole: S3 too, which an Iceberg update replaces. `undefined` when none does. A held
+ * append mode goes beside them, since the emulator refuses an update that leaves it out.
+ */
 export function icebergUpdate(
   draft: IcebergDraft,
   held: IcebergDestinationDescription,
 ): IcebergDestinationUpdate | undefined {
   const start = icebergMembers(icebergDraft(held), held);
-  return groupInput<IcebergDestinationUpdate>(
+  const update = groupInput<IcebergDestinationUpdate>(
     undefined,
     Object.fromEntries(
       Object.entries(icebergMembers(draft, held)).map(([key, value]) => [
@@ -205,4 +208,5 @@ export function icebergUpdate(
       ]),
     ),
   );
+  return update !== undefined && held.AppendOnly === true ? { ...update, AppendOnly: true } : update;
 }
