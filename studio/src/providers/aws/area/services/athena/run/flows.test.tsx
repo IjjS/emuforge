@@ -680,6 +680,7 @@ describe('a refused run', () => {
     expect(document.body.textContent).not.toContain('SELEC');
   });
 
+  const MISTYPED = 'SELEC 42';
   const unsure = 'The query may have been accepted. Check the query executions before you run it again.';
 
   it.each([
@@ -738,15 +739,57 @@ describe('a refused run', () => {
     expect(sql()).toBe(SQL);
   });
 
-  it('takes no answer without an ID for an accepted run', async () => {
-    athena.handlers[START] = () => Response.json({});
+  it.each([
+    ['names no execution', () => Response.json({}), 'The response did not identify the query execution.'],
+    [
+      'breaks off, with the SQL in it',
+      () =>
+        new Response(`{"QueryExecutionId": ${MISTYPED}`, { headers: { 'content-type': 'application/x-amz-json-1.1' } }),
+      '',
+    ],
+  ])('may have been accepted when the answer %s', async (_what, answer, reason) => {
+    athena.handlers[START] = answer;
     const view = await open();
+    await ready();
+    await writeSql(MISTYPED);
+    await press('Add parameter');
+    await type('Parameter 1', '7');
+    await confirm();
+    await waitFor(() => expect(dialog()).toBeNull());
+    const alert = present(createWrapper().findAlert()?.getElement(), 'the reason');
+    expect(alert.textContent).toContain(`Run query failed.The emulator's answer could not be read: ${reason}`);
+    expect(alert.textContent.endsWith(unsure)).toBe(true);
+    expect(alert.textContent).not.toContain('Start the');
+    expect(within(alert).getByRole('link', { name: 'query executions' }).getAttribute('href')).toBe(HISTORY_A);
+    expect(screen.queryByRole('link', { name: 'Connection status' })).toBeNull();
+
+    expect(alert.closest('[aria-live], [role="alert"], [role="status"]')).toBeNull();
+    const announced = [...document.querySelectorAll('[aria-live], [role="alert"], [role="status"]')];
+    expect(announced.map(({ textContent }) => textContent).join()).toContain('Run query failed.');
+    expect(announced.filter(({ textContent }) => /SELEC|accepted|could not be read/.test(textContent))).toEqual([]);
+    expect(flashText()).toBe('');
+
+    expect(view.address()).toBe(NEW_A);
+    expect(sql()).toBe(MISTYPED);
+    expect(input('Parameter 1').getInputValue()).toBe('7');
+    expect(athena.asks(START)).toHaveLength(1);
+    athena.handlers[START] = () => Response.json({ QueryExecutionId: 'run-1' });
+    await confirm();
+    expect(started()).toHaveLength(2);
+    expect(flashText()).toBe('Query execution run-1 submitted.');
+  });
+
+  it('is not said to be accepted when it was refused with a reason', async () => {
+    athena.handlers[START] = () => refused('InvalidRequestException', 'Not now.');
+    await open();
     await ready();
     await writeSql(SQL);
     await confirm();
-    await says(/did not identify the query execution/);
-    expect(view.address()).toBe(NEW_A);
-    expect(flashText()).toBe('');
+    await says(/Not now\./);
+    expect(createWrapper().findAlert()?.getElement().textContent).toBe(
+      'Run query failed.InvalidRequestException: Not now.',
+    );
+    expect(screen.queryByRole('link', { name: 'query executions' })).toBeNull();
   });
 });
 
