@@ -92,10 +92,10 @@ describe.each(SHOWN)('the description shown by $query', ({ useDescription, famil
       startInterrupted: () => {
         const show = result.current.observe();
         const reader = new AbortController();
-        return (description: string, meanwhile: (reader: AbortController) => void) =>
+        return (description: string, meanwhile: (reader: AbortController) => unknown) =>
           act(async () => {
             const showing = show(metadata(description), reader.signal);
-            meanwhile(reader);
+            await meanwhile(reader);
             await showing;
           });
       },
@@ -180,6 +180,30 @@ describe.each(SHOWN)('the description shown by $query', ({ useDescription, famil
     await waitFor(() => expect(reads).toHaveLength(3));
     await reads[2]?.answer('again');
     await waitFor(() => expect(shown()).toBe('again'));
+  });
+
+  it.each([
+    { cancelled: 'the first read', count: 1 },
+    { cancelled: 'a read again', count: 2 },
+  ])('keeps a live reader that answers while $cancelled is cancelled for one that is left', async ({ count }) => {
+    const { reads, client, shown, failure, held, start, startInterrupted, reread } = await setup();
+    if (count === 2) {
+      await reads[0]?.answer('first');
+      await waitFor(() => expect(shown()).toBe('first'));
+      await reread();
+    }
+    const showLeft = startInterrupted();
+    const showLive = start();
+    await showLeft('left', (reader) => {
+      reader.abort();
+      return showLive('live');
+    });
+    expect(held()).toEqual({ status: 'success', description: 'live' });
+    await waitFor(() => expect(shown()).toBe('live'));
+    // The cancelled read has its replacement: none is under way, and none was sent.
+    expect(client.isFetching({ queryKey: family })).toBe(0);
+    expect(reads).toHaveLength(count);
+    expect(failure()).toBeUndefined();
   });
 
   it('gives its answer to no other query once its own was removed while its read was cancelled', async () => {
