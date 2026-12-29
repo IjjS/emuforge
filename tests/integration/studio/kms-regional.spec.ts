@@ -17,7 +17,7 @@ import {
 } from './services/kms/regional';
 import { prepare } from './services/kms/packages';
 import { button, content, detail, flash, keyLink, list, openModal, tab, ui } from './services/kms/screen';
-import { choose, confirm, files, rows, shown } from './services/kms/regional-screen';
+import { choose, confirm, files, rows, section, shown } from './services/kms/regional-screen';
 
 test('studio.kms-create-specialized-key', async ({ ctx, page }) => {
   const { emulatorPort, prefix } = await fixture(ctx);
@@ -63,9 +63,7 @@ test('studio.kms-create-specialized-key', async ({ ctx, page }) => {
   await tab(page, 'Access').click();
   const saved = await policy(b, id);
   expect(JSON.parse(saved)).toEqual(JSON.parse(doc));
-  await expect(
-    page.locator(ui.findContainer().toSelector()).filter({ has: page.getByRole('heading', { name: 'Key policy' }) }),
-  ).toContainText(saved);
+  await expect(section(page, 'Key policy')).toContainText(saved);
 });
 
 test('studio.kms-change-primary-region', async ({ ctx, page }) => {

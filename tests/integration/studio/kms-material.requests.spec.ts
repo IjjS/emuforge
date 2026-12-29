@@ -176,8 +176,28 @@ test('studio.kms-request-material-delete-older', async ({ ctx }) => {
   const { metadata, materials } = await inventory(f.b, id);
   expect(metadata.KeyState).toBe('Enabled');
   expect(metadata.CurrentKeyMaterialId).toBe(before.metadata.CurrentKeyMaterialId);
-  expect(materials.map((x) => [x.KeyMaterialId, x.KeyMaterialState])).toEqual(
-    Array(2).fill([metadata.CurrentKeyMaterialId, 'CURRENT']),
+  expect(materials.map((x) => x.KeyMaterialId)).not.toContain(target);
+
+  const control = await versions(f.b, 2);
+  const prior = await inventory(f.b, control);
+  const older = prior.materials.find((x) => x.KeyMaterialState === 'NON_CURRENT')!.KeyMaterialId;
+  expect(older).toBeTruthy();
+  await f.b.deleteImportedKeyMaterial({ KeyId: control, KeyMaterialId: older });
+  const expected = await inventory(f.b, control);
+  expect(expected.metadata.CurrentKeyMaterialId).toBe(prior.metadata.CurrentKeyMaterialId);
+  // Preserve every row. Compare each version relative to its own key, including absent IDs.
+  function remaining(rows: typeof materials, current: string | undefined) {
+    expect(current).toBeTruthy();
+    return rows.map((row) => ({
+      version: row.KeyMaterialId === current ? 'current' : row.KeyMaterialId,
+      state: row.KeyMaterialState,
+      imported: row.ImportState,
+      expiration: row.ExpirationModel,
+      description: row.KeyMaterialDescription,
+    }));
+  }
+  expect(remaining(materials, metadata.CurrentKeyMaterialId)).toEqual(
+    remaining(expected.materials, expected.metadata.CurrentKeyMaterialId),
   );
 });
 

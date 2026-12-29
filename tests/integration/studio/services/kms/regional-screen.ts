@@ -17,15 +17,22 @@ export function rows(page: Page, name: string) {
   const scope = page.locator(table.toSelector()).filter({ has: page.getByRole('table', { name }) });
   return scope.locator(table.findRows().toSelector().slice(table.toSelector().length).trim());
 }
+export function section(page: Page, name: string) {
+  const title = ui
+    .findHeader()
+    .findHeadingText()
+    .toSelector()
+    .replace(/^body /, '');
+  const heading = page.locator(title).filter({ hasText: name });
+  return page.locator(ui.findContainer().toSelector()).filter({ has: heading });
+}
 export async function shown(page: Page, m: KeyMetadata, region: string) {
   await expect(page).toHaveURL((url) => url.pathname === detail(m.KeyId!) && url.searchParams.get('region') === region);
   const box = page.locator(ui.findContainer().toSelector()).filter({ has: button(page, 'Edit description') });
   for (const text of [m.KeyId, m.Arn, m.KeyState, m.KeySpec, m.KeyUsage, m.Origin, m.Description]) {
     if (text) await expect(box).toContainText(text);
   }
-  const config = page
-    .locator(ui.findContainer().toSelector())
-    .filter({ has: page.getByRole('heading', { name: 'Key configuration' }) });
+  const config = section(page, 'Key configuration');
   for (const value of [
     ...(m.SigningAlgorithms ?? []),
     ...(m.EncryptionAlgorithms ?? []),

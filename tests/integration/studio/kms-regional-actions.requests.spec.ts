@@ -1,6 +1,6 @@
 import { expect, test } from './support/request-check';
 
-import { request } from './services/kms/regional-requests';
+import { policyPresence, request } from './services/kms/regional-requests';
 import { create, describe, pair, root, documentOf, policy, tags, external, rotations } from './services/kms/regional';
 
 test('studio.kms-request-regional-alias-create', async ({ ctx }) => {
@@ -65,7 +65,8 @@ test('studio.kms-request-regional-policy-present', async ({ ctx }) => {
   const { b, a, e, scope, prefix, access } = await request(ctx);
   const id = await pair(b, a, prefix);
   const peer = await policy(a, id);
-  expect(await (await access()).hasDefaultPolicy(e, id, ...scope)).toEqual(
+  const api = await access();
+  expect(await policyPresence(() => api.hasDefaultPolicy(e, id, ...scope))).toEqual(
     (await b.listKeyPolicies({ KeyId: id })).PolicyNames!.includes('default'),
   );
   expect(await policy(a, id)).toEqual(peer);
@@ -75,7 +76,10 @@ test('studio.kms-request-regional-policy-read', async ({ ctx }) => {
   const { b, a, e, scope, prefix, access } = await request(ctx);
   const id = await pair(b, a, prefix);
   const peer = await policy(a, id);
-  expect(await (await access()).getDefaultPolicy(e, id, ...scope)).toEqual(await policy(b, id));
+  await b.putKeyPolicy({ KeyId: id, PolicyName: 'default', Policy: documentOf(await describe(b, id), prefix) });
+  const local = await policy(b, id);
+  expect(local).not.toBe(peer);
+  expect(await (await access()).getDefaultPolicy(e, id, ...scope)).toEqual(local);
   expect(await policy(a, id)).toEqual(peer);
 });
 
@@ -204,10 +208,19 @@ test('studio.kms-request-regional-schedule', async ({ ctx }) => {
   const { b, e, scope, life } = await request(ctx);
   const KeyId = await create(b, external);
 
+  // Bracket the submitted date with two independent schedules for the same waiting period.
+  async function referenceDate() {
+    const control = await create(b, external);
+    await b.scheduleKeyDeletion({ KeyId: control, PendingWindowInDays: 12 });
+    return (await describe(b, control)).DeletionDate!.getTime();
+  }
+  const earliest = await referenceDate();
   await (await life()).scheduleKeyDeletion(e, KeyId, 12, ...scope);
+  const latest = await referenceDate();
   const m = await describe(b, KeyId);
   expect(m.KeyState).toBe('PendingDeletion');
-  expect(m.DeletionDate).toBeTruthy();
+  expect(m.DeletionDate!.getTime()).toBeGreaterThanOrEqual(earliest);
+  expect(m.DeletionDate!.getTime()).toBeLessThanOrEqual(latest);
 });
 
 test('studio.kms-request-regional-cancel', async ({ ctx }) => {

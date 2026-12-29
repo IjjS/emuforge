@@ -4,7 +4,11 @@ import { regional, B } from './regional';
 
 // Only types refer to the checkout here. Runtime loads go through the guarded engine fixture.
 export async function request(ctx: Ctx) {
-  const { studio, emulatorPort } = await ownEmulatorStudio(ctx);
+  // Keep the fixture's engine-only fetch and session handling. Disable both recording
+  // sinks before loading Studio for an import, so no request is retained or logged.
+  const importing = ctx.id.startsWith('studio.kms-request-import-');
+  const { studio, emulatorPort } = await ownEmulatorStudio(importing ? { ...ctx, log: () => {} } : ctx);
+  if (importing) studio.requests.push = () => 0;
   const source = 'providers/aws/area/services/kms/';
   return {
     ...regional(ctx, emulatorPort),
@@ -49,4 +53,25 @@ export async function request(ctx: Ctx) {
 }
 export async function refused(call: Promise<unknown>, operation: string) {
   await expect(call).rejects.toMatchObject({ failure: { operation, kind: 'other' } });
+}
+
+// Both members have a default policy. Check the signing Region of the real
+// ListKeyPolicies call without retaining the authorization header or the request.
+export async function policyPresence(read: () => Promise<boolean>) {
+  const guarded = globalThis.fetch;
+  const inRegion: boolean[] = [];
+  globalThis.fetch = async (input, init) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    if (req.headers.get('x-amz-target')?.endsWith('.ListKeyPolicies')) {
+      inRegion.push(req.headers.get('authorization')?.includes('/' + B + '/kms/aws4_request') === true);
+    }
+    return guarded(req);
+  };
+  try {
+    const result = await read();
+    expect(inRegion, 'ListKeyPolicies was signed in the selected Region').toEqual([true]);
+    return result;
+  } finally {
+    globalThis.fetch = guarded;
+  }
 }

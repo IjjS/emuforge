@@ -31,7 +31,8 @@ async function send(
     });
   const m = await describe(f.b, id);
   expect(m.KeyState).toBe('Enabled');
-  if (r.keyId !== undefined) expect(r.keyId).toBe(m.Arn);
+  expect(m.Arn).toBeTruthy();
+  expect(r.keyId).toBe(m.Arn);
   return { m, returned: r.materialId };
 }
 async function ordinary(ctx: Ctx, kind: string) {
@@ -40,7 +41,9 @@ async function ordinary(ctx: Ctx, kind: string) {
     id = await create(f.b, kind === 'hmac' ? hmac : external);
   let original;
   if (kind === 'recovery' || kind === 'expiry-clear') {
-    original = await install(f.b, id, bytes, false, kind === 'expiry-clear' ? future() : undefined);
+    await install(f.b, id, bytes, false, kind === 'expiry-clear' ? future() : undefined);
+    original = (await describe(f.b, id)).CurrentKeyMaterialId;
+    expect(original).toBeTruthy();
     if (kind === 'recovery') await f.b.deleteImportedKeyMaterial({ KeyId: id });
     const before = await describe(f.b, id);
     if (kind === 'recovery') expect(before.KeyState).toBe('PendingImport');
@@ -52,11 +55,12 @@ async function ordinary(ctx: Ctx, kind: string) {
   expect(m.ExpirationModel).toEqual(validTo ? 'KEY_MATERIAL_EXPIRES' : 'KEY_MATERIAL_DOES_NOT_EXPIRE');
   if (kind === 'hmac') {
     expect(m.KeySpec).toBe('HMAC_256');
+    expect(returned).toEqual(m.CurrentKeyMaterialId);
     return;
   }
   expect(m.CurrentKeyMaterialId).toBeTruthy();
   expect(returned).toEqual(m.CurrentKeyMaterialId);
-  if (original) expect(returned).toBe(original);
+  if (kind === 'recovery' || kind === 'expiry-clear') expect(returned).toBe(original);
   expect(await rotations(f.b, id, true)).toContainEqual(
     expect.objectContaining({ KeyMaterialId: returned, KeyMaterialState: 'CURRENT' }),
   );
