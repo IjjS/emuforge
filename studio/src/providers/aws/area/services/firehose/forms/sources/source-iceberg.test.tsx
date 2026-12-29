@@ -762,7 +762,23 @@ describe('an Iceberg destination on edit', () => {
       .flatMap((each) => each.findItems())
       .filter((item) => item.findLabel()?.getElement().textContent === 'Append only');
     expect(pairs.map((item) => item.findValue()?.getElement().textContent)).toEqual([state]);
-    expect(pairs[0]?.getElement().querySelector('button, input, a, [role]')).toBeNull();
+    const controls = pairs.flatMap((pair) => {
+      const item = createWrapper(pair.getElement());
+      return [
+        ...item.findAllSelects(),
+        ...item.findAllToggles(),
+        ...item.findAllCheckboxes(),
+        ...item.findAllRadioGroups(),
+        ...item.findAllTiles(),
+        ...item.findAllSegmentedControls(),
+        ...item.findAllInputs(),
+        ...item.findAllButtons(),
+        ...item.findAllButtonDropdowns(),
+        ...item.findAllToggleButtons(),
+        ...item.findAllLinks(),
+      ];
+    });
+    expect(controls).toEqual([]);
     expect(
       createWrapper()
         .findAllFormFields()
