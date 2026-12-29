@@ -422,7 +422,11 @@ export function useChoiceField<T>(
         // The page's own layout can move it too, and is then still to be looked at.
         if (laidOut) followHeld();
         else leaveLayout();
+      } else if (held !== null && window.scrollY !== toldAt) {
+        // The browser can tell of the wheel or the finger only after it has scrolled the page for it.
+        leaveLayout();
       }
+      toldAt = window.scrollY;
       if (!acted || window.scrollY === openedAt) return;
       if (firstRead.current !== null) firstRead.current.scrolled = true;
       lookForTurn();
@@ -440,6 +444,8 @@ export function useChoiceField<T>(
     let layout: { disconnect: () => void } | null = null;
     /** Where the field stood as the developer scrolled the options, or as the page last took a part of its layout since. */
     let held: FieldPlace | null = null;
+    /** Where the page stood as a scroll or a part of its layout was last told. */
+    let toldAt = window.scrollY;
     /** The page has taken a part of its layout, at which the list is looked at in the next frame. */
     let laidOut = false;
     const leaveLayout = () => {
@@ -448,7 +454,7 @@ export function useChoiceField<T>(
       held = null;
     };
     // A scroll of the options that goes on to the page can come together with a part of the layout, before the list is
-    // looked at: what moved the field tells the two apart.
+    // looked at: unless the layout alone explains where the page and the field stand, the page is the developer's.
     const followHeld = () => {
       if (held === null) return;
       if (scrolledFrom(held, trigger)) leaveLayout();
@@ -532,6 +538,7 @@ export function useChoiceField<T>(
     const lookAtLayout = () => {
       laidOut = true;
       followHeld();
+      toldAt = window.scrollY;
       cancelAnimationFrame(layoutFrame);
       layoutFrame = requestAnimationFrame(() => {
         laidOut = false;
@@ -553,6 +560,7 @@ export function useChoiceField<T>(
         followFirstRead();
         if (firstRead.current !== null) firstRead.current.resized = true;
         layout ??= followLayout(field, lookAtLayout);
+        toldAt = window.scrollY;
       }
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
