@@ -10,12 +10,20 @@ import { useFollow } from '../../../components/use-follow';
 import { listPath, QUERY_EXECUTIONS_PATH } from '../paths';
 import { useAthenaPage } from '../shared/visit';
 
+interface LostAnswerProps {
+  /** What to do about the one that did not answer. */
+  start: string;
+  workGroup: string | undefined;
+  children: ReactNode;
+}
+
 /** No answer came, so nobody knows whether the query runs. */
-function LostAnswer({ workGroup, children }: { workGroup: string | undefined; children: ReactNode }) {
+function LostAnswer({ start, workGroup, children }: LostAnswerProps) {
   const follow = useFollow();
   return (
     <SpaceBetween size="xs">
       <div>{children}</div>
+      <div>{start}</div>
       <div>
         The query may have been accepted. Check the{' '}
         <Link href={listPath(QUERY_EXECUTIONS_PATH, workGroup)} onFollow={follow}>
@@ -38,10 +46,14 @@ function Reason({ failure, workGroup }: RunRefusalProps) {
     case 'access-denied':
       return `Access denied. ${failure.operation} was refused: ${failure.message}`;
     case 'emulator-did-not-answer':
-      return <LostAnswer workGroup={workGroup}>The emulator did not answer. {failure.message}</LostAnswer>;
+      return (
+        <LostAnswer start="Start the emulator." workGroup={workGroup}>
+          The emulator did not answer. {failure.message}
+        </LostAnswer>
+      );
     case 'engine-did-not-answer':
       return (
-        <LostAnswer workGroup={workGroup}>
+        <LostAnswer start="Start the EmuForge engine." workGroup={workGroup}>
           The EmuForge engine at <Code>{engineOrigin}</Code> did not answer.
         </LostAnswer>
       );

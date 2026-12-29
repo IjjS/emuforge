@@ -272,7 +272,7 @@ export function RunForm({ scope, origin, handed }: RunFormProps) {
       {announcement}
       <ReviewDialog
         input={reviewed}
-        group={group.value}
+        group={group}
         pending={write.pending}
         onConfirm={handleConfirm}
         onDismiss={() => setReviewed(undefined)}
