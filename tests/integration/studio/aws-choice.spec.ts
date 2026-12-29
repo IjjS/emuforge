@@ -2,7 +2,7 @@ import createWrapper from '@cloudscape-design/components/test-utils/selectors';
 import type { Page, Route } from '@playwright/test';
 import { test, expect } from './support';
 import { listing, resources, type Resources, type Resource } from './support/choice-resources';
-import { clickAt, exposed, loadingRoles, low } from './support/choice-view';
+import { bars, clickAt, exposed, loadingRoles, low } from './support/choice-view';
 import { hasFocus, lineAnswered, settled } from './support/focus';
 import { formField, triggerOf, OPTION_BOUND_MS } from './support/form-choices';
 import { heading } from './support/frame';
@@ -272,6 +272,7 @@ test('studio.aws-choice-respects-page-position-on-continuation', async ({ ctx, p
         const position = () => page.evaluate(() => scrollY);
         const before = await position();
         if (scroll) {
+          const originalTop = await view.focus.evaluate((el) => el.getBoundingClientRect().top);
           const gutter = await view.open.evaluate((el) => el.getBoundingClientRect().left / 2);
           expect(gutter).toBeGreaterThan(0);
           await page.mouse.move(gutter, phone.height / 2);
@@ -279,7 +280,18 @@ test('studio.aws-choice-respects-page-position-on-continuation', async ({ ctx, p
           await expect.poll(position).toBeGreaterThan(before);
           await settled(page);
           expect(await position()).toBeGreaterThan(before);
-          expect(await view.focus.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(0);
+          // The page ends when the trigger reaches the bars, with the filter
+          // immediately below. Require the entire filter to leave its old position.
+          const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+          expect(await position()).toBe(end);
+          const movedBottom = await view.focus.evaluate((el) => el.getBoundingClientRect().bottom);
+          expect(movedBottom).toBeLessThan(originalTop);
+          expect(await view.trigger.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
+            (await bars(page)) + 1,
+          );
+          ctx.log(
+            `Wheel before release: scroll ${before} to ${end}, filter top before ${originalTop}, bottom after ${movedBottom}`,
+          );
           expect(await hasFocus(view.focus)).toBe(true);
         }
 

@@ -7,7 +7,7 @@ import { frame, NAVIGATION_TOGGLE } from './frame';
 const layout = createWrapper().findAppLayout();
 const barContents = [NAVIGATION_TOGGLE, layout.findBreadcrumbs().toSelector(), layout.findToolbar().toSelector()];
 
-async function bars(page: Page) {
+export async function bars(page: Page) {
   const banner = await frame(page).banner.boundingBox();
   if (!banner) throw new Error('Missing Studio bar');
   const bottoms = await page.locator(barContents.join(', ')).evaluateAll((nodes) => {
