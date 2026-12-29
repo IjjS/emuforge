@@ -1,4 +1,3 @@
-import Box from '@cloudscape-design/components/box';
 import Header from '@cloudscape-design/components/header';
 import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
@@ -33,14 +32,9 @@ function Section({ title, description, children }: { title: string; description?
 /** What the stream holds. The emulator refuses to switch it off and ignores a request to switch it on. */
 function HeldAppendOnly({ held }: { held: boolean | undefined }) {
   return (
-    <div>
-      <KeyValuePairs
-        items={[{ label: 'Append only', value: held === undefined ? 'Not specified' : held ? 'On' : 'Off' }]}
-      />
-      <Box color="text-body-secondary" fontSize="body-s">
-        It is chosen when the stream is created and cannot be changed.
-      </Box>
-    </div>
+    <KeyValuePairs
+      items={[{ label: 'Append only', value: held === undefined ? 'Not specified' : held ? 'On' : 'Off' }]}
+    />
   );
 }
 

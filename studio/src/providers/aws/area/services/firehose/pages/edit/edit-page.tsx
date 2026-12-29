@@ -326,7 +326,7 @@ export function EditDestinationPage({ connection, params }: ScreenPageProps) {
   const destinationId = destinationIdFrom(params);
   return (
     <SpaceBetween size="l">
-      <Header variant="h1" description="Only changed settings are sent.">
+      <Header variant="h1" description="Settings you leave unchanged stay as they are.">
         {EDIT_DESTINATION_TITLE}
       </Header>
       <TargetVisit connection={connection} subject={JSON.stringify([name, destinationId])}>
