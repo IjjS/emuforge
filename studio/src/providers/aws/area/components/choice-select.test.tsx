@@ -2365,6 +2365,79 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
         },
       );
 
+      /** The page takes a part of its layout, and the frame in which the list is looked at has not come yet. */
+      const tellLayout = () =>
+        act(() => {
+          for (const [tell, elements] of [...followers]) if (elements.has(document.body)) tell();
+        });
+      const up = ([top, bottom]: Edges, by: number): Edges => [top - by, bottom - by];
+      /** The field and its list on the window once the page is scrolled `by` further down. */
+      const scrolledBy = (by: number) => ({
+        trigger: up(FITS.trigger, by),
+        filter: up(FITS.filter, by),
+        list: up(FITS.list, by),
+      });
+      const PENDING = SCROLL_OPTIONS.flatMap(([by, move]) =>
+        FILTERINGS.flatMap((filtering) =>
+          (['before', 'after'] as const).map((when) => [by, filtering, when, move] as const),
+        ),
+      );
+
+      it.each(PENDING)(
+        'the page scrolled on from the options by %s, filter "%s", a layout told %s the gesture and not looked at yet → list, focus and page stay as they are',
+        async (_, filtering, when, move) => {
+          await resizeOnChoice(filtering);
+          if (when === 'before') tellLayout();
+          move();
+          if (when === 'after') tellLayout();
+          places = scrolledBy(300);
+          pageAt(300);
+          await frames();
+          await layOut(scrolledBy(300));
+          expect(isOpen()).toBe(true);
+          expect(holder(filtering)).toHaveFocus();
+          expect(window.scrollY).toBe(300);
+          expect(movesOfPage()).toEqual([]);
+          expect(chosen).toEqual([thing('a')]);
+        },
+      );
+
+      it.each(SCROLL_OPTIONS)(
+        'the page scrolled on from the options by %s after a layout that moved the field → list, focus and page stay as they are',
+        async (_, move) => {
+          await resizeOnChoice('sent');
+          move();
+          places = { trigger: [90, 130], filter: [134, 164], list: [134, 384] };
+          tellLayout();
+          places = { trigger: [-210, -170], filter: [-166, -136], list: [-166, 84] };
+          pageAt(300);
+          await frames();
+          expect(isOpen()).toBe(true);
+          expect(holder('sent')).toHaveFocus();
+          expect(movesOfPage()).toEqual([]);
+        },
+      );
+
+      it.each(SCROLL_OPTIONS)(
+        'the options scrolled by %s, the page brought up by a shorter document with the list → it closes to its field',
+        async (_, move) => {
+          let end = 1400;
+          vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockImplementation(() => end);
+          await resizeOnChoice('sent');
+          vi.spyOn(window, 'scrollY', 'get').mockReturnValue(1399.6);
+          move();
+          end = 1160;
+          vi.spyOn(window, 'scrollY', 'get').mockReturnValue(1159.6);
+          places = BELOW;
+          tellLayout();
+          fireEvent.scroll(window);
+          await frames();
+          expect(isOpen()).toBe(false);
+          expect(select().findTrigger().getElement()).toHaveFocus();
+          expect(chosen).toEqual([thing('a')]);
+        },
+      );
+
       it.each(SCROLL_OPTIONS)(
         'the options scrolled to their end by %s, and the page with them → list, focus and page stay as they are',
         async (_, move) => {
@@ -2595,6 +2668,63 @@ describe('the open list in the part of the page that is seen (issue 891)', () =>
         expectOutcome(outcome);
         expect(holder(filtering)).toHaveFocus();
       });
+
+      it.each(CASES)(
+        '%s, filter "%s", the document then shorter, the page between two pixels → in sight again',
+        async (outcome, filtering) => {
+          at = END - 0.4;
+          stateEnd(END);
+          const { end } = await askForMore(filtering);
+          expect(at).toBe(END - 0.4);
+          stateEnd(END - 1);
+          at = END - 1.4;
+          places = COVERED;
+          fireEvent.scroll(window);
+          expect(movesOfPage()).toEqual([-40]);
+          expect(holder(filtering)).toHaveFocus();
+          await end(outcome);
+          expectOutcome(outcome);
+          expect(movesOfPage()[0]).toBe(-40);
+          expect(holder(filtering)).toHaveFocus();
+        },
+      );
+
+      it.each(CASES)(
+        '%s, filter "%s", the same told only with the outcome → in sight again',
+        async (outcome, filtering) => {
+          at = END - 0.4;
+          stateEnd(END);
+          const { end } = await askForMore(filtering);
+          stateEnd(END - 1);
+          at = END - 1.4;
+          places = COVERED;
+          expect(movesOfPage()).toEqual([]);
+          await end(outcome);
+          expectOutcome(outcome);
+          expect(movesOfPage()[0]).toBe(-40);
+          expect(holder(filtering)).toHaveFocus();
+        },
+      );
+
+      it.each(CASES)(
+        '%s, filter "%s", the document shorter without moving the page, then scrolled up by one pixel → it stays where it is',
+        async (outcome, filtering) => {
+          at = END - 0.6;
+          vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockImplementation(() =>
+            document.body.textContent.includes('Loading things') ? END - 1 : END,
+          );
+          const { end, scrollIntoView } = await askForMore(filtering);
+          places = COVERED;
+          at = END - 1.6;
+          fireEvent.scroll(window);
+          await end(outcome);
+          expectOutcome(outcome);
+          expect(at).toBe(END - 1.6);
+          expect(movesOfPage()).toEqual([]);
+          expect(scrollIntoView).not.toHaveBeenCalled();
+          expect(holder(filtering)).toHaveFocus();
+        },
+      );
     });
 
     it.each(['answered', 'failed'] as const)(

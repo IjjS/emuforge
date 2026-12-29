@@ -27,10 +27,15 @@ import {
   listAtRest,
   listInSight,
   makeRoomBelow,
+  placeOfField,
+  placeOfPage,
   releasePageEnd,
+  scrolledFrom,
   standsAbove,
   turnedUpUnderBars,
   wordsSpill,
+  type FieldPlace,
+  type PagePlace,
 } from './choice-placement';
 import type { AreaConnection } from './emulator-line';
 import { readFailureState } from './failure-states';
@@ -152,7 +157,7 @@ function focusTargetOf(field: HTMLElement | null): HTMLElement | null {
 /** What "Load more" or "Retry" gave the focus to, where the page then stood, and whether the developer scrolled it since. */
 interface AwaitedChoices {
   target: HTMLElement;
-  pageAt: number;
+  page: PagePlace;
   scrolled: boolean;
 }
 
@@ -252,8 +257,14 @@ function scrollToNearest(element: Partial<Pick<HTMLElement, 'scrollIntoView'>> |
  * by the browser as the document grows with the choices.
  */
 function followPage(field: HTMLElement, awaited: AwaitedChoices) {
-  if (awaited.scrolled || window.scrollY === awaited.pageAt) return;
-  if (!broughtUpByEnd(awaited.pageAt)) {
+  if (awaited.scrolled) return;
+  const { at, end } = placeOfPage();
+  if (at === awaited.page.at) {
+    // A document that got shorter and left the page where it was brings it up only by getting shorter still.
+    awaited.page.end = Math.min(awaited.page.end, end);
+    return;
+  }
+  if (!broughtUpByEnd(awaited.page)) {
     awaited.scrolled = true;
     return;
   }
@@ -261,7 +272,7 @@ function followPage(field: HTMLElement, awaited: AwaitedChoices) {
     scrollToNearest(awaited.target);
     clearOfBars(field, awaited.target);
   }
-  awaited.pageAt = window.scrollY;
+  awaited.page = placeOfPage();
 }
 
 /** An option as Cloudscape takes it, without the heading the source named for it. */
@@ -407,9 +418,9 @@ export function useChoiceField<T>(
     // pressed is told only later, with the page where that move left it.
     const noteScroll = () => {
       if (awaitingChoices.current !== null) followPage(field, awaitingChoices.current);
-      if (heldAt !== null && window.scrollY !== heldAt) {
+      if (held !== null && window.scrollY !== held.page.at) {
         // The page's own layout can move it too, and is then still to be looked at.
-        if (laidOut) heldAt = window.scrollY;
+        if (laidOut) followHeld();
         else leaveLayout();
       }
       if (!acted || window.scrollY === openedAt) return;
@@ -427,14 +438,21 @@ export function useChoiceField<T>(
     let settling = false;
     /** Held from a resize with the list open until the list closes or the developer scrolls more than its options. */
     let layout: { disconnect: () => void } | null = null;
-    /** Where the page stood as the developer scrolled the options: only a scroll that goes on to the page moves it. */
-    let heldAt: number | null = null;
+    /** Where the field stood as the developer scrolled the options, or as the page last took a part of its layout since. */
+    let held: FieldPlace | null = null;
     /** The page has taken a part of its layout, at which the list is looked at in the next frame. */
     let laidOut = false;
     const leaveLayout = () => {
       layout?.disconnect();
       layout = null;
-      heldAt = null;
+      held = null;
+    };
+    // A scroll of the options that goes on to the page can come together with a part of the layout, before the list is
+    // looked at: what moved the field tells the two apart.
+    const followHeld = () => {
+      if (held === null) return;
+      if (scrolledFrom(held, trigger)) leaveLayout();
+      else held = placeOfField(trigger);
     };
     for (const name of ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const) {
       const noteAct = (event: Event) => {
@@ -443,8 +461,8 @@ export function useChoiceField<T>(
         // still carry the list out of sight.
         const key = event instanceof KeyboardEvent ? event.key : null;
         if (key === null ? !inOptions(field, event) : key.startsWith('Page')) leaveLayout();
-        else if (key !== null) heldAt = null;
-        else if (layout !== null) heldAt ??= window.scrollY;
+        else if (key !== null) held = null;
+        else if (layout !== null) held ??= placeOfField(trigger);
         if (isOpen()) followFirstRead();
         acted = true;
       };
@@ -513,6 +531,7 @@ export function useChoiceField<T>(
     let layoutFrame = 0;
     const lookAtLayout = () => {
       laidOut = true;
+      followHeld();
       cancelAnimationFrame(layoutFrame);
       layoutFrame = requestAnimationFrame(() => {
         laidOut = false;
@@ -529,7 +548,7 @@ export function useChoiceField<T>(
     };
     const handleResize = () => {
       acted = false;
-      heldAt = null;
+      held = null;
       if (isOpen()) {
         followFirstRead();
         if (firstRead.current !== null) firstRead.current.resized = true;
@@ -572,7 +591,7 @@ export function useChoiceField<T>(
     if (field !== null && target !== null) {
       scrollToNearest(target);
       clearOfBars(field, target);
-      awaitingChoices.current = { target, pageAt: window.scrollY, scrolled: false };
+      awaitingChoices.current = { target, page: placeOfPage(), scrolled: false };
     }
     read();
   };
@@ -600,7 +619,7 @@ export function useChoiceField<T>(
     if (target !== target.ownerDocument.activeElement || scrolled) return;
     if (!failed) scrollToNearest(target);
     clearOfBars(field, target);
-    awaited.pageAt = window.scrollY;
+    awaited.page = placeOfPage();
   }, [choices.loading, failed, items.length]);
   // After the page was moved for what has the focus, above.
   useEffect(() => {
@@ -700,7 +719,7 @@ export function useChoiceField<T>(
           // "Retry" asks again for the page that failed, the first or a further one. A long reason has the page scrolled
           // down to its "Retry", which can take what gets the focus, and the choices with it, under the bars.
           const target = awaitingChoices.current?.target ?? focusTargetOf(fieldRef.current);
-          awaitingChoices.current = target === null ? null : { target, pageAt: window.scrollY, scrolled: false };
+          awaitingChoices.current = target === null ? null : { target, page: placeOfPage(), scrolled: false };
           choices.retry();
         }
         if (filtering === 'sent' && (!readsOnOpen || opened)) {
