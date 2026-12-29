@@ -42,13 +42,19 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/x-amz-json-1.1' } });
 const refusal = (code: string, message: string, status = 400) => json({ __type: code, message }, status);
 const missing = () => refusal('NotFoundException', 'No such key.');
-const regionsAnswer = () =>
+const regionsAnswer = (regions: readonly (readonly [string, string])[] = REGIONS) =>
   new Response(
-    `<DescribeRegionsResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><requestId>r</requestId><regionInfo>${REGIONS.map(
-      ([name, status]) => `<item><regionName>${name}</regionName><optInStatus>${status}</optInStatus></item>`,
-    ).join('')}</regionInfo></DescribeRegionsResponse>`,
+    `<DescribeRegionsResponse xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><requestId>r</requestId><regionInfo>${regions
+      .map(([name, status]) => `<item><regionName>${name}</regionName><optInStatus>${status}</optInStatus></item>`)
+      .join('')}</regionInfo></DescribeRegionsResponse>`,
     { headers: { 'content-type': 'text/xml' } },
   );
+
+const refusedRegions = () =>
+  new Response('<Response><Errors><Error><Code>InternalError</Code></Error></Errors></Response>', {
+    status: 400,
+    headers: { 'content-type': 'text/xml' },
+  });
 
 const arnIn = (region: string) => `arn:aws:kms:${region}:000000000000:key/${KEY}`;
 const named = (region: string) => ({ Arn: arnIn(region), Region: region });
@@ -690,42 +696,101 @@ describe('creating a replica', () => {
     await waitFor(() => expect(calls('ReplicateKey')).toHaveLength(1));
   });
 
-  it('names what the failed operation reads, the key first when both reads failed', async () => {
-    const failing = { DescribeKey: false, DescribeRegions: false };
-    const slow = { DescribeKey: false, DescribeRegions: false };
-    open(world(), async ({ operation }) => {
-      if (operation !== 'DescribeKey' && operation !== 'DescribeRegions') return undefined;
-      if (slow[operation]) await new Promise((done) => setTimeout(done, 30));
-      if (!failing[operation]) return undefined;
-      return operation === 'DescribeKey'
-        ? refusal('KMSInternalException', 'Later.')
-        : new Response('<Response><Errors><Error><Code>InternalError</Code></Error></Errors></Response>', {
-            status: 400,
-            headers: { 'content-type': 'text/xml' },
-          });
-    });
+  it.each([
+    { first: 'DescribeRegions', last: 'DescribeKey' },
+    { first: 'DescribeKey', last: 'DescribeRegions' },
+  ] as const)('names the key when both reads fail, $first before $last', async ({ first, last }) => {
+    const refusals = { DescribeKey: () => refusal('KMSInternalException', 'Later.'), DescribeRegions: refusedRegions };
+    const replies: Partial<Record<string, () => unknown>> = {};
+    open(world(), ({ operation }) => replies[operation]?.());
     await openPanel();
     await openDialog(CREATE);
     await choose(CAPE);
-    failing.DescribeRegions = true;
+    replies.DescribeRegions = refusedRegions;
     act(() => choices().openDropdown());
     await waitFor(() => expect(liveRegion()).toHaveTextContent('The Regions (DescribeRegions) could not be read'));
     closeChoices();
 
-    for (const later of ['DescribeKey', 'DescribeRegions'] as const) {
-      failing.DescribeKey = true;
-      Object.assign(slow, { DescribeKey: false, DescribeRegions: false, [later]: true });
-      pressRetry();
-      await waitFor(() => expect(liveRegion()).toHaveTextContent('Reading the Regions again…'));
-      await waitFor(() => expect(retries()).toHaveLength(1));
-      expect(liveRegion()).toHaveTextContent('The key (DescribeKey) could not be read');
-    }
-    failing.DescribeRegions = false;
+    const held = { DescribeKey: deferred(), DescribeRegions: deferred() };
+    replies.DescribeKey = () => held.DescribeKey.promise;
+    replies.DescribeRegions = () => held.DescribeRegions.promise;
     pressRetry();
-    await waitFor(() => expect(retries()).toHaveLength(0));
+    await waitFor(() => expect(liveRegion()).toHaveTextContent('Reading the Regions again…'));
+    expect(retries()).toHaveLength(0);
+    await held[first].resolve(refusals[first]());
+    // The Regions alone say nothing yet of the key, which is told of first.
+    if (first === 'DescribeRegions') expect(liveRegion()).toHaveTextContent('Reading the Regions again…');
+    await held[last].resolve(refusals[last]());
     await waitFor(() => expect(retries()).toHaveLength(1));
     expect(liveRegion()).toHaveTextContent('The key (DescribeKey) could not be read');
   });
+
+  it('names the key when its read alone fails after the one of the Regions did', async () => {
+    const replies: Partial<Record<string, () => unknown>> = {};
+    open(world(), ({ operation }) => replies[operation]?.());
+    await openPanel();
+    await openDialog(CREATE);
+    await choose(CAPE);
+    replies.DescribeRegions = refusedRegions;
+    act(() => choices().openDropdown());
+    await waitFor(() => expect(liveRegion()).toHaveTextContent('The Regions (DescribeRegions) could not be read'));
+    closeChoices();
+
+    const key = deferred();
+    replies.DescribeKey = () => key.promise;
+    delete replies.DescribeRegions;
+    pressRetry();
+    await waitFor(() => expect(liveRegion()).toHaveTextContent('Reading the Regions again…'));
+    await key.resolve(refusal('KMSInternalException', 'Later.'));
+    await waitFor(() => expect(retries()).toHaveLength(1));
+    expect(liveRegion()).toHaveTextContent('The key (DescribeKey) could not be read');
+  });
+
+  it.each([{ read: 'the list opened again' }, { read: 'a Retry after a failure' }])(
+    'holds a destination that $read no longer lists back from the submit until another Region is chosen',
+    async ({ read }) => {
+      let regions: (() => unknown) | undefined;
+      const { calls } = open(world(), ({ operation }) => (operation === 'DescribeRegions' ? regions?.() : undefined));
+      await openPanel();
+      await openDialog(CREATE);
+      await choose(CAPE);
+      enter('Description - optional', 'Cape copy');
+      await waitFor(() => expect(isUsable(submitButton(CREATE))).toBe(true));
+
+      const without = () => regionsAnswer(REGIONS.filter(([name]) => name !== CAPE));
+      if (read === 'the list opened again') {
+        regions = without;
+        expect((await readOptions()).map(([name]) => name)).toEqual([HOME]);
+        closeChoices();
+      } else {
+        regions = refusedRegions;
+        act(() => choices().openDropdown());
+        await waitFor(() => expect(retries()).toHaveLength(1));
+        closeChoices();
+        regions = without;
+        pressRetry();
+        await waitFor(() => expect(retries()).toHaveLength(0));
+      }
+      await waitFor(() => expect(dialogText()).toContain(`${CAPE} is no longer listed. Choose another Region.`));
+      await waitFor(() => expect(liveRegion()).toHaveTextContent(''));
+      expect(isUsable(submitButton(CREATE))).toBe(false);
+      fireEvent.click(submitButton(CREATE));
+      expect(calls('ReplicateKey')).toHaveLength(0);
+      // The choice and the draft are kept, so that only the Region is left to change.
+      expect(choices().findTrigger().getElement()).toHaveTextContent(CAPE);
+      expect(dialogField('Description - optional')).toHaveValue('Cape copy');
+
+      await choose(HOME);
+      await waitFor(() => expect(dialogText()).not.toContain('is no longer listed'));
+      await submit(CREATE);
+      await waitFor(() => expect(calls('ReplicateKey')).toHaveLength(1));
+      expect(calls('ReplicateKey')[0]?.input).toEqual({
+        KeyId: KEY,
+        ReplicaRegion: HOME,
+        Description: 'Cape copy',
+      });
+    },
+  );
 
   it('holds an occupied destination back from the submit until another Region is chosen', async () => {
     const held = world();
@@ -1600,6 +1665,18 @@ describe('the focus of a Retry while the connection is lost', () => {
     await reconnect();
     await waitFor(() => expect(form(STAGE)).toHaveFocus());
     expectFocusOnForm(STAGE);
+  });
+
+  it('resumes at the start of the dialog, with the ring clear of the fields by a spacing token', async () => {
+    const { next } = await stage();
+    const scroller = form(STAGE).closest('[role="dialog"]') as HTMLElement;
+    scroller.scrollTop = 300;
+    delete next.answer;
+    pressRetry();
+    await waitFor(() => expect(form(STAGE)).toHaveFocus());
+    expectFocusOnForm(STAGE);
+    expect(scroller.scrollTop).toBe(0);
+    expect(form(STAGE).style.outlineOffset).toMatch(/^var\(--space-/);
   });
 
   it('leaves the focus where it was moved while the connection was lost', async () => {

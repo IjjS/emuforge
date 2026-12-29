@@ -71,9 +71,9 @@ describe.each(SHOWN)('the description shown by $query', ({ useDescription, famil
       ),
     });
     await waitFor(() => expect(reads).toHaveLength(1));
-    const signal = new AbortController().signal;
     return {
       reads,
+      client,
       shown: () => result.current.description,
       failure: () => result.current.failure,
       /** What the query holds now, before a render could show it. */
@@ -85,7 +85,19 @@ describe.each(SHOWN)('the description shown by $query', ({ useDescription, famil
       /** Starts another reader's read. What it returns shows its answer. */
       start: () => {
         const show = result.current.observe();
+        const { signal } = new AbortController();
         return (description: string) => act(() => show(metadata(description), signal));
+      },
+      /** The same for a reader whose answer is still waiting for the query's own read to be cancelled as `meanwhile` runs. */
+      startInterrupted: () => {
+        const show = result.current.observe();
+        const reader = new AbortController();
+        return (description: string, meanwhile: (reader: AbortController) => void) =>
+          act(async () => {
+            const showing = show(metadata(description), reader.signal);
+            meanwhile(reader);
+            await showing;
+          });
       },
       /** Starts a read of the query's own. */
       reread: async () => {
@@ -138,6 +150,58 @@ describe.each(SHOWN)('the description shown by $query', ({ useDescription, famil
     await waitFor(() => expect(shown()).toBe('later'));
     await showEarlier('earlier');
     expect(held()).toEqual({ status: 'success', description: 'later' });
+  });
+
+  it('shows nothing of a reader that is left while the first read is cancelled for it, and reads again', async () => {
+    const { reads, shown, held, start, startInterrupted } = await setup();
+    const showEarlier = start();
+    const showLeft = startInterrupted();
+    await showLeft('left', (reader) => reader.abort());
+    expect(held()).toEqual({ status: 'pending', description: undefined });
+    expect(shown()).toBeUndefined();
+    await waitFor(() => expect(reads).toHaveLength(2));
+
+    // The reader that was left has no place in the order: one that started before it is still shown.
+    await showEarlier('earlier');
+    expect(held()).toEqual({ status: 'success', description: 'earlier' });
+    await reads[1]?.answer('own');
+    await waitFor(() => expect(shown()).toBe('own'));
+  });
+
+  it('keeps what it shows when a reader is left while a read again is cancelled for it', async () => {
+    const { reads, shown, held, startInterrupted, reread } = await setup();
+    await reads[0]?.answer('first');
+    await waitFor(() => expect(shown()).toBe('first'));
+    await reread();
+    const showLeft = startInterrupted();
+    await showLeft('left', (reader) => reader.abort());
+    expect(held()).toEqual({ status: 'success', description: 'first' });
+    expect(shown()).toBe('first');
+    await waitFor(() => expect(reads).toHaveLength(3));
+    await reads[2]?.answer('again');
+    await waitFor(() => expect(shown()).toBe('again'));
+  });
+
+  it('gives its answer to no other query once its own was removed while its read was cancelled', async () => {
+    const { client, startInterrupted } = await setup();
+    const cache = client.getQueryCache();
+    const [query] = cache.findAll({ queryKey: family });
+    const queryKey = query?.queryKey ?? [];
+    const showRemoved = startInterrupted();
+    await showRemoved('late', () => client.removeQueries({ queryKey, exact: true }));
+    expect(cache.find({ queryKey, exact: true })?.state.data).toBeUndefined();
+  });
+
+  it('leaves a query that took the place of its own alone', async () => {
+    const { client, startInterrupted } = await setup();
+    const [query] = client.getQueryCache().findAll({ queryKey: family });
+    const queryKey = query?.queryKey ?? [];
+    const showReplaced = startInterrupted();
+    await showReplaced('late', () => {
+      client.removeQueries({ queryKey, exact: true });
+      client.setQueryData(queryKey, metadata('replacement'));
+    });
+    expect(client.getQueryData(queryKey)).toEqual(metadata('replacement'));
   });
 
   it('hides no later failure of its own behind an earlier answer', async () => {

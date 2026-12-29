@@ -47,6 +47,8 @@ export function CreateReplicaDialog({
   onDismiss,
 }: RegionalDialogProps) {
   const [destination, setDestination] = useState<RoutingRegion>();
+  /** The names of the Regions that the latest successful read of the choices left. */
+  const [offered, setOffered] = useState<ReadonlySet<string>>();
   const [draft, setDraft] = useState(EMPTY_INITIAL_SETTINGS);
   const [tried, setTried] = useState(false);
   const select = useRef<SelectProps.Ref>(null);
@@ -56,16 +58,22 @@ export function CreateReplicaDialog({
   const check = checkInitialSettings(draft);
 
   const occupied = relatedKeys(metadata).some(({ region }) => region === destination?.name);
+  const omitted = destination !== undefined && offered?.has(destination.name) === false;
   const destinationError = occupied
     ? `A related key is already in ${destination?.name ?? ''}. Choose another Region.`
-    : tried && destination === undefined
-      ? 'Choose a Region for the replica.'
-      : undefined;
+    : omitted
+      ? `${destination.name} is no longer listed. Choose another Region.`
+      : tried && destination === undefined
+        ? 'Choose a Region for the replica.'
+        : undefined;
 
   const choices = useChoiceRead(connection.engineOrigin, DESCRIBE_REGIONS, async (at, signal) => {
     const [current, all] = await bothOf(source.read(at, signal), listRoutingRegions(at, signal));
     const taken = new Set((current === null ? [] : relatedKeys(current)).map(({ region }) => region));
-    return { items: all.filter(({ name }) => name !== place.home && !taken.has(name)) };
+    const items = all.filter(({ name }) => name !== place.home && !taken.has(name));
+    signal.throwIfAborted();
+    setOffered(new Set(items.map(({ name }) => name)));
+    return { items };
   });
   const destinations: ChoiceSource<RoutingRegion> = {
     ...regionSource(connection.engineOrigin),
@@ -100,7 +108,7 @@ export function CreateReplicaDialog({
       connection={connection}
       source={source}
       held={destination === undefined ? undefined : { ...choices, things: 'Regions' }}
-      invalid={occupied}
+      invalid={occupied || omitted}
       blockedReason={
         blockedReason ??
         (unavailable

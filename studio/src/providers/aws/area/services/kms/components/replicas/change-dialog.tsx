@@ -1,5 +1,5 @@
 import StatusIndicator from '@cloudscape-design/components/status-indicator';
-import { colorBorderItemFocused } from '@cloudscape-design/design-tokens';
+import { colorBorderItemFocused, spaceScaledXxs } from '@cloudscape-design/design-tokens';
 import { type ReactNode } from 'react';
 
 import type { AreaModalProps } from '../../../../components/area-modal';
@@ -34,7 +34,7 @@ const FOCUS_RING = {
   outlineStyle: 'solid',
   outlineWidth: '2px',
   outlineColor: colorBorderItemFocused,
-  outlineOffset: '6px',
+  outlineOffset: spaceScaledXxs,
   borderRadius: '4px',
 } as const;
 
@@ -105,7 +105,7 @@ export function ChangeDialog({
         role="group"
         aria-label={`${title} form`}
         {...formEvents}
-        style={{ scrollMarginBlockStart: '96px', ...(focused === 'form' && FOCUS_RING) }}
+        style={focused === 'form' ? FOCUS_RING : undefined}
       >
         {children}
       </div>

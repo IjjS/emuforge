@@ -124,12 +124,24 @@ export function useShownKey(): (queryKey: QueryKey) => ShowKey {
       const order = (reads += 1);
       return async (metadata, signal) => {
         const exact = { queryKey, exact: true };
-        const query = queryClient.getQueryCache().find(exact);
+        const cache = queryClient.getQueryCache();
+        const query = cache.find(exact);
         if (query === undefined || signal.aborted || order < (heldRead.get(query) ?? 0)) return;
-        heldRead.set(query, order);
         // A read the query started after this one goes on, and its answer follows.
-        if ((ownRead.get(query) ?? 0) < order) await queryClient.cancelQueries(exact);
-        if (heldRead.get(query) === order) queryClient.setQueryData(queryKey, metadata);
+        const replaces = query.state.fetchStatus !== 'idle' && (ownRead.get(query) ?? 0) < order;
+        if (replaces) await queryClient.cancelQueries(exact);
+        // While the cancellation settled the reader can have been left, and the query removed or given a later outcome.
+        if (cache.find(exact) !== query) return;
+        if (signal.aborted) {
+          // Nothing is shown in place of the read that was cancelled for this answer, so the query reads again.
+          if (replaces && query.state.fetchStatus === 'idle') {
+            void queryClient.refetchQueries({ ...exact, type: 'active' });
+          }
+          return;
+        }
+        if (order < (heldRead.get(query) ?? 0)) return;
+        heldRead.set(query, order);
+        queryClient.setQueryData(queryKey, metadata);
       };
     },
     [queryClient],

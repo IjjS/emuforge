@@ -45,7 +45,9 @@ export function useDialogRetryFocus({
     // Focusable for this alone: a press between the fields is not to put the focus on their form.
     target.tabIndex = -1;
     target.focus({ preventScroll: true });
-    target.scrollIntoView?.({ block: 'start', inline: 'nearest' });
+    // Only the title is above the form, so the start of the dialog shows both.
+    const dialog = target.closest('[role="dialog"]');
+    if (dialog !== null) dialog.scrollTop = 0;
   });
 
   // A failure is taller than the line it takes the place of, and an answer can bring fields that push the status down.
