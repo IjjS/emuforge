@@ -1,4 +1,5 @@
 import Header from '@cloudscape-design/components/header';
+import KeyValuePairs from '@cloudscape-design/components/key-value-pairs';
 import SpaceBetween from '@cloudscape-design/components/space-between';
 import type { ReactNode } from 'react';
 
@@ -28,8 +29,23 @@ function Section({ title, description, children }: { title: string; description?
   );
 }
 
-/** An Iceberg destination, the same on a create and an edit. */
-export function IcebergFields({ path, start, draft, onChange }: GroupProps<IcebergDraft>) {
+/** What the stream holds. The emulator refuses to switch it off and ignores a request to switch it on. */
+function HeldAppendOnly({ held }: { held: boolean | undefined }) {
+  return (
+    <KeyValuePairs
+      items={[{ label: 'Append only', value: held === undefined ? 'Not specified' : held ? 'On' : 'Off' }]}
+    />
+  );
+}
+
+/** An Iceberg destination. `creating` offers the append mode, which an edit only shows. */
+export function IcebergFields({
+  path,
+  start,
+  draft,
+  onChange,
+  creating,
+}: GroupProps<IcebergDraft> & { creating: boolean }) {
   const { connection } = useFields();
   const { CatalogARN, WarehouseLocation } = draft.CatalogConfiguration;
   const catalog = `${path}.CatalogConfiguration`;
@@ -78,15 +94,19 @@ export function IcebergFields({ path, start, draft, onChange }: GroupProps<Icebe
         />
       </Section>
       <Section title="Tables">
-        <BooleanField
-          path={`${path}.AppendOnly`}
-          label="Append only - optional"
-          on="Asks for inserts alone, without updates and deletes."
-          off="Asks for inserts, updates and deletes."
-          start={start.AppendOnly}
-          value={draft.AppendOnly}
-          onChange={(AppendOnly) => onChange((latest) => ({ ...latest, AppendOnly }))}
-        />
+        {creating ? (
+          <BooleanField
+            path={`${path}.AppendOnly`}
+            label="Append only - optional"
+            on="Asks for inserts alone, without updates and deletes."
+            off="Asks for inserts, updates and deletes."
+            start={start.AppendOnly}
+            value={draft.AppendOnly}
+            onChange={(AppendOnly) => onChange((latest) => ({ ...latest, AppendOnly }))}
+          />
+        ) : (
+          <HeldAppendOnly held={start.AppendOnly} />
+        )}
         <BooleanField
           path={`${path}.SchemaEvolutionConfiguration.Enabled`}
           label="Schema evolution - optional"

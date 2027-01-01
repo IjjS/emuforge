@@ -141,6 +141,7 @@ export async function run(ctx: Ctx, studio: StudioCode, port: number, slug: stri
         await verifyCreate(w, input, family, result.arn);
       } else {
         const d = await w.seed(input);
+        if (family === 'Iceberg') expect(d.Destinations[0].IcebergDestinationDescription.AppendOnly).toBe(true);
         await call('updateDestination', updateArgs(d, structuredClone(update)));
         const body = observed.body();
         exact(body, { ...target(d), ...update }, 'UpdateDestination body');

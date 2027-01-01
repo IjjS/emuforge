@@ -9,7 +9,13 @@ import { engineEndpoint } from '../../../../../../../lib/aws/client-factory';
 import { getButton, getHeading, headerDescription, headings } from '../../cloudscape-lookups.test';
 import { under, type FieldErrors, type GroupProps } from '../common/contract';
 import { FormFields } from '../common/form-fields';
-import { icebergConfiguration, icebergDraft, icebergErrors, icebergUpdate } from '../iceberg/iceberg';
+import {
+  icebergConfiguration,
+  icebergDraft,
+  icebergErrors,
+  icebergUpdate,
+  type IcebergDraft,
+} from '../iceberg/iceberg';
 import { IcebergFields } from '../iceberg/iceberg-fields';
 import { SourceFields } from './source-fields';
 import { sourceDraft, sourceErrors, sourceInput, takesDestination } from './sources';
@@ -199,7 +205,7 @@ function open<Draft>(
 const openSource = () => open(SourceFields, '', sourceDraft, (draft) => sourceErrors(draft), sourceInput);
 const openIceberg = (held?: IcebergDestinationDescription) =>
   open(
-    IcebergFields,
+    (props: GroupProps<IcebergDraft>) => <IcebergFields {...props} creating={held === undefined} />,
     'IcebergDestination',
     () => icebergDraft(held),
     icebergErrors,
@@ -678,6 +684,16 @@ describe('an Iceberg destination on create', () => {
     expect(submit()).toBe('blocked');
   });
 
+  it('offers append only, left out until it is chosen', async () => {
+    const submit = openIceberg();
+    await fillLeast();
+    expect(submit()).toStrictEqual(LEAST);
+    await choose('Append only - optional', 'true');
+    expect(submit()).toStrictEqual({ ...LEAST, AppendOnly: true });
+    await choose('Append only - optional', 'false');
+    expect(submit()).toStrictEqual({ ...LEAST, AppendOnly: false });
+  });
+
   it('sends every field, and no backup mode', async () => {
     const submit = openIceberg();
     await fillLeast();
@@ -730,11 +746,66 @@ describe('an Iceberg destination on edit', () => {
     expect(openIceberg({ ...held, ...table } as IcebergDestinationDescription)()).toBeUndefined();
   });
 
+  const WITHOUT_APPEND_ONLY = { ...HELD };
+  delete WITHOUT_APPEND_ONLY.AppendOnly;
+  const APPEND_ONLY = { ...HELD, AppendOnly: true };
+  const RETRY = 'Retry duration in seconds - optional';
+
+  it.each([
+    ['On', APPEND_ONLY],
+    ['Off', HELD],
+    ['Not specified', WITHOUT_APPEND_ONLY],
+  ])('shows append only as %s, with nothing to change it, and sends nothing by itself', (state, held) => {
+    const submit = openIceberg(held);
+    const pairs = createWrapper()
+      .findAllKeyValuePairs()
+      .flatMap((each) => each.findItems())
+      .filter((item) => item.findLabel()?.getElement().textContent === 'Append only');
+    expect(pairs.map((item) => item.findValue()?.getElement().textContent)).toEqual([state]);
+    const controls = pairs.flatMap((pair) => {
+      const item = createWrapper(pair.getElement());
+      return [
+        ...item.findAllSelects(),
+        ...item.findAllToggles(),
+        ...item.findAllCheckboxes(),
+        ...item.findAllRadioGroups(),
+        ...item.findAllTiles(),
+        ...item.findAllSegmentedControls(),
+        ...item.findAllInputs(),
+        ...item.findAllButtons(),
+        ...item.findAllButtonDropdowns(),
+        ...item.findAllToggleButtons(),
+        ...item.findAllLinks(),
+      ];
+    });
+    expect(controls).toEqual([]);
+    expect(
+      createWrapper()
+        .findAllFormFields()
+        .map((each) => each.findLabel()?.getElement().textContent)
+        .filter((label) => label?.startsWith('Append only')),
+    ).toEqual([]);
+    expect(submit()).toBeUndefined();
+    type(RETRY, '60', group('Delivery'));
+    expect(submit()).toStrictEqual({
+      RetryOptions: { DurationInSeconds: 60 },
+      ...(state === 'On' && { AppendOnly: true }),
+    });
+    type(RETRY, '0', group('Delivery'));
+    expect(submit()).toBeUndefined();
+  });
+
+  it('keeps append only beside another changed member', async () => {
+    const submit = openIceberg(APPEND_ONLY);
+    await choose('CloudWatch error logging - optional', 'false', group('Delivery'));
+    expect(submit()).toStrictEqual({
+      AppendOnly: true,
+      CloudWatchLoggingOptions: { Enabled: false, LogGroupName: '/a', LogStreamName: 'top' },
+    });
+  });
+
   it('sends each changed member alone and whole', async () => {
     const submit = openIceberg(HELD);
-    await choose('Append only - optional', 'true');
-    expect(submit()).toStrictEqual({ AppendOnly: true });
-    await choose('Append only - optional', 'false');
     await choose('Schema evolution - optional', 'true');
     expect(submit()).toStrictEqual({ SchemaEvolutionConfiguration: { Enabled: true } });
     await choose('Schema evolution - optional', 'false');
