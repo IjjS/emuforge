@@ -1,8 +1,19 @@
 import { expect, type Ctx } from '../../support/check';
 import type { StudioCode } from '../../support/request-check';
+import { directPost } from '../../support/aws-clients-general';
 import { waitFor } from '../../support/wait';
 import { direct, first, every } from './rds-requests';
-import { rds, rdsPrefix, RdsSeeded, restingInstance, runPassword, studioStatus, type Xml } from './rds';
+import {
+  parseXml,
+  STATUS_BOUND_MS,
+  rds,
+  rdsPrefix,
+  RdsSeeded,
+  restingInstance,
+  runPassword,
+  studioStatus,
+  type Xml,
+} from './rds';
 import { xmlField } from './cluster-actions';
 
 const area = 'providers/aws/area/';
@@ -46,7 +57,7 @@ export const pairs = [
 export const tagInput = {
   'Tags.Tag.1.Key': 'origin',
   'Tags.Tag.1.Value': 'a+b /:=@',
-  'Tags.Tag.2.Key': 'rds:seed',
+  'Tags.Tag.2.Key': 'seed',
   'Tags.Tag.2.Value': 'reserved',
 };
 export async function refused(call: Promise<unknown>) {
@@ -114,6 +125,44 @@ export class Recovery {
     expect(await restingInstance(this.ctx, this.port, id)).not.toBeNull();
     return id;
   }
+  async stackInstance() {
+    const name = this.prefix + '-stack';
+    // RdsSeeded also owns this identifier if stack creation or teardown fails.
+    const id = this.prefix + '-stack-db';
+    const stack = async (action: string, params: Params = {}) => {
+      const body = new URLSearchParams({ Action: action, Version: '2010-05-15', StackName: name, ...params });
+      const answer = await directPost(this.ctx, this.port, 'cloudformation', body.toString(), {
+        'content-type': 'application/x-www-form-urlencoded; charset=utf-8',
+      });
+      if ('error' in answer) throw new Error(answer.error);
+      if (answer.status !== 200) throw new Error(`${action} returned ${answer.status}`);
+      return parseXml(answer.body);
+    };
+    const properties = {
+      DBInstanceIdentifier: id,
+      Engine: 'postgres',
+      EngineVersion: '18.4',
+      DBInstanceClass: 'db.t3.micro',
+      AllocatedStorage: '20',
+      MasterUsername: 'dbadmin',
+      MasterUserPassword: runPassword(),
+      Tags: [{ Key: 'origin', Value: name }],
+    };
+    const db = { Type: 'AWS::RDS::DBInstance', DeletionPolicy: 'Delete', Properties: properties };
+    this.ctx.own({
+      dispose: async () => {
+        await stack('DeleteStack');
+      },
+    });
+    await stack('CreateStack', { TemplateBody: JSON.stringify({ Resources: { Db: db } }) });
+    const status = await waitFor(STATUS_BOUND_MS, async () => {
+      const state = need(first(await stack('DescribeStacks'), 'StackStatus')?.text);
+      return state.endsWith('_IN_PROGRESS') ? undefined : state;
+    });
+    expect(status).toBe('CREATE_COMPLETE');
+    expect(await restingInstance(this.ctx, this.port, id)).not.toBeNull();
+    return { name, arn: need(value(await this.database(id), 'DBInstanceArn')) };
+  }
   async cluster(id = this.prefix + '-cluster') {
     await this.seed.cluster({
       id,
@@ -121,7 +170,7 @@ export class Recovery {
       version: '17.9',
       masterUsername: 'dbadmin',
       password: runPassword(),
-      tags: { origin: 'other', 'rds:seed': 'reserved' },
+      tags: { origin: 'other', seed: 'reserved' },
     });
     return id;
   }
