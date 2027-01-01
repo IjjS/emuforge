@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: plan
 Issue-Key: studio|aws.choice-select|late-page-scroll
-Issue-Check-Ids:
+Issue-Check-Ids: studio.aws-choice-respects-page-position-on-continuation
 Issue-Commit: 8358667952976e8730fed73597cd20b8968f43da
 
 # Respect page scrolling while AWS choices load another page

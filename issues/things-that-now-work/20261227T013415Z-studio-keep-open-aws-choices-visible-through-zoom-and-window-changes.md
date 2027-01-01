@@ -4,7 +4,7 @@ Issue-Module: studio
 Issue-Kind: bug
 Issue-Source: plan
 Issue-Key: studio|aws.choice-select|resize-open-list
-Issue-Check-Ids:
+Issue-Check-Ids: studio.aws-choice-keeps-selection-through-reflow
 Issue-Commit: cf9a16d05d78ee904befbc8bfca80765225c49e2
 
 # Keep open AWS choices visible through zoom and window changes

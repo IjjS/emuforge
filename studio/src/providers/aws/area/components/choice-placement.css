@@ -1,0 +1,47 @@
+/* An open list adds nothing to the size of the page around its field (issue 891). Cloudscape measures the list with every
+   choice on one line, wider than a phone's window: the browser then lays the page out for that width, and the page loses
+   the scroll that gave the list its room. Containment is taken here, on the field's own element, and not by clipping it,
+   since Cloudscape would fit the list into an element that clips. It makes a layer of the field, which goes where the
+   list alone was: over the page's content (Cloudscape's layers to 850) and under the bars (from 1000). Only the button
+   tells that the list is open: the filter of a closed list says it is expanded too. A dialog scrolls what it holds and
+   never widens the page, so a field in one stays as Cloudscape has it. */
+.aws-area-choice-field:has(button[aria-haspopup][aria-expanded='true']):not([role='dialog'] *) {
+  contain: layout;
+  position: relative;
+  z-index: 900;
+}
+
+/* The words of a failed page under the choices of an open list with little room (issue 891): the whole reason, which
+   scrolls inside its own box when it is long, so it always leaves room for the choices above it and for "Retry". The box
+   grows with the window's height from three lines, "Retry" among them. Words that scroll have "Retry" on a line below,
+   and at the least two and a half lines, where the cut line says that more follows; scrolled to their end, they do not
+   scroll the page. The area's own element in the list's footer; it sets no colour, spacing or font. */
+.aws-area-choice-failure {
+  max-block-size: max(3lh, 25dvh - 1lh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.aws-area-choice-failure[role='region'] {
+  max-block-size: max(2.5lh, 25dvh - 2lh);
+  overscroll-behavior: contain;
+}
+
+/* A list so low that no choice could be read above the words gives them fewer lines, half a line cut each time: the list
+   keeps the height it opened with, which the window's height alone does not tell. "Retry" stands below them. */
+.aws-area-choice-failure-low,
+.aws-area-choice-failure-low[role='region'] {
+  max-block-size: 2.5lh;
+}
+
+.aws-area-choice-failure-lowest,
+.aws-area-choice-failure-lowest[role='region'] {
+  max-block-size: 1.5lh;
+}
+
+/* With no choice above them the words take the room a choice would have, as far as the window's height gives it. The
+   shortest list has three whole lines of them: it keeps the height it opened with, and a small scroll of the page during
+   the first read leaves it less, which still has to hold the filter, the words and "Retry". */
+.aws-area-choice-failure-alone[role='region'] {
+  max-block-size: max(3lh, 50dvh - 9lh);
+}
