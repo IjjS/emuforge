@@ -75,11 +75,14 @@ it('keeps rows between choices with exclusions and clears them when exclusions a
   expect(withMutability(values, 'IMMUTABLE').filters).toEqual([]);
 });
 
-it('keeps the chosen key between KMS types and clears it for AES-256', () => {
-  const values = { ...withEncryptionType(form, 'KMS'), kmsKey };
+it('clears the chosen key and sends AES-256 alone, as for the default, when switching from KMS', () => {
+  const values = withEncryptionType({ ...withEncryptionType(form, 'KMS'), kmsKey }, 'AES256');
 
-  expect(withEncryptionType(values, 'KMS_DSSE').kmsKey).toEqual(kmsKey);
-  expect(withEncryptionType(values, 'AES256').kmsKey).toBeUndefined();
+  expect(values.kmsKey).toBeUndefined();
+  expect(createRepositoryInput({ ...values, name: 'ab' })).toStrictEqual(
+    createRepositoryInput({ ...form, name: 'ab' }),
+  );
+  expect(createRepositoryInput(values).encryptionConfiguration).toStrictEqual({ encryptionType: 'AES256' });
 });
 
 it('sends exactly the ordinary named form and its default choices', () => {
@@ -110,9 +113,6 @@ it('sends the selected KMS key by ARN and omits it when chosen by the emulator',
     kmsKey: kmsKey.arn,
   });
   expect(createRepositoryInput(values).encryptionConfiguration).toStrictEqual({ encryptionType: 'KMS' });
-  expect(createRepositoryInput(withEncryptionType(values, 'KMS_DSSE')).encryptionConfiguration).toStrictEqual({
-    encryptionType: 'KMS_DSSE',
-  });
 });
 
 it('sends the tag rows in order and keeps an empty value', () => {
