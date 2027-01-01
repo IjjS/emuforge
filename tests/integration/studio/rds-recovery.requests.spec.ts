@@ -246,12 +246,13 @@ test('studio.rds-request-remove-resource-tag', async ({ ctx, studio }) => {
       expect(await g.tags(arn)).toEqual(before.filter((t) => t.key !== key));
     }
   }
-  const { name, arn } = await g.stackInstance();
-  const key = 'aws:cloudformation:stack-name';
-  const before = await g.tags(arn);
-  expect(before).toContainEqual({ key, value: name });
-  await api.removeResourceTag(e, arn, key, s);
-  expect(await g.tags(arn)).toEqual(before.filter((t) => t.key !== key));
+  await g.withStackInstance(async (name, arn) => {
+    const key = 'aws:cloudformation:stack-name';
+    const before = await g.tags(arn);
+    expect(before).toContainEqual({ key, value: name });
+    await api.removeResourceTag(e, arn, key, s);
+    expect(await g.tags(arn)).toEqual(before.filter((t) => t.key !== key));
+  });
   await g.call('DeleteDBSnapshot', { DBSnapshotIdentifier: manual.id });
   await refused(api.removeResourceTag(e, need(manual.arn), 'keep', s));
 });

@@ -9,6 +9,7 @@ import {
   rds,
   rdsPrefix,
   RdsSeeded,
+  reportsNoInstance,
   restingInstance,
   runPassword,
   studioStatus,
@@ -125,12 +126,12 @@ export class Recovery {
     expect(await restingInstance(this.ctx, this.port, id)).not.toBeNull();
     return id;
   }
-  async stackInstance() {
+  async withStackInstance(check: (name: string, arn: string) => Promise<void>) {
     const name = this.prefix + '-stack';
     // RdsSeeded also owns this identifier if stack creation or teardown fails.
     const id = this.prefix + '-stack-db';
     const stack = async (action: string, params: Params = {}) => {
-      const body = new URLSearchParams({ Action: action, Version: '2010-05-15', StackName: name, ...params });
+      const body = new URLSearchParams({ Action: action, Version: '2010-05-15', ...params });
       const answer = await directPost(this.ctx, this.port, 'cloudformation', body.toString(), {
         'content-type': 'application/x-www-form-urlencoded; charset=utf-8',
       });
@@ -149,19 +150,46 @@ export class Recovery {
       Tags: [{ Key: 'origin', Value: name }],
     };
     const db = { Type: 'AWS::RDS::DBInstance', DeletionPolicy: 'Delete', Properties: properties };
-    this.ctx.own({
-      dispose: async () => {
-        await stack('DeleteStack');
-      },
-    });
-    await stack('CreateStack', { TemplateBody: JSON.stringify({ Resources: { Db: db } }) });
-    const status = await waitFor(STATUS_BOUND_MS, async () => {
-      const state = need(first(await stack('DescribeStacks'), 'StackStatus')?.text);
-      return state.endsWith('_IN_PROGRESS') ? undefined : state;
-    });
-    expect(status).toBe('CREATE_COMPLETE');
-    expect(await restingInstance(this.ctx, this.port, id)).not.toBeNull();
-    return { name, arn: need(value(await this.database(id), 'DBInstanceArn')) };
+    const stackStatus = async () => {
+      let token: string | undefined;
+      do {
+        const root = await stack('DescribeStacks', token ? { NextToken: token } : {});
+        const rows = need(first(root, 'Stacks')).children;
+        const row = rows.find((item) => value(item, 'StackName') === name);
+        if (row) return need(value(row, 'StackStatus'));
+        token = first(root, 'NextToken')?.text;
+      } while (token);
+      return undefined;
+    };
+    let cleaned = false;
+    const dispose = async () => {
+      if (cleaned) return;
+      const state = await stackStatus();
+      if (state && state !== 'DELETE_COMPLETE') {
+        if (state !== 'DELETE_IN_PROGRESS') await stack('DeleteStack', { StackName: name });
+        const deleted = await waitFor(STATUS_BOUND_MS, async () => {
+          const current = await stackStatus();
+          if (current === 'DELETE_FAILED') throw new Error('Stack deletion failed: ' + name);
+          return current === undefined || current === 'DELETE_COMPLETE' ? true : undefined;
+        });
+        expect(deleted, 'Stack deletion: ' + name).toBe(true);
+      }
+      expect(await reportsNoInstance(this.ctx, this.port, id)).toBe(true);
+      cleaned = true;
+    };
+    this.ctx.own({ dispose });
+    try {
+      await stack('CreateStack', { StackName: name, TemplateBody: JSON.stringify({ Resources: { Db: db } }) });
+      const status = await waitFor(STATUS_BOUND_MS, async () => {
+        const state = await stackStatus();
+        return state?.endsWith('_IN_PROGRESS') ? undefined : state;
+      });
+      expect(status).toBe('CREATE_COMPLETE');
+      expect(await restingInstance(this.ctx, this.port, id)).not.toBeNull();
+      await check(name, need(value(await this.database(id), 'DBInstanceArn')));
+    } finally {
+      await dispose();
+    }
   }
   async cluster(id = this.prefix + '-cluster') {
     await this.seed.cluster({

@@ -405,9 +405,14 @@ test('studio.elasticache-request-placed', async ({ ctx, studio }) => {
   expect(result.found).toBe(true);
   const cluster = result.cluster!;
   expect(cluster.ConfigurationEndpoint!.Port).toBe(configPort);
-  const ports = (value: CacheCluster) =>
-    new Map(value.CacheNodes!.map((node) => [node.CacheNodeId, node.Endpoint!.Port]));
-  expect(ports(c).size).toBe(2);
+  const ports = (value: CacheCluster) => {
+    const nodes = value.CacheNodes!;
+    expect(nodes).toHaveLength(2);
+    for (const node of nodes) expect(node.CacheNodeId).toBeTruthy();
+    const byId = new Map(nodes.map((node) => [node.CacheNodeId, node.Endpoint!.Port]));
+    expect(byId.size).toBe(2);
+    return byId;
+  };
   expect(ports(cluster)).toEqual(ports(c));
   expect(c).toMatchObject({
     CacheParameterGroup: { CacheParameterGroupName: pg },
