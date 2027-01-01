@@ -1,7 +1,7 @@
 import { DescribeKeyCommand, ListAliasesCommand, ListKeysCommand, type KMSClient } from '@aws-sdk/client-kms';
 import createWrapper from '@cloudscape-design/components/test-utils/dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -54,24 +54,37 @@ function renderFields(type: RepositoryEncryption['encryptionType'] = 'AES256') {
   };
 }
 
+function encryptionOptions() {
+  const group = createWrapper().findRadioGroup();
+  if (group === null) throw new Error('Expected the encryption type choice');
+  return { group, options: group.findButtons() };
+}
+
 it('offers exactly AES-256 and KMS in order and hides the key choice for AES-256', () => {
   renderFields();
 
-  const radios = screen.getAllByRole('radio');
-  expect(radios).toEqual(['AES-256', 'KMS'].map((name) => screen.getByRole('radio', { name })));
-  expect(screen.queryByRole('radio', { name: 'KMS, dual-layer' })).not.toBeInTheDocument();
-  expect(radios[0]).toBeChecked();
-  expect(radios[0]).toHaveAttribute('value', 'AES256');
-  expect(radios[0]).toHaveAccessibleDescription('The emulator stores the type as AES256.');
-  expect(radios[1]).toHaveAttribute('value', 'KMS');
-  expect(radios[1]).toHaveAccessibleDescription(/^The emulator stores the type as KMS\. It reports the key/);
+  const { group, options } = encryptionOptions();
+  expect(options.map((option) => option.findNativeInput().getElement().value)).toEqual(['AES256', 'KMS']);
+  expect(group.findInputByValue('KMS_DSSE')).toBeNull();
+  ['AES-256', 'KMS'].forEach((label, index) => {
+    const option = options[index];
+    if (option === undefined) throw new Error(`Expected the ${label} choice`);
+    expect(within(option.findLabel().getElement()).getByText(label, { exact: true })).toBeInTheDocument();
+  });
+  expect(options[0]?.findDescription()?.getElement().textContent).toBe('The emulator stores the type as AES256.');
+  expect(options[1]?.findDescription()?.getElement().textContent).toMatch(
+    /^The emulator stores the type as KMS\. It reports the key/,
+  );
+  expect(group.findInputByValue('AES256')?.getElement()).toBeChecked();
   expect(screen.queryByText('KMS key')).not.toBeInTheDocument();
   expect(send).not.toHaveBeenCalled();
 });
 
 it('shows the key choice when KMS is selected, starting at Chosen by the emulator', () => {
   const { onChange } = renderFields();
-  fireEvent.click(screen.getByRole('radio', { name: 'KMS' }));
+  const kms = encryptionOptions().group.findInputByValue('KMS');
+  if (kms === null) throw new Error('Expected the KMS choice');
+  fireEvent.click(kms.getElement());
 
   expect(onChange).toHaveBeenLastCalledWith({ encryptionType: 'KMS', kmsKey: undefined });
   expect(screen.getByRole('button', { name: 'KMS key Chosen by the emulator No key is sent.' })).toBeInTheDocument();
