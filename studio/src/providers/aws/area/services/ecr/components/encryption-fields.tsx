@@ -11,7 +11,7 @@ import { kmsKeyChoices } from '../../../components/kms-key-choices';
 import { encryptionText } from '../format';
 import { withEncryptionType, type RepositoryEncryption } from '../repository-form';
 
-const ENCRYPTION_TYPES: readonly EncryptionType[] = ['AES256', 'KMS', 'KMS_DSSE'];
+const ENCRYPTION_TYPES: readonly EncryptionType[] = ['AES256', 'KMS'];
 const KEY_DESCRIPTION = "It reports the key it used on the repository's page when it names one.";
 
 interface EncryptionFieldsProps {
