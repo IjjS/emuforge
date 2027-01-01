@@ -193,7 +193,7 @@ test('studio.route53-request-record-loss', async ({ ctx, studio }) => {
     'batch-refused',
     row,
   );
-  const check = await checkFixture(g, { Type: 'TCP', IPAddress: '192.0.2.14', Port: 80 });
+  const check = await checkFixture(g, { Type: 'TCP', IPAddress: '3fff::1', Port: 80, Disabled: true });
   await check.remove();
   await refuse({ ...address(zone, 'missing'), HealthCheckId: check.id }, 'missing-health-check');
   await refuse({ ...sibling, HealthCheckId: check.id }, 'missing-health-check', row);

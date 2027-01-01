@@ -313,7 +313,7 @@ export function given(ctx: Ctx, port: number, tag: string) {
     async healthCheck(): Promise<string> {
       const answer = await route53.createHealthCheck({
         CallerReference: randomUUID(),
-        HealthCheckConfig: { Type: 'HTTP', IPAddress: '192.0.2.1', Port: 80, ResourcePath: '/' },
+        HealthCheckConfig: { Type: 'HTTP', IPAddress: '3fff::1', Port: 80, Disabled: true, ResourcePath: '/' },
       });
       const id = reported(answer.HealthCheck?.Id, 'ID of the health check made');
       healthChecks.add(id);

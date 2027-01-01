@@ -110,14 +110,20 @@ async function create(ctx: Ctx, w: Fixture, kind: string, port = ctx.emulatorPor
   if (request.tags) expect(stored.tags).toEqual(request.tags);
   if (accessConfig) {
     expect(stored.accessConfig?.authenticationMode).toBe(accessConfig.authenticationMode);
-    const { accessEntries } = await w.eks.listAccessEntries({ clusterName: w.name });
+    const { accessEntries, nextToken } = await w.eks.listAccessEntries({ clusterName: w.name });
     const caller = await directPost(ctx, port, 'sts', 'Action=GetCallerIdentity&Version=2011-06-15', {
       'content-type': 'application/x-www-form-urlencoded',
     });
     if ('error' in caller) throw new Error('Caller lookup failed');
     const arn = /<Arn>([^<]+)<\/Arn>/.exec(caller.body)?.[1];
     expect(arn).toBeTruthy();
-    expect(accessEntries).toEqual(accessConfig.bootstrapClusterCreatorAdminPermissions ? [arn] : []);
+    const principals = accessConfig.bootstrapClusterCreatorAdminPermissions ? [arn] : [];
+    if (accessConfig.authenticationMode === 'API') {
+      const [, partition, , , account] = arn!.split(':');
+      principals.push(`arn:${partition}:iam::${account}:role/aws-service-role/eks.amazonaws.com/AWSServiceRoleForAmazonEKS`);
+    }
+    expect(nextToken).toBeFalsy();
+    expect(accessEntries?.sort()).toEqual(principals.sort());
   }
   const c = await detail(w, stored);
   if (request.computeConfig) {

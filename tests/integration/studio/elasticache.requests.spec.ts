@@ -1,5 +1,6 @@
 import type { CacheCluster, CacheEngineVersion, Parameter } from '@aws-sdk/client-elasticache';
 import { expect, test, type StudioCode } from './support/request-check';
+import { sentBodies } from './support/sent-bodies';
 import type { Ctx } from './support/check';
 import {
   collect,
@@ -364,6 +365,7 @@ test('studio.elasticache-request-placed', async ({ ctx, studio }) => {
   const order = net.Subnets!.map((r) => r.SubnetAvailabilityZone!.Name!).reverse();
   expect(new Set(order).size).toBe(2);
   const Tags = [...tags, { Key: 'note', Value: '' }];
+  const sent = sentBodies(ctx);
   const c = await create(g, studio, {
     ...standalone(v, 2),
     AZMode: 'cross-az',
@@ -377,13 +379,34 @@ test('studio.elasticache-request-placed', async ({ ctx, studio }) => {
     TransitEncryptionEnabled: true,
     Tags,
   });
+  const request = sent
+    .map(({ text }) => new URLSearchParams(text))
+    .find((params) => params.get('Action') === 'CreateCacheCluster' && params.get('CacheClusterId') === g.id);
+  expect(request?.get('Port')).toBe('11222');
   expect(zones(c)).toEqual(order);
-  expect(c.CacheNodes!.map((n) => n.Endpoint!.Port)).toEqual([11222, 11222]);
+  const configPort = c.ConfigurationEndpoint!.Port;
+  for (const port of [configPort, ...c.CacheNodes!.map((node) => node.Endpoint!.Port)]) {
+    expect(Number.isInteger(port)).toBe(true);
+    expect(port).toBeGreaterThanOrEqual(1);
+    expect(port).toBeLessThanOrEqual(65535);
+  }
+  const result = await (await reads(studio)).readCluster(studio.endpoint, c.CacheClusterId!, studio.signal);
+  expect(result.found).toBe(true);
+  const cluster = result.cluster!;
+  expect(cluster.ConfigurationEndpoint!.Port).toBe(configPort);
+  const ports = (value: CacheCluster) => {
+    const nodes = value.CacheNodes!;
+    expect(nodes).toHaveLength(2);
+    for (const node of nodes) expect(node.CacheNodeId).toBeTruthy();
+    const byId = new Map(nodes.map((node) => [node.CacheNodeId, node.Endpoint!.Port]));
+    expect(byId.size).toBe(2);
+    return byId;
+  };
+  expect(ports(cluster)).toEqual(ports(c));
   expect(c).toMatchObject({
     CacheParameterGroup: { CacheParameterGroupName: pg },
     CacheSubnetGroupName: net.CacheSubnetGroupName,
     SecurityGroups: [{ SecurityGroupId: sg }],
-    ConfigurationEndpoint: { Port: 11222 },
     NetworkType: 'ipv4',
     IpDiscovery: 'ipv4',
     TransitEncryptionEnabled: true,
