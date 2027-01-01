@@ -8,6 +8,7 @@ import Textarea from '@cloudscape-design/components/textarea';
 import { useEffect, useRef, useState } from 'react';
 
 import { ValueText } from '../../../../components/value-text';
+import { isSettling, takesDescriptionAndDeletion } from '../../api';
 import {
   cancelKeyDeletion,
   DELETION_WINDOW,
@@ -38,13 +39,21 @@ function KeyName({ keyId }: { keyId: string }) {
   return <ValueText kind="name" value={keyId} />;
 }
 
+/** What a confirmation of a multi-Region key adds: the same key ID names a key in each of its Regions. */
+function OtherRegions({ metadata }: { metadata: KeyMetadata }) {
+  if (metadata.MultiRegion !== true) return null;
+  return <Box variant="p">The related keys in other Regions are not changed.</Box>;
+}
+
 export interface LifecycleProps {
   action: LifecycleAction;
   metadata: KeyMetadata & { KeyId: string };
+  /** The Region the key is read and changed in. */
+  region: string;
 }
 
 /** The lifecycle actions of a key, offered by the state DescribeKey last returned. */
-export function Lifecycle({ action, metadata }: LifecycleProps) {
+export function Lifecycle({ action, metadata, region: home }: LifecycleProps) {
   const keyId = metadata.KeyId;
   const state = metadata.KeyState;
   const [dialog, setDialog] = useState<Dialog>();
@@ -52,13 +61,13 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
   const [days, setDays] = useState(String(DELETION_WINDOW.max));
   const [restoreTo, setRestoreTo] = useState<LifecycleOperation>();
   const controls = useRef<HTMLDivElement>(null);
-  const usable = state === 'Enabled' || state === 'Disabled';
+  const editable = takesDescriptionAndDeletion(state);
   const pendingDeletion = state === 'PendingDeletion';
   const allowedByState: Record<KeyOperation, boolean> = {
-    [LIFECYCLE_OPERATIONS.describe]: usable,
+    [LIFECYCLE_OPERATIONS.describe]: editable,
     [LIFECYCLE_OPERATIONS.disable]: state === 'Enabled',
     [LIFECYCLE_OPERATIONS.enable]: state === 'Disabled',
-    [LIFECYCLE_OPERATIONS.schedule]: usable,
+    [LIFECYCLE_OPERATIONS.schedule]: editable,
     [LIFECYCLE_OPERATIONS.cancel]: pendingDeletion,
   };
   const canStart = (operation: KeyOperation) =>
@@ -89,10 +98,10 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
     if (next === 'schedule') setDays(String(DELETION_WINDOW.max));
     setDialog(next);
   };
-  const close = (operation?: LifecycleOperation) => {
+  const close = (operation: LifecycleOperation) => {
     action.clearFailure();
     setDialog(undefined);
-    if (operation !== undefined) setRestoreTo(operation);
+    setRestoreTo(operation);
   };
 
   const unavailableReason = (operation: LifecycleOperation) =>
@@ -124,12 +133,15 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
   const handleEnable = () =>
     void action.run(
       LIFECYCLE_OPERATIONS.enable,
-      (endpoint, signal) => enableKey(endpoint, keyId, signal),
+      (endpoint, signal, region) => enableKey(endpoint, keyId, signal, region),
       'Key enabled.',
     );
 
   const scheduledDays = waitingDays(days);
-  const pendingDeletionReason = pendingDeletion ? 'Cancel key deletion to use this action.' : undefined;
+  const settlingReason = isSettling(state)
+    ? `KMS is still changing this key (${state ?? ''}). Refresh to check its status.`
+    : undefined;
+  const pendingDeletionReason = pendingDeletion ? 'Cancel key deletion to use this action.' : settlingReason;
   const disableReason = blockedReason(
     LIFECYCLE_OPERATIONS.disable,
     'disable this key',
@@ -140,9 +152,14 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
     LIFECYCLE_OPERATIONS.disable,
     'Disable key',
     () => open('disable'),
-    pendingDeletionReason,
+    state === 'PendingImport' ? disableReason : pendingDeletionReason,
   );
-  const scheduleControl = control(LIFECYCLE_OPERATIONS.schedule, 'Schedule key deletion', () => open('schedule'));
+  const scheduleControl = control(
+    LIFECYCLE_OPERATIONS.schedule,
+    'Schedule key deletion',
+    () => open('schedule'),
+    settlingReason,
+  );
   const cancelControl = control(LIFECYCLE_OPERATIONS.cancel, 'Cancel key deletion', () => open('cancel'));
 
   return (
@@ -168,14 +185,14 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
           blockedReason={blockedReason(
             LIFECYCLE_OPERATIONS.describe,
             'save the key description',
-            'You can edit the description only while the key is Enabled or Disabled.',
+            'You can edit the description only while the key is Enabled, Disabled or PendingImport.',
           )}
           failure={action.failure}
-          onDismiss={close}
+          onDismiss={() => close(LIFECYCLE_OPERATIONS.describe)}
           onSubmit={(isOpen) =>
             void action.run(
               LIFECYCLE_OPERATIONS.describe,
-              (endpoint, signal) => updateKeyDescription(endpoint, keyId, description, signal),
+              (endpoint, signal, region) => updateKeyDescription(endpoint, keyId, description, signal, region),
               'Key description updated.',
               { close, isOpen },
             )
@@ -199,22 +216,23 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
           disabled={false}
           blockedReason={disableReason}
           failure={action.failure}
-          onDismiss={close}
+          onDismiss={() => close(LIFECYCLE_OPERATIONS.disable)}
           onSubmit={(isOpen) =>
             void action.run(
               LIFECYCLE_OPERATIONS.disable,
-              (endpoint, signal) => disableKey(endpoint, keyId, signal),
+              (endpoint, signal, region) => disableKey(endpoint, keyId, signal, region),
               'Key disabled.',
               { close, isOpen },
             )
           }
         >
           <Box variant="p">
-            Disable key <KeyName keyId={keyId} />?
+            Disable key <KeyName keyId={keyId} /> in <ValueText kind="fixed" value={home} />?
           </Box>
           {disableReason === undefined && (
             <Box variant="p">The key's state becomes Disabled in your local emulator. You can enable it again.</Box>
           )}
+          {disableReason === undefined && <OtherRegions metadata={metadata} />}
         </LifecycleDialog>
       )}
 
@@ -227,27 +245,28 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
           blockedReason={blockedReason(
             LIFECYCLE_OPERATIONS.schedule,
             'schedule key deletion',
-            'You can schedule key deletion only while the key is Enabled or Disabled.',
+            'You can schedule key deletion only while the key is Enabled, Disabled or PendingImport.',
           )}
           failure={action.failure}
-          onDismiss={close}
+          onDismiss={() => close(LIFECYCLE_OPERATIONS.schedule)}
           onSubmit={(isOpen) => {
             if (scheduledDays === undefined) return;
             void action.run(
               LIFECYCLE_OPERATIONS.schedule,
-              (endpoint, signal) => scheduleKeyDeletion(endpoint, keyId, scheduledDays, signal),
+              (endpoint, signal, region) => scheduleKeyDeletion(endpoint, keyId, scheduledDays, signal, region),
               'Key deletion scheduled.',
               { close, isOpen },
             );
           }}
         >
           <Box variant="p">
-            Schedule the deletion of key <KeyName keyId={keyId} />?
+            Schedule the deletion of key <KeyName keyId={keyId} /> in <ValueText kind="fixed" value={home} />?
           </Box>
           <Box variant="p">
             The key's state becomes PendingDeletion in your local emulator, with the scheduled deletion date shown in
             Key metadata. You can cancel the scheduled deletion before that date.
           </Box>
+          <OtherRegions metadata={metadata} />
           <FormField
             label="Waiting period (days)"
             constraintText={scheduledDays === undefined ? undefined : RANGE_TEXT}
@@ -277,11 +296,11 @@ export function Lifecycle({ action, metadata }: LifecycleProps) {
             'You can cancel key deletion only while the key is PendingDeletion.',
           )}
           failure={action.failure}
-          onDismiss={close}
+          onDismiss={() => close(LIFECYCLE_OPERATIONS.cancel)}
           onSubmit={(isOpen) =>
             void action.run(
               LIFECYCLE_OPERATIONS.cancel,
-              (endpoint, signal) => cancelKeyDeletion(endpoint, keyId, signal),
+              (endpoint, signal, region) => cancelKeyDeletion(endpoint, keyId, signal, region),
               'Key deletion canceled.',
               { close, isOpen },
             )

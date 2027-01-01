@@ -17,9 +17,14 @@ const stateChangingOperations = new Set<LifecycleOperation>([
 
 /**
  * Runs one lifecycle request of a key at a time. A result goes to the area's flash, outside the dialog that asked for
- * it, and the key's detail and the key list are read again, so the controls follow the state KMS returns.
+ * it, and the key's detail and the key list of `region` are read again, so the controls follow the state KMS returns.
  */
-export function useLifecycleAction(connection: AreaConnection, keyId: string, refreshState: () => void) {
+export function useLifecycleAction(
+  connection: AreaConnection,
+  keyId: string,
+  refreshState: () => void,
+  region?: string,
+) {
   const flash = usePageFlash();
   const signalForPage = usePageSignal();
   const queryClient = useQueryClient();
@@ -46,7 +51,7 @@ export function useLifecycleAction(connection: AreaConnection, keyId: string, re
    */
   const run = async (
     operation: LifecycleOperation,
-    request: (endpoint: string, signal: AbortSignal) => Promise<unknown>,
+    request: (endpoint: string, signal: AbortSignal, region: string | undefined) => Promise<unknown>,
     success: string,
     dialog?: { close: (operation: LifecycleOperation) => void; isOpen: () => boolean },
   ) => {
@@ -56,7 +61,7 @@ export function useLifecycleAction(connection: AreaConnection, keyId: string, re
     setPending(operation);
     setFailure(undefined);
     try {
-      await request(endpoint, signal);
+      await request(endpoint, signal, region);
     } catch (error) {
       if (signal.aborted) return;
       const reason = failureOf(error, operation);
@@ -85,8 +90,8 @@ export function useLifecycleAction(connection: AreaConnection, keyId: string, re
     flash.show([{ type: 'success', content: success }]);
     dialog?.close(operation);
     if (changedState) refreshState();
-    else void queryClient.invalidateQueries({ queryKey: KMS_KEYS.detail(keyId) });
-    void queryClient.invalidateQueries({ queryKey: KMS_KEYS.list });
+    else void queryClient.invalidateQueries({ queryKey: KMS_KEYS.detail(keyId, region) });
+    void queryClient.invalidateQueries({ queryKey: KMS_KEYS.listIn(region) });
   };
 
   return {

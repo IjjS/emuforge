@@ -1223,6 +1223,32 @@ describe('createAwsClient', () => {
     expect((thrown as SettingRefusedError).message).toContain(`"${name}"`);
   });
 
+  it('signs for the chosen signing Region or us-east-1, and changes nothing else of the request', async () => {
+    const played = playEngine(SESSION_TOKEN, answerGeneral);
+    vi.stubEnv('AWS_REGION', 'eu-west-1');
+    vi.stubEnv('AWS_ACCESS_KEY_ID', keyId);
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', envSecret);
+    const chosen = createAwsClient(DynamoDBClient, { endpoint, signingRegion: 'us-west-2' });
+    const omitted = createAwsClient(DynamoDBClient, { endpoint });
+
+    await chosen.send(new ListTablesCommand({}));
+    await omitted.send(new ListTablesCommand({}));
+
+    expect(played.awsRequests.map((request) => request.url)).toEqual([`${endpoint}/`, `${endpoint}/`]);
+    expect(
+      played.awsRequests.map(
+        (request) => /Credential=([^,]+),/.exec(request.headers.get('authorization') ?? '')?.[1]?.split('/') ?? [],
+      ),
+    ).toEqual([
+      ['emuforge-studio', expect.stringMatching(/^\d{8}$/), 'us-west-2', 'dynamodb', 'aws4_request'],
+      ['emuforge-studio', expect.stringMatching(/^\d{8}$/), 'us-east-1', 'dynamodb', 'aws4_request'],
+    ]);
+    // Choosing a signing Region does not open the SDK's own setting.
+    expect(() =>
+      createAwsClient(DynamoDBClient, { endpoint, signingRegion: 'us-west-2' }, { region: 'us-west-2' } as never),
+    ).toThrow(SettingRefusedError);
+  });
+
   it('takes no setting of the factory in its type', () => {
     // @ts-expect-error -- the region is the factory's.
     expect(() => createAwsClient(SNSClient, { endpoint }, { region: 'eu-west-1' })).toThrow(SettingRefusedError);

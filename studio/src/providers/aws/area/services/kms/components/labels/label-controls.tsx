@@ -1,18 +1,17 @@
 import Alert from '@cloudscape-design/components/alert';
 import Box from '@cloudscape-design/components/box';
-import Button from '@cloudscape-design/components/button';
 import FormField from '@cloudscape-design/components/form-field';
 import Input from '@cloudscape-design/components/input';
 import Pagination from '@cloudscape-design/components/pagination';
 import SpaceBetween from '@cloudscape-design/components/space-between';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 
 import type { RequestFailure } from '../../../../../../../lib/aws/request';
-import { AreaModal } from '../../../../components/area-modal';
 import type { AreaConnection } from '../../../../components/emulator-line';
 import { ReadFailure, useAnnouncer } from '../../../../components/failure-states';
 import type { TokenListing } from '../../../../components/use-token-listing';
 import { readFailureState } from '../../queries';
+import { AccessDialog } from '../access/access-dialog';
 
 function labelReadFailure(failure: RequestFailure, connection: AreaConnection, name: string) {
   return readFailureState(failure, connection, `${name} (${failure.operation})`);
@@ -106,6 +105,7 @@ export function ConfirmLabelRemoval({
   body,
   word,
   disabled,
+  disconnected,
   pending,
   onConfirm,
   onDismiss,
@@ -114,6 +114,7 @@ export function ConfirmLabelRemoval({
   body: ReactNode;
   word: string;
   disabled: boolean;
+  disconnected: boolean;
   pending: boolean;
   onConfirm: () => void;
   onDismiss: () => void;
@@ -128,6 +129,7 @@ export function ConfirmLabelRemoval({
       title={title}
       submit={title}
       disabled={!confirmed || disabled}
+      disconnected={disconnected}
       pending={pending}
       onSubmit={handleConfirm}
       onDismiss={onDismiss}
@@ -147,46 +149,10 @@ export function ConfirmLabelRemoval({
   );
 }
 
+/** The dialog of the key's other writes, so a lost connection and a small window are treated alike in both. */
 export function LabelDialog({
-  title,
   submit,
-  disabled,
-  pending,
-  onSubmit,
-  onDismiss,
-  children,
-}: {
-  title: string;
-  submit: string;
-  disabled: boolean;
-  pending: boolean;
-  onSubmit: () => void;
-  onDismiss: () => void;
-  children: ReactNode;
-}) {
-  const handleDismiss = () => {
-    if (!pending) onDismiss();
-  };
-  return (
-    <AreaModal
-      visible
-      header={title}
-      closeAriaLabel="Close dialog"
-      onDismiss={handleDismiss}
-      footer={
-        <Box float="right">
-          <SpaceBetween direction="horizontal" size="xs">
-            <Button variant="link" disabled={pending} onClick={handleDismiss}>
-              Cancel
-            </Button>
-            <Button variant="primary" disabled={!pending && disabled} loading={pending} onClick={onSubmit}>
-              {submit}
-            </Button>
-          </SpaceBetween>
-        </Box>
-      }
-    >
-      <SpaceBetween size="m">{children}</SpaceBetween>
-    </AreaModal>
-  );
+  ...dialog
+}: Omit<ComponentProps<typeof AccessDialog>, 'submitLabel' | 'size'> & { submit: string }) {
+  return <AccessDialog {...dialog} submitLabel={submit} />;
 }

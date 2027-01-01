@@ -934,12 +934,122 @@ describe('KMS key access', () => {
     update({ connection: offline, writesEnabled: true });
     expect(confirmation).toHaveValue('revoke');
     const submit = dialog.footer.getByRole('button', { name: 'Revoke grant' });
-    expect(submit).toBeDisabled();
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
     fireEvent.keyDown(confirmation, { key: 'Enter', keyCode: 13 });
     expect(send.mock.calls.some(([command]) => command instanceof RevokeGrantCommand)).toBe(false);
 
     update({ connection: online, writesEnabled: true });
     expect(submit).toBeEnabled();
+  });
+
+  it.each([
+    {
+      title: 'Create grant',
+      submit: 'Create grant',
+      openDialog: async () => {
+        await openGrantDialog();
+      },
+    },
+    {
+      title: 'Edit key policy',
+      submit: 'Save policy',
+      openDialog: async () => {
+        expect(await screen.findByText(OLD_POLICY)).toBeVisible();
+        fireEvent.click(screen.getByRole('button', { name: 'Edit key policy' }));
+      },
+    },
+    {
+      title: 'Revoke grant',
+      submit: 'Revoke grant',
+      openDialog: async () => {
+        const { content } = await openRevocation();
+        fireEvent.change(content.getByRole('textbox'), { target: { value: 'revoke' } });
+      },
+    },
+  ])('keeps the focus on the submit of "$title" and Escape over a lost connection', async (action) => {
+    send.mockImplementation(async (command: unknown) => {
+      if (command instanceof ListGrantsCommand) return { Grants: [grant] };
+      return fallback(command);
+    });
+    const update = open();
+    await action.openDialog();
+    const { element, footer } = await modalSections(action.title);
+    const submit = footer.getByRole('button', { name: action.submit });
+    expect(submit).toBeEnabled();
+    act(() => submit.focus());
+    const sent = send.mock.calls.length;
+
+    update({ connection: offline });
+    expect(submit).toHaveFocus();
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    expect(submit).toHaveAccessibleDescription('Not connected. Reconnect to submit.');
+    const reasons = footer.getAllByText('Not connected. Reconnect to submit.');
+    expect(reasons.some((reason) => !submit.contains(reason))).toBe(true);
+    fireEvent.click(submit);
+    expect(send.mock.calls).toHaveLength(sent);
+
+    update({ connection: online });
+    expect(submit).toHaveFocus();
+    expect(submit).toBeEnabled();
+    expect(submit).not.toHaveAttribute('aria-disabled');
+    expect(footer.queryByText('Not connected. Reconnect to submit.')).not.toBeInTheDocument();
+
+    update({ connection: offline });
+    fireEvent.keyDown(submit, { key: 'Escape', keyCode: 27 });
+    await waitFor(() => expect(element).not.toBeInTheDocument());
+  });
+
+  it.each([
+    { title: 'Create grant', opener: 'Create grant', section: 'Grants' },
+    { title: 'Revoke grant', opener: `Revoke grant ${grant.GrantId}`, section: 'Grants' },
+    { title: 'Edit key policy', opener: 'Edit key policy', section: 'Key policy' },
+  ])('moves the focus to the section when "$title" is closed while disconnected', async (action) => {
+    send.mockImplementation(async (command: unknown) => {
+      if (command instanceof ListGrantsCommand) return { Grants: [grant] };
+      return fallback(command);
+    });
+    const update = open();
+    const opener = await screen.findByRole('button', { name: action.opener });
+    await waitFor(() => expect(opener).toBeEnabled());
+    act(() => opener.focus());
+    fireEvent.click(opener);
+    const { element } = await modalSections(action.title);
+
+    update({ connection: offline });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', keyCode: 27 });
+    await waitFor(() => expect(element).not.toBeInTheDocument());
+    const heading = screen.getByText(action.section, { selector: 'h2 *[tabindex="-1"]' });
+    await waitFor(() => expect(heading).toHaveFocus());
+    const button = screen.queryByRole('button', { name: action.opener });
+    if (button !== null) expect(button).toBeDisabled();
+
+    update({ connection: online });
+    await waitFor(() => expect(screen.getByRole('button', { name: action.opener })).toBeEnabled());
+    expect(heading).toHaveFocus();
+  });
+
+  it('returns the focus to the new row button when "Revoke grant" is closed after a reconnection', async () => {
+    send.mockImplementation(async (command: unknown) => {
+      if (command instanceof ListGrantsCommand) return { Grants: [grant] };
+      return fallback(command);
+    });
+    const name = `Revoke grant ${grant.GrantId}`;
+    const update = open();
+    const opener = await screen.findByRole('button', { name });
+    await waitFor(() => expect(opener).toBeEnabled());
+    act(() => opener.focus());
+    fireEvent.click(opener);
+    const { element } = await modalSections('Revoke grant');
+
+    update({ connection: offline });
+    expect(opener).not.toBeInTheDocument();
+    update({ connection: online });
+    const row = await screen.findByRole('button', { name });
+    await waitFor(() => expect(row).toBeEnabled());
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', keyCode: 27 });
+    await waitFor(() => expect(element).not.toBeInTheDocument());
+    await waitFor(() => expect(row).toHaveFocus());
   });
 
   it('keeps Enter focus on the protected revoke confirmation and sends a single write', async () => {

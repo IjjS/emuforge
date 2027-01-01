@@ -21,6 +21,7 @@ import { ActionNotice } from './action-notice';
 import { checkGrant, EMPTY_GRANT, type GrantDraft, type GrantKey } from './grant-draft';
 import { GrantFields, type GrantFieldsRef } from './grant-fields';
 import { useAccessAction } from './use-access-action';
+import { useFocusAfterDialog } from './use-focus-after-dialog';
 
 const operations = ACCESS_OPERATIONS;
 const COMPACT_BELOW = 720;
@@ -39,6 +40,7 @@ function GrantOperations({ values }: { values: KeyGrant['operations'] }) {
 export function Grants({
   connection,
   keyId,
+  region,
   writesEnabled = true,
   keyMissing = false,
   metadata,
@@ -63,14 +65,15 @@ export function Grants({
     if (draft !== undefined) setDraft(undefined);
     if (revoking !== undefined) setRevoking(undefined);
   }
+  const heading = useFocusAfterDialog(!keyMissing && (draft !== undefined || revoking !== undefined), sectionRef);
   const offline = connectionFailure(connection, operations.listGrants);
   if (offline === undefined && attemptedRetry) setAttemptedRetry(false);
   const listing = useTokenListing({
-    key: ['kms', 'grants', keyId],
+    key: KMS_KEYS.grants(keyId, region),
     endpoint: connection.engineOrigin,
     enabled: offline === undefined || attemptedRetry,
     operation: operations.listGrants,
-    read: (endpoint, marker, signal) => listGrants(endpoint, keyId, marker, signal),
+    read: (endpoint, marker, signal) => listGrants(endpoint, keyId, marker, signal, region),
   });
   const failure = listing.failure ?? (attemptedRetry ? undefined : offline);
   const recovery =
@@ -97,7 +100,7 @@ export function Grants({
   }
 
   function refreshDetail() {
-    void client.invalidateQueries({ queryKey: [...KMS_KEYS.detail(keyId), connection.engineOrigin] });
+    void client.invalidateQueries({ queryKey: [...KMS_KEYS.detail(keyId, region), connection.engineOrigin] });
   }
 
   function handleCreate() {
@@ -120,6 +123,7 @@ export function Grants({
           keyId,
           { grantee, operations: draft.operations, retiring: draft.retiring?.arn, name: draft.name },
           signal,
+          region,
         ),
       'Grant created.',
       () => {
@@ -134,7 +138,7 @@ export function Grants({
     if (revoking?.confirmation !== REVOKE_WORD) return;
     void action.run(
       operations.revokeGrant,
-      (endpoint, signal) => revokeGrant(endpoint, keyId, revoking.grant.id, signal),
+      (endpoint, signal) => revokeGrant(endpoint, keyId, revoking.grant.id, signal, region),
       'Grant revoked.',
       () => {
         setRevoking(undefined);
@@ -237,7 +241,9 @@ export function Grants({
               </Button>
             }
           >
-            Grants
+            <span ref={heading} tabIndex={-1}>
+              Grants
+            </span>
           </Header>
         }
         columnDefinitions={columns}
@@ -284,6 +290,7 @@ export function Grants({
         <AccessDialog
           title="Create grant"
           submitLabel="Create grant"
+          disconnected={action.disconnected}
           pending={action.pending === operations.createGrant}
           disabled={action.disabled(operations.createGrant) || keyRefusesGrants}
           onDismiss={() => setDraft(undefined)}
@@ -307,6 +314,7 @@ export function Grants({
         <AccessDialog
           title="Revoke grant"
           submitLabel="Revoke grant"
+          disconnected={action.disconnected}
           pending={action.pending === operations.revokeGrant}
           disabled={action.disabled(operations.revokeGrant) || revoking.confirmation !== REVOKE_WORD}
           onSubmit={handleRevoke}
