@@ -1,5 +1,6 @@
 import type { CacheCluster, CacheEngineVersion, Parameter } from '@aws-sdk/client-elasticache';
 import { expect, test, type StudioCode } from './support/request-check';
+import { sentBodies } from './support/sent-bodies';
 import type { Ctx } from './support/check';
 import {
   collect,
@@ -364,36 +365,24 @@ test('studio.elasticache-request-placed', async ({ ctx, studio }) => {
   const order = net.Subnets!.map((r) => r.SubnetAvailabilityZone!.Name!).reverse();
   expect(new Set(order).size).toBe(2);
   const Tags = [...tags, { Key: 'note', Value: '' }];
-  const send = globalThis.fetch;
-  let requestedPort: string | null = null;
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const request = input instanceof Request ? input : new Request(input, init);
-    if (request.method === 'POST') {
-      const params = new URLSearchParams(await request.clone().text());
-      if (params.get('Action') === 'CreateCacheCluster' && params.get('CacheClusterId') === g.id)
-        requestedPort = params.get('Port');
-    }
-    return send(request);
-  }) as typeof fetch;
-  let c: CacheCluster;
-  try {
-    c = await create(g, studio, {
-      ...standalone(v, 2),
-      AZMode: 'cross-az',
-      PreferredAvailabilityZones: order,
-      CacheParameterGroupName: pg,
-      CacheSubnetGroupName: net.CacheSubnetGroupName,
-      SecurityGroupIds: [sg],
-      Port: 11222,
-      NetworkType: 'ipv4',
-      IpDiscovery: 'ipv4',
-      TransitEncryptionEnabled: true,
-      Tags,
-    });
-  } finally {
-    globalThis.fetch = send;
-  }
-  expect(requestedPort).toBe('11222');
+  const sent = sentBodies(ctx);
+  const c = await create(g, studio, {
+    ...standalone(v, 2),
+    AZMode: 'cross-az',
+    PreferredAvailabilityZones: order,
+    CacheParameterGroupName: pg,
+    CacheSubnetGroupName: net.CacheSubnetGroupName,
+    SecurityGroupIds: [sg],
+    Port: 11222,
+    NetworkType: 'ipv4',
+    IpDiscovery: 'ipv4',
+    TransitEncryptionEnabled: true,
+    Tags,
+  });
+  const request = sent
+    .map(({ text }) => new URLSearchParams(text))
+    .find((params) => params.get('Action') === 'CreateCacheCluster' && params.get('CacheClusterId') === g.id);
+  expect(request?.get('Port')).toBe('11222');
   expect(zones(c)).toEqual(order);
   const configPort = c.ConfigurationEndpoint!.Port;
   for (const port of [configPort, ...c.CacheNodes!.map((node) => node.Endpoint!.Port)]) {
