@@ -20,16 +20,13 @@
 # cached or published, and every action is one of GitHub's own, named by commit sha. No text from outside the
 # repository is put into a `run:` line.
 #
-# Time, as the first trial run took it (run 43861083645, nothing cached): preparing 1.2 minutes, the engine
-# steps 0.6, the Studio steps 0.7, integration 8.7. The longest measured all-service integration step took
-# 25m 42s in run 45826367803. The 75-minute bound is more than twice that time and allows for the 35 checks
-# added since that run and two more services in development. The step studio-unit (issue 837) takes 18 to 20
-# minutes on an ordinary runner and 29 to about 33 on a slow one: runs 50988204156 and 51065442101 took 29m 10s
-# and 28m 58s, and runs 51021731611 and 51086596493 were cut at 30 minutes after 873 of 945 and 744 of 965 test
-# files, at a pace that would have ended them at about 31 and 33 minutes. Its 90-minute bound is at least twice
-# the longest time, in whole half hours, the rule of `full.yml`. The 185-minute job bound allows 75 minutes for
-# integration, 90 minutes for studio-unit, and 20 minutes for the remaining steps, which took under 10 minutes in
-# the measured runs.
+# Time. The bounds of the two long steps follow the rule of `full.yml`: at least twice the longest time the step
+# took, in whole half hours. The integration step with every service selected took 72m 52s in run 52521573010, the
+# longest that ended; runs 53132343497 and 53139336280 were cut at 75 minutes with about 3 and 4 minutes of checks
+# left, which is an estimate of about 80 minutes, so its bound is 180. The step studio-unit took 37m 39s, 55m 06s
+# and 64m 00s in the same three runs, so its bound is 150. The 350-minute job bound is 180 minutes for integration,
+# 150 for studio-unit and 20 for the remaining steps, which took 6 to 8 minutes in those runs. A hosted job ends at
+# 360 minutes, so neither long step can be given another half hour in this job.
 name: main
 
 on:
@@ -43,7 +40,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 185
+    timeout-minutes: 350
     env:
       AWS_EC2_METADATA_DISABLED: "true"
     steps:
@@ -159,7 +156,7 @@ jobs:
 
       - name: studio-unit
         if: ${{ !cancelled() }}
-        timeout-minutes: 90
+        timeout-minutes: 150
         working-directory: studio
         run: ../.github/ci run -- bun run test:unit --fsModuleCache=false
 
@@ -172,6 +169,6 @@ jobs:
 
       - name: integration
         if: ${{ !cancelled() }}
-        timeout-minutes: 75
+        timeout-minutes: 180
         working-directory: tests/integration
         run: ../../.github/ci run --tails -- ./run --not-run ../../.github/not-run.json --services ../../output/ci/services.json
