@@ -368,7 +368,6 @@ export async function settings(w: World, slug: string, variant = '', editing = f
       const DestinationTableName = variant === 'new' && !id ? name + 'new' : (await table(w, db.Name, id)).Name;
       return {
         CatalogConfiguration: { CatalogARN: cat.ResourceArn, WarehouseLocation: 's3://' + name + '/wh' + id },
-        AppendOnly: !id,
         SchemaEvolutionConfiguration: { Enabled: !id },
         TableCreationConfiguration: { Enabled: !id },
         DestinationTableConfigurationList: [
@@ -382,7 +381,8 @@ export async function settings(w: World, slug: string, variant = '', editing = f
         ],
       };
     };
-    Object.assign(config, await iceberg(''));
+    Object.assign(config, await iceberg(''), { AppendOnly: true });
+    if (editing) delta.AppendOnly = config.AppendOnly;
     if (slug === 'database') {
       input.DeliveryStreamType = 'DatabaseAsSource';
       input.DeliveryStreamEncryptionConfigurationInput = owned;
