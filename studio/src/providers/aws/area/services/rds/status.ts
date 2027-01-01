@@ -127,3 +127,9 @@ export const ACTION_RESULTS: Readonly<Record<InstanceAction, string>> = {
   reboot: 'Rebooting',
   delete: 'Deleting',
 };
+
+/** What an accepted action's result says, with the final DB snapshot a delete asked for. */
+export function actionResultText(action: InstanceAction, id: string, finalSnapshotName?: string): string {
+  const result = `${ACTION_RESULTS[action]} ${id}`;
+  return finalSnapshotName === undefined ? result : `${result}. Final DB snapshot ${finalSnapshotName} requested.`;
+}

@@ -201,7 +201,7 @@ test('studio.ecr-request-create-repository-with-every-option', async ({ ctx, stu
       mutability: 'IMMUTABLE_WITH_EXCLUSION',
       filters: ['dev-*', 'rc.1'],
       scanOnPush: true,
-      encryptionType: 'KMS_DSSE',
+      encryptionType: 'KMS',
       kmsKey: { id: key.id, arn: key.arn, aliases: [] },
       tags: [
         { key: 'team', value: 'core' },
@@ -223,7 +223,7 @@ test('studio.ecr-request-create-repository-with-every-option', async ({ ctx, stu
     mutability: 'IMMUTABLE_WITH_EXCLUSION',
     filters: ['dev-*', 'rc.1'],
     scanOnPush: true,
-    encryption: 'KMS_DSSE',
+    encryption: 'KMS',
     key: key.arn,
     tags: ['empty=', 'team=core'],
   });

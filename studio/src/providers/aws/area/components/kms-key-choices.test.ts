@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { engineEndpoint } from '../../../../lib/aws/client-factory';
-import { kmsKeyChoices } from './kms-key-choices';
+import { kmsKeyChoices, kmsKeyReference } from './kms-key-choices';
 
 const arn = (id: string) => `arn:aws:kms:us-east-1:000000000000:key/${id}`;
 const alias = (id: string, name: string) => ({ TargetKeyId: id, AliasName: `alias/${name}` });
@@ -173,5 +173,28 @@ it.each(['ListKeys', 'DescribeKey', 'ListAliases'])(
   async (operation) => {
     handlers[operation] = () => new Response(null, { status: 501 });
     await expect(narrowed()).rejects.toMatchObject({ failure: { kind: 'not-implemented', operation } });
+  },
+);
+
+it.each(['key', 'key-or-alias'] as const)(
+  'by %s, offers keys of every state with that state and, where a field takes them, the alias ARNs',
+  async (references) => {
+    const aliasArn = 'arn:aws:kms:us-east-1:000000000000:alias/a';
+    handlers.ListKeys = () => ({ Keys: [key('key-1'), key('key-2')] });
+    handlers.ListAliases = () => ({ Aliases: [{ ...alias('key-1', 'a'), AliasArn: aliasArn }, alias('key-9', 'b')] });
+    handlers.DescribeKey = ({ KeyId = '' }) => ({
+      KeyMetadata: { Arn: arn(KeyId), KeyState: KeyId === 'key-1' ? 'Enabled' : 'Disabled' },
+    });
+
+    const source = kmsKeyChoices(endpoint, { references });
+    const { items } = await source.read(endpoint, '', undefined, new AbortController().signal);
+    const first = { id: 'key-1', arn: arn('key-1'), aliases: ['alias/a'], state: 'Enabled' };
+    expect(items).toEqual([
+      first,
+      ...(references === 'key' ? [] : [{ ...first, aliasArn }]),
+      { id: 'key-2', arn: arn('key-2'), aliases: [], state: 'Disabled' },
+    ]);
+    expect(items.map(kmsKeyReference)).toEqual(items.map((item) => source.optionOf(item).value));
+    expect(source.key).toEqual(['aws', 'area', 'kms-key-choices', references]);
   },
 );

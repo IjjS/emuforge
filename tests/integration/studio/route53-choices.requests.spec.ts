@@ -89,7 +89,7 @@ test('studio.route53-request-health-choices', async ({ ctx, studio }) => {
   test.setTimeout(180000);
   const g = seeded(ctx, 'hl');
   const api = await choices(studio);
-  const gone = await checkFixture(g, { Type: 'TCP', IPAddress: '192.0.2.1', Port: 80 });
+  const gone = await checkFixture(g, { Type: 'TCP', IPAddress: '3fff::1', Port: 80, Disabled: true });
   await gone.remove();
   const ids = new Set<string>();
   for (let i = 0; i < 100; i++) ids.add(await g.healthCheck());

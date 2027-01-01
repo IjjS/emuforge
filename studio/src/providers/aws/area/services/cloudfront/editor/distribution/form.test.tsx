@@ -9,6 +9,8 @@ import {
   ListContinuousDeploymentPoliciesCommand,
   ListDistributionsCommand,
   ListFieldLevelEncryptionConfigsCommand,
+  ListOriginRequestPoliciesCommand,
+  ListResponseHeadersPoliciesCommand,
   ListTagsForResourceCommand,
   UpdateDistributionCommand,
   type DefaultCacheBehavior,
@@ -35,6 +37,11 @@ const EDIT = editDistributionPath(ID);
 const DETAIL = distributionPath(ID);
 const ETAG = '"config/1+"';
 const POLICY = 'held-cache-policy';
+const CUSTOM_POLICY = 'own-cache-policy';
+const MANAGED_DESCRIPTION = 'Held · managed · Listed by the emulator';
+const CUSTOM_DESCRIPTION = 'Own · custom · Listed by the emulator';
+const REQUEST_POLICY = 'held-origin-request-policy';
+const HEADERS_POLICY = 'held-response-headers-policy';
 const DEPLOYMENT = 'held-deployment-policy';
 const ENCRYPTION = 'held-encryption-config';
 const INITIAL_COMMENT = 'From the configuration read';
@@ -46,6 +53,7 @@ const GUIDANCE = 'Manage this configuration with the CloudFront API.';
 const EDIT_GUIDANCE = 'Saving sends the full configuration. Clearing an optional setting can restore its default.';
 const NO_CHANGES = 'No changes to save.';
 const CONFLICT = 'The distribution changed. Reload it before saving or deleting.';
+const POLICY_CONFLICT = 'Remove the cache policy or clear Forwarded values and all TTLs.';
 
 const origin = { Id: 'primary', DomainName: 'primary.example.test' };
 const spare = { Id: 'secondary', DomainName: 'secondary.example.test' };
@@ -78,7 +86,9 @@ type ReadCommand =
   | ListDistributionsCommand
   | ListCachePoliciesCommand
   | ListContinuousDeploymentPoliciesCommand
-  | ListFieldLevelEncryptionConfigsCommand;
+  | ListFieldLevelEncryptionConfigsCommand
+  | ListOriginRequestPoliciesCommand
+  | ListResponseHeadersPoliciesCommand;
 type WriteCommand = CreateDistributionCommand | CreateDistributionWithTagsCommand | UpdateDistributionCommand;
 const readParent = vi.fn<(input: GetDistributionCommand['input'], signal: AbortSignal) => Promise<unknown>>();
 const readConfig = vi.fn<(input: GetDistributionConfigCommand['input'], signal: AbortSignal) => Promise<unknown>>();
@@ -145,7 +155,18 @@ beforeEach(() => {
       return { DistributionList: { Items: [{ Id: ID }], Quantity: 1 } };
     }
     if (command instanceof ListCachePoliciesCommand) {
-      return { CachePolicyList: { Items: [{ Type: 'managed', CachePolicy: { Id: POLICY } }] } };
+      const { Type } = command.input;
+      const [Id, Name] = Type === 'custom' ? [CUSTOM_POLICY, 'Own'] : [POLICY, 'Held'];
+      const CachePolicyConfig = { Name, Comment: 'Listed by the emulator' };
+      return { CachePolicyList: { Items: [{ Type, CachePolicy: { Id, CachePolicyConfig } }] } };
+    }
+    if (command instanceof ListOriginRequestPoliciesCommand) {
+      return { OriginRequestPolicyList: { Items: [{ Type: 'managed', OriginRequestPolicy: { Id: REQUEST_POLICY } }] } };
+    }
+    if (command instanceof ListResponseHeadersPoliciesCommand) {
+      return {
+        ResponseHeadersPolicyList: { Items: [{ Type: 'managed', ResponseHeadersPolicy: { Id: HEADERS_POLICY } }] },
+      };
     }
     if (command instanceof ListContinuousDeploymentPoliciesCommand) {
       return { ContinuousDeploymentPolicyList: { Items: [{ ContinuousDeploymentPolicy: { Id: DEPLOYMENT } }] } };
@@ -219,6 +240,20 @@ async function chooseHeld(label: string, value: string, index?: number) {
   act(() => control.selectOptionByValue(value));
 }
 
+/** Custom policies follow the managed ones, on the list's next page. */
+async function chooseCustomPolicy(index: number) {
+  const control = select('Cache policy', index);
+  await act(async () => control.openDropdown());
+  const loadMore = () => {
+    const footer = control.findDropdownFooter()?.getElement();
+    return footer && createWrapper(footer).findButton()?.getElement();
+  };
+  await waitFor(() => expect(loadMore()).toHaveAccessibleName('Load more'));
+  act(() => loadMore()?.click());
+  await waitFor(() => expect(control.findDropdown().findOptionByValue(CUSTOM_POLICY)).not.toBeNull());
+  act(() => control.selectOptionByValue(CUSTOM_POLICY));
+}
+
 function chooseMany(label: string, values: string[]) {
   const control = present(createWrapper(field(label).getElement()).findMultiselect(), label);
   act(() => control.openDropdown());
@@ -255,12 +290,32 @@ async function fillCreate() {
   choose('Enabled', 'false');
 }
 
-async function addPathBehavior(target = origin.Id) {
+function addPath(pattern: string, index: number, target = origin.Id) {
   press('Add path behavior');
-  enter('Path pattern', '/assets/*');
-  choose('Target origin or origin group', target, 1);
-  choose('Viewer protocol policy', 'https-only', 1);
+  enter('Path pattern', pattern, index - 1);
+  choose('Target origin or origin group', target, index);
+  choose('Viewer protocol policy', 'https-only', index);
+}
+
+async function addPathBehavior(target = origin.Id) {
+  addPath('/assets/*', 1, target);
   await chooseHeld('Cache policy', POLICY, 1);
+}
+
+/**
+ * Submits and expects the cache policy conflict on just the behaviors at `indexes`, the default behavior being 0, and
+ * the focus on the first of them.
+ */
+async function expectPolicyConflicts(action: string, indexes: readonly number[], behaviors: number) {
+  press(action);
+  for (let index = 0; index < behaviors; index += 1) {
+    const error = field('Cache policy', index).findError()?.getElement();
+    if (indexes.includes(index)) expect(error).toHaveTextContent(POLICY_CONFLICT);
+    else expect(error).toBeUndefined();
+  }
+  const first = select('Cache policy', indexes[0]).findTrigger().getElement();
+  await waitFor(() => expect(first).toHaveFocus());
+  expect(write).not.toHaveBeenCalled();
 }
 
 function tag(key: string, value: string, index = 0) {
@@ -271,8 +326,26 @@ function tag(key: string, value: string, index = 0) {
   fireEvent.change(text, { target: { value } });
 }
 
+const THEME_CLASSES = new Map([
+  ['.awsui-visual-refresh', 'awsui-visual-refresh'],
+  ['.awsui-one-theme', 'awsui-one-theme'],
+]);
+
+// Every render of a Cloudscape control looks for its two theme classes in the whole document. When no element has
+// them, jsdom matches the selector against every node. The class collection gives the same first match without that
+// walk. Every other selector goes to the document unchanged.
+function keepThemeLookups() {
+  const query = document.querySelector.bind(document);
+  vi.spyOn(document, 'querySelector').mockImplementation((selector: string) => {
+    const theme = THEME_CLASSES.get(selector);
+    return theme === undefined ? query(selector) : (document.getElementsByClassName(theme)[0] ?? null);
+  });
+}
+
 async function openCreate() {
   const app = renderApp(CREATE_DISTRIBUTION_PATH);
+  // The area may still be loading in the first case of a run, before the page has its `main`.
+  await screen.findByRole('main');
   await heading('Create distribution');
   return app;
 }
@@ -408,17 +481,10 @@ it('omits both unset path behavior flags on Create', async () => {
 });
 
 it('composes all configured sections into a rich untagged request with exact quantities', async () => {
+  keepThemeLookups();
   await openCreate();
-  await fillCreate();
-  addOrigin(spare, 1);
-  press('Add origin group');
-  enter('Origin group ID', 'failover');
-  choose('Primary origin', origin.Id);
-  choose('Secondary origin', spare.Id);
-  chooseMany('Failover status codes', ['503', '504']);
-  choose('Target origin or origin group', 'failover');
-  await addPathBehavior(spare.Id);
-  choose('Compress', 'false', 1);
+  // Each change renders the whole form, so the settings come before the rows that make it larger.
+  choose('Enabled', 'false');
   enter('Comment', 'Rich deployment');
   enter('Default root object', 'index.html');
   choose('IPv6', 'false');
@@ -433,6 +499,18 @@ it('composes all configured sections into a rich untagged request with exact qua
   press('Add custom error');
   enter('Error code 1', '404');
   enter('Response page path 1', '/missing.html');
+  choose('Viewer protocol policy', 'https-only');
+  await chooseHeld('Cache policy', POLICY);
+  addOrigin();
+  addOrigin(spare, 1);
+  press('Add origin group');
+  enter('Origin group ID', 'failover');
+  choose('Primary origin', origin.Id);
+  choose('Secondary origin', spare.Id);
+  chooseMany('Failover status codes', ['503', '504']);
+  choose('Target origin or origin group', 'failover');
+  await addPathBehavior(spare.Id);
+  choose('Compress', 'false', 1);
   press('Create distribution');
   expect(writeInput(CreateDistributionCommand)).toStrictEqual({
     DistributionConfig: {
@@ -925,6 +1003,151 @@ const richSnapshot: DistributionConfig = {
   },
 };
 
+describe('a cache policy beside forwarding or a TTL', () => {
+  const forwarding = { QueryString: true, Cookies: { Forward: 'all' as const } };
+
+  function setForwarding() {
+    press('Set forwarded values');
+    choose('Forward query strings', 'true');
+    choose('Cookie forwarding', 'all');
+  }
+
+  it('blocks untagged creation until the default forwarding and the later path TTL are cleared', async () => {
+    keepThemeLookups();
+    await openCreate();
+    enter('Comment', CHANGED);
+    await fillCreate();
+    setForwarding();
+    await addPathBehavior();
+    addPath('/static/*', 2);
+    await chooseCustomPolicy(2);
+    enter('Default TTL', '60', 2);
+
+    await expectPolicyConflicts('Create distribution', [0, 2], 3);
+    await waitFor(() =>
+      expect(formFeedback()).toHaveTextContent('2 fields need attention. First: Default behavior, Cache policy.'),
+    );
+    expect(select('Cookie forwarding').findTrigger().getElement()).toHaveTextContent('all');
+    expect(input('Default TTL', 2)).toHaveDisplayValue('60');
+
+    press('Clear forwarded values');
+    await expectPolicyConflicts('Create distribution', [2], 3);
+    enter('Default TTL', '', 2);
+    press('Create distribution');
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(writeInput(CreateDistributionCommand)).toStrictEqual({
+      DistributionConfig: {
+        ...minimal,
+        CallerReference: expect.any(String),
+        Comment: CHANGED,
+        CacheBehaviors: {
+          Quantity: 2,
+          Items: [
+            { ...behavior, PathPattern: '/assets/*' },
+            { ...behavior, PathPattern: '/static/*', CachePolicyId: CUSTOM_POLICY },
+          ],
+        },
+      },
+    });
+  });
+
+  it('blocks tagged creation until the default TTL is cleared and the later path drops its cache policy', async () => {
+    keepThemeLookups();
+    await openCreate();
+    enter('Comment', CHANGED);
+    await fillCreate();
+    tag('team', 'operations');
+    enter('Minimum TTL', '0');
+    addPath('/static/*', 1);
+    await chooseCustomPolicy(1);
+    addPath('/legacy/*', 2);
+    await chooseCustomPolicy(2);
+    await chooseHeld('Origin request policy', REQUEST_POLICY, 2);
+    await chooseHeld('Response headers policy', HEADERS_POLICY, 2);
+    fireEvent.click(present(screen.getAllByRole('button', { name: 'Set forwarded values' })[2], 'legacy forwarding'));
+    choose('Forward query strings', 'true');
+    choose('Cookie forwarding', 'all');
+
+    await expectPolicyConflicts('Create distribution', [0, 2], 3);
+    expect(input('Minimum TTL')).toHaveDisplayValue('0');
+    enter('Minimum TTL', '');
+    await expectPolicyConflicts('Create distribution', [2], 3);
+    expect(select('Cache policy', 2).findTrigger().getElement()).toHaveTextContent(CUSTOM_POLICY);
+
+    await chooseHeld('Cache policy', '', 2);
+    enter('Minimum TTL', '0', 2);
+    press('Create distribution');
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(writeInput(CreateDistributionWithTagsCommand)).toStrictEqual({
+      DistributionConfigWithTags: {
+        DistributionConfig: {
+          ...minimal,
+          CallerReference: expect.any(String),
+          Comment: CHANGED,
+          CacheBehaviors: {
+            Quantity: 2,
+            Items: [
+              { ...behavior, PathPattern: '/static/*', CachePolicyId: CUSTOM_POLICY },
+              {
+                PathPattern: '/legacy/*',
+                TargetOriginId: origin.Id,
+                ViewerProtocolPolicy: 'https-only',
+                OriginRequestPolicyId: REQUEST_POLICY,
+                ResponseHeadersPolicyId: HEADERS_POLICY,
+                ForwardedValues: forwarding,
+                MinTTL: 0,
+              },
+            ],
+          },
+        },
+        Tags: { Items: [{ Key: 'team', Value: 'operations' }] },
+      },
+    });
+  });
+
+  it('blocks saving a stored default conflict and a new path TTL until each is corrected', async () => {
+    keepThemeLookups();
+    const stored: DistributionConfig = {
+      ...richSnapshot,
+      DefaultCacheBehavior: { ...editBehavior, ForwardedValues: forwarding },
+    };
+    readConfig.mockResolvedValueOnce(configResponse(stored));
+    await openEdit();
+    choose('Smooth streaming', 'true');
+    press('Path behavior 2');
+    enter('Maximum TTL', '120', 2);
+
+    await expectPolicyConflicts('Save changes', [0, 2], 3);
+    expect(select('Cache policy').findTrigger().getElement()).toHaveTextContent(POLICY);
+    expect(select('Forward query strings').findTrigger().getElement()).toHaveTextContent('true');
+    expect(select('Cookie forwarding').findTrigger().getElement()).toHaveTextContent('all');
+    expect(select('Smooth streaming').findTrigger().getElement()).toHaveTextContent('true');
+    expect(input('Maximum TTL', 2)).toHaveDisplayValue('120');
+
+    await chooseHeld('Cache policy', '');
+    enter('Minimum TTL', '0');
+    await expectPolicyConflicts('Save changes', [2], 3);
+    enter('Maximum TTL', '', 2);
+    press('Save changes');
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(writeInput(UpdateDistributionCommand)).toStrictEqual({
+      Id: ID,
+      IfMatch: ETAG,
+      DistributionConfig: {
+        ...stored,
+        DefaultCacheBehavior: {
+          TargetOriginId: origin.Id,
+          ViewerProtocolPolicy: 'https-only',
+          Compress: false,
+          SmoothStreaming: true,
+          ForwardedValues: forwarding,
+          MinTTL: 0,
+        },
+      },
+    });
+  });
+});
+
 it('builds a full replacement from the versioned read and preserves masked, duplicate and unoffered values', async () => {
   readConfig.mockResolvedValueOnce(configResponse(richSnapshot));
   await openEdit();
@@ -966,36 +1189,182 @@ it('reorders origins and path behaviors and clears selected optional branches wi
   });
 });
 
-it('keeps a stale draft without retry and reloads explicitly before the next versioned write', async () => {
-  write.mockRejectedValueOnce(refusal(412, 'PreconditionFailed', 'The ETag is stale'));
-  await openEdit();
-  enter('Comment', CHANGED);
-  press('Save changes');
-  expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
-  expect(screen.queryByText(EDIT_GUIDANCE)).not.toBeInTheDocument();
-  expect(input('Comment')).toHaveValue(CHANGED);
-  expect(button('Save changes')).toBeDisabled();
-  expect(readConfig).toHaveBeenCalledTimes(1);
-  expect(readParent).toHaveBeenCalledTimes(1);
-  expect(write).toHaveBeenCalledTimes(1);
+describe('a stale version', () => {
+  const external: DistributionConfig = {
+    ...snapshot,
+    DefaultRootObject: 'external.html',
+    Comment: 'Changed outside Studio',
+    DefaultCacheBehavior: { ...editBehavior, CachePolicyId: CUSTOM_POLICY },
+  };
+  const entries = [
+    ['the flash action', 'Reload'],
+    ['the footer', 'Reload distribution'],
+  ] as const;
 
-  const external = { ...snapshot, DefaultRootObject: 'external.html', Comment: 'Changed outside Studio' };
-  readConfig.mockResolvedValueOnce(configResponse(external, 'new-version'));
-  press('Reload distribution');
-  expect(await screen.findByDisplayValue('Changed outside Studio')).toBeInTheDocument();
-  expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
-  expect(readConfig).toHaveBeenCalledTimes(2);
-  expect(readParent).toHaveBeenCalledTimes(2);
-  expect(screen.getByText(EDIT_GUIDANCE)).toBeVisible();
-  expect(button('Save changes')).toBeDisabled();
-  expect(screen.getByText(NO_CHANGES)).toBeVisible();
-  expect(button('Save changes')).toHaveAccessibleDescription(NO_CHANGES);
-  enter('Comment', CHANGED);
-  press('Save changes');
-  expect(writeInput(UpdateDistributionCommand, 1)).toStrictEqual({
-    Id: ID,
-    IfMatch: 'new-version',
-    DistributionConfig: { ...external, Comment: CHANGED },
+  function policyText() {
+    return select('Cache policy').findTrigger().getElement();
+  }
+
+  function flashItems() {
+    return createWrapper().findFlashbar()?.findItems() ?? [];
+  }
+
+  function staleNotice() {
+    return present(flashItems()[0]?.findContent(), 'stale version notice').getElement();
+  }
+
+  function reloadButton(action: (typeof entries)[number][1]) {
+    if (action === 'Reload distribution') return button(action);
+    return present(createWrapper(staleNotice()).findButton(), 'flash action').getElement();
+  }
+
+  async function saveStale() {
+    write.mockRejectedValueOnce(refusal(412, 'PreconditionFailed', 'The ETag is stale'));
+    const view = await openEdit();
+    await waitFor(() => expect(policyText()).toHaveTextContent(MANAGED_DESCRIPTION));
+    enter('Comment', CHANGED);
+    press('Save changes');
+    await waitFor(() => expect(staleNotice()).toHaveTextContent(CONFLICT));
+    expect(reloadButton('Reload')).toHaveTextContent('Reload');
+    expectStaleDraft();
+    return view;
+  }
+
+  function expectStaleDraft() {
+    expect(staleNotice()).toHaveTextContent(CONFLICT);
+    expect(screen.queryByText(EDIT_GUIDANCE)).not.toBeInTheDocument();
+    expect(input('Comment')).toHaveValue(CHANGED);
+    expect(button('Save changes')).toBeDisabled();
+    expect(readConfig).toHaveBeenCalledTimes(1);
+    expect(readParent).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
+  }
+
+  /** The dialog's answers in the order its footer shows them. */
+  const ANSWERS = ['Keep editing', 'Discard'] as const;
+
+  async function discardAnswer(answer: (typeof ANSWERS)[number]) {
+    await waitFor(() =>
+      expect(createWrapper().findModal()?.findHeader().getElement()).toHaveTextContent('Discard what you entered?'),
+    );
+    const answers = createWrapper().findModal()?.findFooter()?.findAllButtons() ?? [];
+    const chosen = present(answers[ANSWERS.indexOf(answer)], answer).getElement();
+    expect(chosen).toHaveAccessibleName(answer);
+    return chosen;
+  }
+
+  async function answerDiscard(answer: (typeof ANSWERS)[number]) {
+    fireEvent.click(await discardAnswer(answer));
+    expect(createWrapper().findModal()).toBeNull();
+  }
+
+  it('reloads once without asking after the draft returns to its starting values', async () => {
+    await saveStale();
+    enter('Comment', INITIAL_COMMENT);
+    readConfig.mockResolvedValueOnce(configResponse(external, 'new-version'));
+    press('Reload distribution');
+    expect(createWrapper().findModal()).toBeNull();
+    expect(await screen.findByDisplayValue('Changed outside Studio')).toBeInTheDocument();
+    await waitFor(() => expect(policyText()).toHaveTextContent(CUSTOM_DESCRIPTION));
+    expect(policyText()).toHaveTextContent(CUSTOM_POLICY);
+    expect(readConfig).toHaveBeenCalledTimes(2);
+    expect(readParent).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(entries)('asks before reloading a changed draft from %s and keeps it on cancel', async (_entry, action) => {
+    await saveStale();
+    fireEvent.click(reloadButton(action));
+    await discardAnswer('Keep editing');
+    expectStaleDraft();
+    await answerDiscard('Keep editing');
+    expectStaleDraft();
+  });
+
+  it.each(entries)('reloads once from %s on discard and saves with the fresh version', async (_entry, action) => {
+    await saveStale();
+    readConfig.mockResolvedValueOnce(configResponse(external, 'new-version'));
+    fireEvent.click(reloadButton(action));
+    await answerDiscard('Discard');
+    expect(await screen.findByDisplayValue('Changed outside Studio')).toBeInTheDocument();
+    expect(flashItems()).toHaveLength(0);
+    expect(readConfig).toHaveBeenCalledTimes(2);
+    expect(readParent).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(EDIT_GUIDANCE)).toBeVisible();
+    expect(button('Save changes')).toBeDisabled();
+    expect(screen.getByText(NO_CHANGES)).toBeVisible();
+    expect(button('Save changes')).toHaveAccessibleDescription(NO_CHANGES);
+    enter('Comment', CHANGED);
+    press('Save changes');
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(writeInput(UpdateDistributionCommand, 1)).toStrictEqual({
+      Id: ID,
+      IfMatch: 'new-version',
+      DistributionConfig: { ...external, Comment: CHANGED },
+    });
+  });
+
+  it.each([
+    ['the flash action on a changed draft', 'Reload', true],
+    ['the footer on a changed draft', 'Reload distribution', true],
+    ['the flash action on an unchanged draft', 'Reload', false],
+    ['the footer on an unchanged draft', 'Reload distribution', false],
+  ] as const)('moves focus to the page once %s has reloaded it', async (_entry, action, changed) => {
+    const user = userEvent.setup();
+    await saveStale();
+    if (!changed) enter('Comment', INITIAL_COMMENT);
+    readConfig.mockResolvedValueOnce(configResponse(external, 'new-version'));
+    await user.click(reloadButton(action));
+    if (changed) await user.click(await discardAnswer('Discard'));
+    expect(await screen.findByDisplayValue('Changed outside Studio')).toBeInTheDocument();
+    // Named at once, for what is announced as focus lands, and not from the area's next render on.
+    const target = present(main().querySelector<HTMLElement>('.aws-area-content'), 'content target');
+    expect(target).toHaveFocus();
+    expect(target).toHaveAccessibleName('Edit distribution');
+  });
+
+  it('leaves focus where the user moved it while the distribution was read again', async () => {
+    const user = userEvent.setup();
+    await saveStale();
+    enter('Comment', INITIAL_COMMENT);
+    const pending = hold();
+    readConfig.mockReturnValueOnce(pending.promise);
+    await user.click(button('Reload distribution'));
+    expect(await screen.findByText('Loading distribution configuration…')).toBeInTheDocument();
+    const outside = button('Language: English');
+    act(() => outside.focus());
+    await act(() => pending.resolve(configResponse(external, 'new-version')));
+    expect(await screen.findByDisplayValue('Changed outside Studio')).toBeInTheDocument();
+    expect(outside).toHaveFocus();
+  });
+
+  it('shows the read failure when a confirmed reload fails', async () => {
+    await saveStale();
+    readConfig.mockRejectedValueOnce(refusal(400, 'InvalidArgument', 'Could not inspect this resource'));
+    press('Reload distribution');
+    await answerDiscard('Discard');
+    const failure = await screen.findByRole('alert');
+    expect(failure).toHaveTextContent('Could not load distribution configuration.');
+    expect(failure).toHaveTextContent('Could not inspect this resource');
+    expect(within(failure).getByRole('button', { name: 'Retry' })).toBeEnabled();
+    expect(document.body).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
+    expect(readConfig).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves without reloading when Cancel discards a stale draft', async () => {
+    const { router } = await saveStale();
+    press('Cancel');
+    await answerDiscard('Keep editing');
+    expectStaleDraft();
+    press('Cancel');
+    await answerDiscard('Discard');
+    await heading(ID);
+    expect(router.state.location.pathname).toBe(DETAIL);
+    expect(readConfig).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(1);
   });
 });
 

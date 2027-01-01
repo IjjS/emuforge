@@ -6,7 +6,7 @@
 //   this run, TLS verified against its `ca.pem`, never through the engine.
 // - `seeded`: the Given of one check. Every repository is named under the run's prefix `<p>` (lower case, of the
 //   form of a repository name). "Made outside" is a direct `CreateRepository`; "an image pushed outside" is a direct
-//   `PutImage` of a small manifest that names no layer, two images of one repository with different manifests.
+//   `PutImage` of a distinct manifest per image after uploading its configuration and layer.
 //   When the check ends, every repository it named (those Studio's code made included) that the emulator still
 //   lists is deleted with `force`, each alias it made is deleted and each KMS key it made is scheduled for deletion.
 //
@@ -338,6 +338,11 @@ export function seeded(ctx: Ctx, port: number) {
     return { digest: await put(repositoryName, manifest, options.tags ?? []), manifest };
   }
 
+  /** Push one layered image with all its tags (or none) and return its digest. */
+  async function layeredImage(repositoryName: string, ...tags: string[]): Promise<string> {
+    return (await layered(repositoryName, { tags })).digest;
+  }
+
   ctx.own({
     dispose: async () => {
       try {
@@ -384,21 +389,8 @@ export function seeded(ctx: Ctx, port: number) {
     async tags(arn: string): Promise<Tag[]> {
       return (await ecr.listTagsForResource({ resourceArn: arn })).tags ?? [];
     },
-    /**
-     * An image pushed outside: a small manifest that names no layer, different from every other this check pushed,
-     * with each of `tags` or with none; its digest.
-     */
-    async image(repositoryName: string, ...tags: string[]): Promise<string> {
-      manifests += 1;
-      return put(repositoryName, JSON.stringify({ check: ctx.id, image: manifests }), tags);
-    },
-    /**
-     * An image pushed outside whose manifest names a configuration and a layer the check uploaded first, with each
-     * of `tags`; its digest.
-     */
-    async layeredImage(repositoryName: string, ...tags: string[]): Promise<string> {
-      return (await layered(repositoryName, { tags })).digest;
-    },
+    image: layeredImage,
+    layeredImage,
     layered,
     /**
      * A scannable image pushed outside: as `layered`, its layer a tar archive that holds an Alpine release file and a
