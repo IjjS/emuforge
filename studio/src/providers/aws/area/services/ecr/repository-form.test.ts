@@ -79,7 +79,9 @@ it('clears the chosen key and sends AES-256 alone, as for the default, when swit
   const values = withEncryptionType({ ...withEncryptionType(form, 'KMS'), kmsKey }, 'AES256');
 
   expect(values.kmsKey).toBeUndefined();
-  expect(createRepositoryInput({ ...values, name: 'ab' })).toStrictEqual(createRepositoryInput({ ...form, name: 'ab' }));
+  expect(createRepositoryInput({ ...values, name: 'ab' })).toStrictEqual(
+    createRepositoryInput({ ...form, name: 'ab' }),
+  );
   expect(createRepositoryInput(values).encryptionConfiguration).toStrictEqual({ encryptionType: 'AES256' });
 });
 
