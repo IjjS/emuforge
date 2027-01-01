@@ -1,5 +1,5 @@
 Issue-Id: 849
-Issue-Severity: LOW
+Issue-Severity: HIGH
 Issue-Module: harness
 Issue-Kind: bug
 Issue-Source: finder
